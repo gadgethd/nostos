@@ -84,6 +84,7 @@ class Workspace(private val app: Application, private val db: History = History(
     var inAssistant by mutableStateOf(false)
         private set
     private var session: VoiceSession? = null
+    private var listenOnEntry = false
     private var answerJob: Job? = null
     private var activeMessage: String? = null
     private var searchJob: Job? = null
@@ -157,6 +158,7 @@ class Workspace(private val app: Application, private val db: History = History(
             returnFromVoiceSetup = page
         }
         if (next == Page.History) search("", false)
+        listenOnEntry = next == Page.Voice && prefs.voice.handsFree && voiceReady() && !busy
         if (next == Page.Voice) voice = VoiceUi(handsFree = prefs.voice.handsFree)
         page = next
     }
@@ -570,9 +572,17 @@ class Workspace(private val app: Application, private val db: History = History(
 
     fun voicePermissionDenied() {
         voice = voice.copy(note = "Microphone access is off. Grant permission in Android settings to start a call.",
-            phase = Phase.Disconnected, active = false)
+            phase = Phase.Disconnected, active = false, needsMicrophonePermission = true)
     }
+    /** Consume a deliberate entry once, never on recomposition, resume or a call ending. */
+    fun consumeVoiceEntry(): Boolean {
+        if (!listenOnEntry) return false
+        listenOnEntry = false
+        return (inAssistant || page == Page.Voice) && prefs.voice.handsFree && voiceReady() && !busy
+    }
+
     fun startVoice() {
+        listenOnEntry = false
         if (busy || !voiceReady()) return
         val v = prefs.voice
         if (v.mode == VoiceMode.Realtime) {
@@ -588,7 +598,7 @@ class Workspace(private val app: Application, private val db: History = History(
             override suspend fun generate(text: String) = generate(text, true)
         }, { voice = it }).also { it.start() }
     }
-    fun endVoice() { session?.end(); session = null }
+    fun endVoice() { listenOnEntry = false; session?.end(); session = null }
     fun mute() { session?.mute() }
     fun push() { session?.push() }
     fun release() { session?.releasePush() }
@@ -619,7 +629,7 @@ class Workspace(private val app: Application, private val db: History = History(
         write { vault.delete(old.credential) }
     }
 
-    fun beginAssistant() {
+    fun beginAssistant(fromShortcut: Boolean = false) {
         if (inAssistant || !ready || busy || pendingEditor) return
         returnPoint = ReturnPoint(page, chat, messages, voice)
         inAssistant = true
@@ -627,6 +637,7 @@ class Workspace(private val app: Application, private val db: History = History(
         messages = emptyList()
         voice = VoiceUi(handsFree = prefs.voice.handsFree)
         selected?.let { newChat(it) }
+        listenOnEntry = fromShortcut && prefs.voice.handsFree && voiceReady()
     }
 
     fun closeAssistant(expand: Boolean) {

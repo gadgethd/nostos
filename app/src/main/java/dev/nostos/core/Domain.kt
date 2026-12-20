@@ -229,10 +229,11 @@ data class VoiceSettings(
     val realtime: String = "", val realtimeModel: String = "", val realtimeVoice: String = "",
     val stt: String = "", val sttModel: String = "",
     val tts: String = "", val ttsModel: String = "", val ttsVoice: String = "",
-    val handsFree: Boolean = false, val vadThreshold: Int = 700, val transcription: String = "",
+    val handsFree: Boolean = true, val vadThreshold: Int = 700, val transcription: String = "",
     val rawPcm: Boolean = false, val chatAudio: Boolean = false, val defaultSpeech: Boolean = false,
     val reviewTranscript: Boolean = false,
     val prewarm: Set<PrewarmTarget> = emptySet(),
+    val voiceInterruptions: Boolean = false,
 ) {
     fun prewarms(chat: Chat) = mode == VoiceMode.Turns && !chat.realtime &&
         PrewarmTarget(chat.profileId, chat.model) in prewarm
@@ -253,18 +254,20 @@ data class VoiceSettings(
 
     fun json() = obj("mode" to mode.name, "realtime" to realtime, "model" to realtimeModel,
         "voice" to realtimeVoice, "stt" to stt, "sttModel" to sttModel, "tts" to tts,
-        "ttsModel" to ttsModel, "ttsVoice" to ttsVoice, "handsFree" to handsFree,
+        "ttsModel" to ttsModel, "ttsVoice" to ttsVoice, "listenOnOpen" to handsFree,
+        "voiceInterruptions" to voiceInterruptions,
         "threshold" to vadThreshold, "transcription" to transcription, "rawPcm" to rawPcm, "chatAudio" to chatAudio, "defaultSpeech" to defaultSpeech,
         "reviewTranscript" to reviewTranscript,
         "prewarm" to JSONArray(prewarm.map { obj("profile" to it.profileId, "model" to it.model) }))
     companion object {
         fun read(j: JSONObject) = VoiceSettings(j.enum("mode", VoiceMode.Turns), j.str("realtime"),
             j.str("model"), j.str("voice"), j.str("stt"), j.str("sttModel"), j.str("tts"),
-            j.str("ttsModel"), j.str("ttsVoice"), j.optBoolean("handsFree"), j.optInt("threshold", 700),
+            j.str("ttsModel"), j.str("ttsVoice"), j.optBoolean("listenOnOpen", true), j.optInt("threshold", 700),
             j.str("transcription"), j.optBoolean("rawPcm"), j.optBoolean("chatAudio"), j.optBoolean("defaultSpeech"),
             j.optBoolean("reviewTranscript"), j.optJSONArray("prewarm").objects()
                 .map { PrewarmTarget(it.str("profile"), it.str("model")) }
-                .filter { it.profileId.isNotBlank() && it.model.isNotBlank() }.toSet())
+                .filter { it.profileId.isNotBlank() && it.model.isNotBlank() }.toSet(),
+            j.optBoolean("voiceInterruptions"))
     }
 }
 

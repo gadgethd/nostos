@@ -3,6 +3,7 @@ package dev.nostos.voice
 import dev.nostos.core.*
 import dev.nostos.net.*
 import dev.nostos.tools.ToolKit
+import java.io.IOException
 import java.util.Base64
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -20,7 +21,7 @@ data class VoiceUi(
     val handsFree: Boolean = false, val level: Float = 0f, val routes: List<Route> = emptyList(),
     val selectedRoute: Int? = null, val note: String = "", val firstAudioMs: Long? = null,
     val turns: Int = 0, val turnId: String = "", val hasMic: Boolean = false, val reviewText: String = "",
-    val prewarm: String = "",
+    val prewarm: String = "", val needsMicrophonePermission: Boolean = false,
 ) {
     val canInterrupt get() = phase in listOf(Phase.Transcribing, Phase.Thinking, Phase.Rendering, Phase.Speaking, Phase.Tool)
 }
@@ -187,8 +188,7 @@ class VoiceSession(
             microphone(false)
             if (connected && !state.canInterrupt) ready()
         } else if (state.handsFree && connected) {
-            microphone(true)
-            if (!state.canInterrupt) ready()
+            if (!state.canInterrupt) ready() else if (settings.voiceInterruptions) microphone(true)
         }
     }
     fun push() = safely {
@@ -275,8 +275,17 @@ class VoiceSession(
         preroll.clear()
         gate.reset()
     }
+    // Label the request that actually failed. A later UI phase may already be visible.
+    private suspend fun <T> voiceRequest(stage: String, request: suspend () -> T): T = try {
+        request()
+    } catch (e: IOException) {
+        currentCoroutineContext().ensureActive()
+        throw Problem("$stage failed. ${failure(e)}")
+    }
+
     private fun finishCapture() {
-        if (!state.handsFree) microphone(false)
+        // Pause capture before committing the turn. ready() reopens it after playback drains.
+        if (!state.handsFree || !settings.voiceInterruptions) microphone(false)
         if (frameCount < 13) {
             discard()
             ready("Hold a little longer to speak.")
@@ -311,7 +320,11 @@ class VoiceSession(
             phase(Phase.Transcribing)
             working = scope.launch {
                 val text = try {
-                    withContext(Dispatchers.IO) { speech.transcribe(requireNotNull(config.stt), settings.sttModel, samples, settings.chatAudio) }
+                    voiceRequest(if (settings.chatAudio) "Chat audio transcription" else "Transcription") {
+                        withContext(Dispatchers.IO) {
+                            speech.transcribe(requireNotNull(config.stt), settings.sttModel, samples, settings.chatAudio)
+                        }
+                    }
                 } finally { samples.fill(0) }
                 ensureActive()
                 journal.used(requireNotNull(config.stt), if (settings.chatAudio) Service.ChatAudio else Service.Transcription, settings.sttModel)
@@ -322,16 +335,18 @@ class VoiceSession(
                     ready("Transcript discarded. Your words were not sent to chat.")
                     return@launch
                 }
-                if (state.handsFree && !state.muted) microphone(true)
+                if (state.handsFree && settings.voiceInterruptions && !state.muted) microphone(true)
                 phase(Phase.Thinking)
-                val reply = journal.generate(confirmed)
+                val reply = voiceRequest("Chat reply") { journal.generate(confirmed) }
                 ensureActive()
                 output = reply
                 phase(Phase.Rendering)
                 val player = newPlayback(version)
-                withContext(Dispatchers.IO) {
-                    speech.synthesize(requireNotNull(config.tts), settings, speakable(reply.text)) { format, bytes ->
-                        player.enqueue(format, bytes)
+                voiceRequest("Speech synthesis") {
+                    withContext(Dispatchers.IO) {
+                        speech.synthesize(requireNotNull(config.tts), settings, speakable(reply.text)) { format, bytes ->
+                            player.enqueue(format, bytes)
+                        }
                     }
                 }
                 player.drain()

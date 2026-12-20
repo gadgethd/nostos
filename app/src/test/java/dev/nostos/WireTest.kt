@@ -146,6 +146,14 @@ class WireTest {
         assertTrue(apiError(400, obj("error" to "maximum context length")).reason.contains("Context limit"))
     }
 
+    @Test fun memoryErrorsIgnoreEchoedDataAndRedactDiagnostics() {
+        val details = obj("message" to "Worker unavailable", "request" to "GPU out of memory")
+        assertEquals("Server error (500). Check service availability.", apiError(500, obj("error" to details)).reason)
+        assertEquals("The service reported a GPU memory allocation failure.",
+            apiError(200, obj("error" to obj("type" to "cuda_out_of_memory"))).reason)
+        assertTrue(apiError(403, obj("detail" to "out of memory")).reason.contains("403"))
+    }
+
     @Test fun requestsKeepNativeIdsHistoryOptionsAndAttachmentBoundaries() {
         val options = Controls(instructions = "Be concise", temperature = .4, maxOutput = 180, summary = true,
             effort = "low", schema = """{"type":"object"}""", thinking = false)

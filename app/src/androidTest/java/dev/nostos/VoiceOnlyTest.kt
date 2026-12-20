@@ -16,6 +16,53 @@ import org.junit.runner.RunWith
 class VoiceOnlyTest {
     @get:Rule val ui = createComposeRule()
 
+    @Test fun handsFreeLaunchIsConsumedOnceAndOnlyForConfiguredVoiceOrShortcut() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Nostos
+        val name = "entry-${uid()}.db"
+        deviceServer().use { server ->
+            val db = History(app, name)
+            try {
+                val p = Profile(name = "Studio", base = server.base(), trusted = true, model = "Orion")
+                val chat = Chat(profileId = p.id, model = p.model)
+                db.save(p)
+                db.create(chat)
+                db.preferences(Preferences(welcomeDone = true, selected = p.id, lastChat = chat.id,
+                    voice = VoiceSettings(stt = p.id, tts = p.id, ttsModel = "Synth")))
+                val w = Workspace(app, db)
+                ui.waitUntil(5_000) { w.ready }
+                ui.runOnIdle {
+                    assertFalse(w.consumeVoiceEntry())
+                    w.navigate(Page.Voice)
+                    assertTrue(w.consumeVoiceEntry())
+                    assertFalse(w.consumeVoiceEntry())
+                    w.back()
+                    w.navigate(Page.Voice)
+                    w.endVoice()
+                    assertFalse(w.consumeVoiceEntry())
+                    w.back()
+                    w.beginAssistant()
+                    assertFalse(w.consumeVoiceEntry())
+                    w.closeAssistant(false)
+                    w.beginAssistant(fromShortcut = true)
+                    assertTrue(w.consumeVoiceEntry())
+                    assertFalse(w.consumeVoiceEntry())
+                    w.closeAssistant(false)
+                    w.toggleHands()
+                    w.navigate(Page.Voice)
+                    assertFalse(w.consumeVoiceEntry())
+                    w.back()
+                    w.beginAssistant(fromShortcut = true)
+                    assertFalse(w.consumeVoiceEntry())
+                    w.closeAssistant(false)
+                }
+                assertEquals(0, server.requestCount)
+            } finally {
+                db.close()
+                app.deleteDatabase(name)
+            }
+        }
+    }
+
     @Test fun prewarmTogglePersistsPerModelWithoutContactingServer() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Nostos
         val name = "prewarm-${uid()}.db"
@@ -60,7 +107,7 @@ class VoiceOnlyTest {
         }
     }
 
-    @Test fun separateRealtimeServiceWorksWithoutTextProfileAndNeverConnectsOnOpen() {
+    @Test fun pushToTalkRealtimeWorksWithoutTextProfileAndNeverConnectsOnOpen() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Nostos
         val name = "voice-${uid()}.db"
         deviceServer().use { server ->
@@ -69,7 +116,7 @@ class VoiceOnlyTest {
                 val service = Profile(name = "Studio", base = server.base(), trusted = true)
                 db.save(service)
                 db.preferences(Preferences(welcomeDone = true, voice = VoiceSettings(
-                    mode = VoiceMode.Realtime, realtime = service.id, realtimeModel = "Call")))
+                    handsFree = false, mode = VoiceMode.Realtime, realtime = service.id, realtimeModel = "Call")))
                 val w = Workspace(app, db)
                 ui.setContent {
                     NostosTheme(w.prefs) {

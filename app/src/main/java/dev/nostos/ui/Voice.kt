@@ -163,8 +163,12 @@ fun VoiceSetup(w: Workspace) {
         }
         Section("Listening")
         Panel {
-            Toggle("Hands-free", v.handsFree, "Detect speech and interruptions on this device during a call.") {
+            Toggle("Hands-free", v.handsFree, "Start listening when you open Voice or use the assistant shortcut. Resume after each reply.") {
                 v = v.copy(handsFree = it)
+            }
+            if (v.handsFree) Toggle("Interrupt by speaking", v.voiceInterruptions,
+                "Keep the mic open during replies. Headphones help prevent speaker audio from interrupting the call.") {
+                v = v.copy(voiceInterruptions = it)
             }
             Column(Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
                 Text("Noise threshold", style = fonts.titleSmall)
@@ -228,11 +232,15 @@ fun rememberStartCall(w: Workspace): () -> Unit {
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) authorized = true else w.voicePermissionDenied()
     }
-    return {
+    val start: () -> Unit = {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             request.launch(Manifest.permission.RECORD_AUDIO)
         else if (current == androidx.lifecycle.Lifecycle.State.RESUMED) w.startVoice()
     }
+    LaunchedEffect(current, w.inAssistant) {
+        if (current == androidx.lifecycle.Lifecycle.State.RESUMED && w.consumeVoiceEntry()) start()
+    }
+    return start
 }
 
 /** Keep split services visible on the assistant surface before the mic opens. */
@@ -300,7 +308,7 @@ fun VoiceScreen(w: Workspace) {
                     if (s.note.isNotBlank()) {
                         Text(s.note, style = fonts.bodyMedium, textAlign = TextAlign.Center,
                             color = if (s.phase == Phase.Disconnected) colors.error else colors.onSurfaceVariant)
-                        if ("permission" in s.note) TextButton({
+                        if (s.needsMicrophonePermission) TextButton({
                             context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
                         }) { Text("Open Android settings") }
                     }

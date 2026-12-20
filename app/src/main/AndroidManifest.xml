@@ -26,6 +26,7 @@
         </activity>
         <activity
             android:name=".AssistantActivity"
+            android:permission="android.permission.STATUS_BAR"
             android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTask"

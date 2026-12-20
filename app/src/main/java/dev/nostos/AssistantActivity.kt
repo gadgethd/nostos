@@ -1,6 +1,7 @@
 package dev.nostos
 
 import android.app.KeyguardManager
+import android.app.role.RoleManager
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -22,13 +23,16 @@ class AssistantActivity : ComponentActivity() {
             finish()
             return
         }
+        // Only a fresh system shortcut for the selected assistant may open the microphone.
+        val fromShortcut = savedInstanceState == null && intent.action == Intent.ACTION_ASSIST &&
+            getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true
         // Ignore any originating app, URI, screen text, screenshot and assist extras.
         intent = Intent(this, AssistantActivity::class.java).setAction(Intent.ACTION_ASSIST)
         enableEdgeToEdge()
         setContent {
             NostosTheme(state.prefs, overlay = true) {
                 LaunchedEffect(state.ready) {
-                    if (state.ready && state.startupError.isEmpty()) state.beginAssistant()
+                    if (state.ready && state.startupError.isEmpty()) state.beginAssistant(fromShortcut)
                 }
                 BackHandler { close(false) }
                 AssistantOverlay(state, onClose = { close(false) }, expand = { close(true, it) })

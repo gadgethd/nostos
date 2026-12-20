@@ -41,6 +41,12 @@ fun failure(e: Throwable): String = when (e) {
 
 fun apiError(status: Int, json: JSONObject? = null): Problem {
     val error = json?.opt("error")?.toString().orEmpty().lowercase()
+    // Match only the reported failure, never echoed request data or unrelated metadata.
+    val details = json?.optJSONObject("error")
+    val report = listOf(json?.str("error"), details?.str("message"), details?.str("code"),
+        details?.str("type"), json?.str("message"), json?.str("detail"))
+        .joinToString(" ") { it.orEmpty() }.lowercase().replace('_', ' ')
+    val http = if (status >= 400) " (HTTP $status)" else ""
     val missing = status == 404 || status == 405 || status == 200 &&
         ("unexpected endpoint" in error || "not implemented" in error)
     return Problem(when {
@@ -51,7 +57,9 @@ fun apiError(status: Int, json: JSONObject? = null): Problem {
         missing ->
             "This route is unavailable. Check the base path and protocol."
         status == 429 -> "Server rate limit reached. Wait before trying again."
-        "out of memory" in error -> "The server ran out of memory. Try again later."
+        "out of memory" in report && ("cuda" in report || "gpu" in report) ->
+            "The service reported a GPU memory allocation failure$http."
+        "out of memory" in report -> "The service reported a memory allocation failure$http."
         "model" in error && ("not found" in error || "does not exist" in error) -> "Model unavailable. Check the model ID."
         "max_tokens" in error || "max_output_tokens" in error -> "The server rejected a token limit. Try the server default or a different protocol."
         "tool" in error || "function" in error -> "The server rejected tool calling. Check this chat’s tools."

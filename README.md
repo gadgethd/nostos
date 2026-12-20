@@ -10,13 +10,17 @@ Built in Kotlin with Jetpack Compose and Material 3. No Nostos account, analytic
 
 ## Install and connect
 
-1. Download [Nostos-v0.1.2.apk](https://github.com/gadgethd/nostos/releases/download/v0.1.2/Nostos-v0.1.2.apk) and its [SHA-256 file](https://github.com/gadgethd/nostos/releases/download/v0.1.2/Nostos-v0.1.2.apk.sha256) from the [v0.1.2 release](https://github.com/gadgethd/nostos/releases/tag/v0.1.2). Compare the digest with [the tested build](releases/v0.1.2.sha256). On a computer you can run `sha256sum -c Nostos-v0.1.2.apk.sha256` in the download directory.
-2. Open the APK on Android and allow that installer when prompted. You can also use `adb install -r Nostos-v0.1.2.apk` on a connected test device.
+1. Download [Nostos-v0.1.3.apk](https://github.com/gadgethd/nostos/releases/download/v0.1.3/Nostos-v0.1.3.apk) and its [SHA-256 file](https://github.com/gadgethd/nostos/releases/download/v0.1.3/Nostos-v0.1.3.apk.sha256) from the [v0.1.3 release](https://github.com/gadgethd/nostos/releases/tag/v0.1.3). Compare the digest with [the tested build](releases/v0.1.3.sha256). On a computer you can run `sha256sum -c Nostos-v0.1.3.apk.sha256` in the download directory.
+2. Open the APK on Android and allow that installer when prompted. You can also use `adb install -r Nostos-v0.1.3.apk` on a connected test device.
 3. Tap **Connect an endpoint** and enter an IP address, a host with an optional port, or a full base URL such as `https://ai.example/lab/v1`. Bare addresses use HTTPS and add `/v1` if you leave out the path. Full URLs keep your prefix. Enter a key if needed.
 4. Select **Chat Completions** or **Responses**. **Save** looks up the catalogs and lets you pick a model. **Discover services & models** shows a summary first. To configure voice with the same address, choose **Save & set up voice**. For offline setup, turn off **Discover on save** and type a model ID.
 5. Check the model and destination above the chat. Selecting a different destination starts a separate conversation. The menu opens local search, pins and archives. **Explore offline** lets you use the app before adding a server.
 
 For an unencrypted private network, enter a literal private address, read the warning and enable **Trust this LAN endpoint** for that profile. HTTP and WS expose keys, prompts and audio in transit. Prefer HTTPS. On Android 17, grant local network access in the editor or Nostos settings for LAN servers. On systems with a separate app network switch, enable that permission too. [Network policy and privacy](docs/privacy.md)
+
+## New in v0.1.3
+
+[Hands-free voice](#hands-free-voice) now starts automatically when you open Voice or use the Android assistant shortcut. It resumes after each reply. You can also enable interruption by speaking. Voice errors identify which request failed.
 
 ## New in v0.1.2
 
@@ -53,6 +57,12 @@ Nostos checks the [documented catalog paths](docs/privacy.md#service-discovery) 
 - **+** opens the system document picker. Supported inputs include images, UTF-8 text, Markdown, CSV and JSON. Compatible Responses servers can also receive PDFs. Files travel with subsequent turns in the same conversation.
 - The calculator asks before running by default. Expand a tool card to inspect it. Approve external MCP servers in **Settings → Tools & permissions**, enable individual tools in the chat and review each invocation. A remote agent can operate its own tools independently.
 
+## Hands-free voice
+
+Opening **Voice** or invoking Nostos as Android’s default assistant starts listening once voice is configured and you grant microphone access. This includes upgrades from v0.1.2. Regular text chat and **Try the overlay** stay silent. To return to manual control, select **Push to talk** on the idle voice screen.
+
+Pause after speaking to send a turn. The microphone pauses while Nostos prepares and plays the answer, then reopens automatically. **Review before sending** still waits for confirmation when enabled. Tap to interrupt, or enable **Interrupt by speaking** in voice settings to keep listening during replies. Speaker feedback can trigger this option. Mute pauses capture and leaving the foreground ends the call.
+
 ## Talk to your AI
 
 Open **Settings → Voice** or tap the waveform in an empty composer.
@@ -62,7 +72,7 @@ Open **Settings → Voice** or tap the waveform in an empty composer.
 | Turn-based | One server can handle all three steps. Select **Transcriptions** or **Chat audio** for compatible audio-input models. Pick or type a **Speech model** and use **Preview speech**. Choose WAV or explicitly supported raw PCM. |
 | Realtime | Choose a compatible WebSocket service and model. Enter a voice and input transcription model if needed. Each session starts fresh. Audio starts after compatible session settings are confirmed. |
 
-To split providers, add a **Voice service only** endpoint. Neither mode contacts a fallback speech provider. Chat audio enables transcript review by default. Grant microphone access when starting a call. Hold to talk or choose hands-free and adjust the noise threshold. The hand button interrupts playback. The route picker lists call devices Android makes available. Leaving the foreground ends the call.
+To split providers, add a **Voice service only** endpoint. Neither mode contacts a fallback speech provider. Chat audio enables transcript review by default. Grant microphone access when starting a call. In hands-free mode, adjust the noise threshold in voice settings. The hand button interrupts playback. The route picker lists call devices Android makes available. Leaving the foreground ends the call.
 
 If your server swaps models out of memory, enable **Pre-warm chat model** under **Turn-based → Send to the current chat** and save. Nostos sends “Hi” once at call start with a one-token output limit while you can begin speaking. The switch applies only to that model and endpoint, including calls from the assistant. It starts off. This extra request can incur charges. It sends no conversation history and cannot guarantee a cache hit.
 
@@ -74,7 +84,7 @@ Go to **Settings → Default assistant → Set as default assistant**, then choo
 | :---: | :---: | :---: |
 | ![Translucent assistant over the launcher with a blue orb](docs/screenshots/assistant.png) | ![Speaking assistant with a route table, local radio choices and a detail view](docs/screenshots/talking.png) | ![Dark chat with a copyable code block](docs/screenshots/dark.png) |
 
-The overlay opens a fresh conversation. Tap the orb to start a configured call. A tap during playback interrupts it. Hold to continue speaking. **+** offers typing, attachments, call controls, details and **Open Nostos** as applicable. Closing cancels a pending request and restores your earlier conversation. Nostos ignores screen context and starts with the microphone off.
+The overlay opens a fresh conversation. The assistant shortcut starts a configured hands-free call automatically. Tap the orb to interrupt playback. In push-to-talk mode, tap the orb to start and hold it to speak. **+** offers typing, attachments, call controls, details and **Open Nostos** as applicable. Closing cancels a pending request and restores your earlier conversation. Nostos ignores screen context.
 
 A compatible agent can use the built-in [`show_panel` tool](docs/tools.md) for formatted instructions, comparisons and local interactive choices while speaking. Try asking it to compare two routes in a table with selectable alternatives. Tapping a choice changes the local explanation without sending a message.
 
@@ -84,7 +94,7 @@ All screenshots use synthetic data. The addresses are hidden with the in-app pri
 
 ## Compatibility and verification
 
-[Capability matrix](docs/capabilities.md) · [Checks and fixture guide](docs/testing.md) · [Release notes](releases/v0.1.2.md)
+[Capability matrix](docs/capabilities.md) · [Checks and fixture guide](docs/testing.md) · [Release notes](releases/v0.1.3.md)
 
 The test gateway supported streaming chat, native function results, on-screen panels, vision and turn-based voice on selected routes. Responses varied by model. A separate WebSocket fixture verified Realtime, interruption and tool results. Check the matrix before choosing a mode.
 

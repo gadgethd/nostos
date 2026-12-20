@@ -103,7 +103,7 @@ class VoiceTest {
     @Test fun realtimeReconnectStartsFreshAndTruncatesUsingPlayedSamples() = runBlocking {
         MockWebServer().use { server ->
             val p = server.profile()
-            val v = VoiceSettings(mode = VoiceMode.Realtime, realtime = p.id, realtimeModel = "Live test",
+            val v = VoiceSettings(handsFree = false, mode = VoiceMode.Realtime, realtime = p.id, realtimeModel = "Live test",
                 transcription = "Listen", prewarm = setOf(PrewarmTarget(p.id, p.model)))
             server.enqueue(MockResponse().setResponseCode(403))
             val rejected = create(v,p)
@@ -268,7 +268,7 @@ class VoiceTest {
                 val chat = Chat(profileId = p.id, model = "Cirrus", draft = "Unsent",
                     controls = Controls(instructions = "Custom directions", maxOutput = 512),
                     attachment = Attachment(Kind.Text, "file", "text/plain", "Unsent file"))
-                val v = VoiceSettings(ttsModel = "Synth").withPrewarm(chat, true)
+                val v = VoiceSettings(handsFree = false, ttsModel = "Synth").withPrewarm(chat, true)
                 val scoped = Transport { base, ref -> if (p.base == base && ref == p.credential) "test" else "" }
                 val journal = Journal()
                 server.enqueue(mockJson("""{"choices":[{"message":{"content":""},"finish_reason":"length"}]}"""))
@@ -356,7 +356,7 @@ class VoiceTest {
     @Test fun stalledPrewarmNeverHoldsUpTranscriptionAndDoesNotRepeatBetweenTurns() = runBlocking {
         MockWebServer().use { server ->
             val p = server.profile()
-            val v = VoiceSettings(ttsModel = "Synth", prewarm = setOf(PrewarmTarget(p.id, p.model)))
+            val v = VoiceSettings(handsFree = false, ttsModel = "Synth", prewarm = setOf(PrewarmTarget(p.id, p.model)))
             server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
             repeat(2) {
                 server.enqueue(mockJson("""{"text":"Hello"}"""))
@@ -388,7 +388,7 @@ class VoiceTest {
     @Test fun losingFocusCancelsPendingPrewarmWithoutLateUiChanges() = runBlocking {
         MockWebServer().use { server ->
             val p = server.profile()
-            val v = VoiceSettings(prewarm = setOf(PrewarmTarget(p.id, p.model)))
+            val v = VoiceSettings(handsFree = false, prewarm = setOf(PrewarmTarget(p.id, p.model)))
             server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
             val session = create(v, p, p, p)
             try {
@@ -407,7 +407,7 @@ class VoiceTest {
     @Test fun mutedCancelledTooShortAndLostFocusDoNotSend() = runBlocking {
         MockWebServer().use { server ->
             val p = server.profile()
-            val call = create(VoiceSettings(), p,p,p)
+            val call = create(VoiceSettings(handsFree = false), p,p,p)
             try {
                 call.start()
                 assertEquals(Phase.Ready,latest.phase)
@@ -447,7 +447,7 @@ class VoiceTest {
     @Test fun approvedDeviceWebResultReturnsThroughChatAndOnlyTheAnswerIsSpoken() = runBlocking {
         MockWebServer().use { server ->
             val p = server.profile()
-            val settings = VoiceSettings(stt = p.id, tts = p.id, ttsModel = "Narrate")
+            val settings = VoiceSettings(handsFree = false, stt = p.id, tts = p.id, ttsModel = "Narrate")
             val controls = Controls(device = DeviceAccess(pages = true))
             val chat = Chat(profileId = p.id, model = p.model, controls = controls)
             val args = obj("url" to "https://example.org/tides")
@@ -512,7 +512,7 @@ class VoiceTest {
                         model.enqueue(mockStream("""{"choices":[{"delta":{"content":"**42**"},"finish_reason":"stop"}]}""","[DONE]"))
                         speech.enqueue(wave())
                     }
-                    val v = VoiceSettings(stt = stt.id, tts = tts.id, ttsModel = "Synth", sttModel = "Listen")
+                    val v = VoiceSettings(handsFree = false, stt = stt.id, tts = tts.id, ttsModel = "Synth", sttModel = "Listen")
                     val tools = kit(transport)
                     val chat = Chat(profileId = p.id, model = p.model)
                     val history = mutableListOf<Message>()
@@ -582,7 +582,7 @@ class VoiceTest {
                 received.add(it)
                 Message(role = Role.Assistant,text = "Ready",voice = true,status = Status.Playing)
             }
-            val settings = VoiceSettings(reviewTranscript = true, ttsModel = "Synth")
+            val settings = VoiceSettings(handsFree = false, reviewTranscript = true, ttsModel = "Synth")
             val session = create(settings,p,p,p,journal)
             try {
                 session.start()
@@ -604,6 +604,87 @@ class VoiceTest {
         }
     }
 
+    @Test fun oldDefaultsUpgradeToHandsFreeAndNewManualChoicePersists() {
+        val upgraded = VoiceSettings.read(obj("handsFree" to false, "threshold" to 930))
+        assertTrue(VoiceSettings().handsFree && upgraded.handsFree)
+        assertFalse(upgraded.voiceInterruptions)
+        assertEquals(930, upgraded.vadThreshold)
+        val manual = upgraded.copy(handsFree = false)
+        assertEquals(manual, VoiceSettings.read(manual.json()))
+        val interruptible = upgraded.copy(voiceInterruptions = true)
+        assertEquals(interruptible, VoiceSettings.read(interruptible.json()))
+    }
+
+    @Test fun handsFreeWaitsForPlaybackThenListensAgainWithoutTouch() = runBlocking {
+        MockWebServer().use { server ->
+            val p = server.profile()
+            repeat(2) {
+                server.enqueue(mockJson(obj("text" to "Hi")))
+                server.enqueue(wave())
+            }
+            audio.autoDrain = false
+            val journal = Journal {
+                assertNull(audio.input)
+                Message(role = Role.Assistant, text = "Hello", status = Status.Playing)
+            }
+            val call = create(VoiceSettings(ttsModel = "Speak"), p, p, p, journal)
+            try {
+                call.start()
+                repeat(2) { i ->
+                    assertEquals(Phase.Listening, latest.phase)
+                    assertTrue(latest.hasMic)
+                    val priorInput = requireNotNull(audio.input)
+                    audio.audio()
+                    audio.audio(36, 0)
+                    eventually { latest.phase == Phase.Speaking }
+                    assertFalse(latest.hasMic)
+                    assertNull(audio.input)
+                    call.mute()
+                    if (i == 0) call.mute()
+                    assertNull(audio.input)
+                    repeat(8) { priorInput(frame(2400)) }
+                    audio.players.last().gate.complete(Unit)
+                    eventually { !latest.canInterrupt }
+                    if (i == 1) {
+                        assertTrue(latest.muted)
+                        assertNull(audio.input)
+                        call.mute()
+                    }
+                    assertEquals(Phase.Listening, latest.phase)
+                    assertNotNull(audio.input)
+                    assertEquals(i + 1, latest.turns)
+                }
+                assertEquals(4, server.requestCount)
+                audio.focusLost()
+                assertNull(audio.input)
+                assertFalse(latest.active)
+            } finally { call.end() }
+        }
+    }
+
+    @Test fun optionalVoiceInterruptionStopsPlaybackAndStartsAnotherCapture() = runBlocking {
+        MockWebServer().use { server ->
+            val p = server.profile()
+            server.enqueue(mockJson(obj("text" to "Hi")))
+            server.enqueue(wave())
+            audio.autoDrain = false
+            val journal = Journal { Message(role = Role.Assistant, text = "Hi") }
+            val call = create(VoiceSettings(ttsModel = "Speak", voiceInterruptions = true), p, p, p, journal)
+            try {
+                call.start()
+                audio.audio()
+                audio.audio(36, 0)
+                eventually { latest.phase == Phase.Speaking }
+                assertTrue(latest.hasMic)
+                audio.audio()
+                eventually { latest.phase == Phase.Capturing }
+                assertTrue(audio.players.single().stopped)
+                assertEquals(Status.Interrupted, journal.entries.values.last().status)
+                assertEquals(2, server.requestCount)
+            } finally { call.end() }
+        }
+    }
+
     @Test fun noImplicitSynthesisModel() {
         MockWebServer().use { server ->
             val p = server.profile()
@@ -611,6 +692,59 @@ class VoiceTest {
                 runBlocking { Speech(transport).synthesize(p,VoiceSettings(),"Test") { _, _ -> fail() } }
             }
             assertEquals(0,server.requestCount)
+        }
+    }
+
+    @Test fun pushToTalkReportsTheFailingServiceAndStopsBeforeChat() = runBlocking {
+        MockWebServer().use { server ->
+            val p = server.profile()
+            server.enqueue(mockJson(obj("error" to "CUDA allocation failed: out of memory. private detail"))
+                .setResponseCode(500))
+            val journal = Journal()
+            val call = create(VoiceSettings(handsFree = false, sttModel = "Listen", ttsModel = "Speak"), p, p, p, journal)
+            try {
+                call.start()
+                call.push()
+                audio.audio()
+                call.releasePush()
+                eventually { latest.phase == Phase.Disconnected }
+                assertEquals("Transcription failed. The service reported a GPU memory allocation failure (HTTP 500).",
+                    latest.note)
+                assertFalse(latest.needsMicrophonePermission)
+                assertTrue(audio.released)
+                assertNull(audio.input)
+                assertTrue(audio.players.isEmpty())
+                assertTrue(journal.entries.isEmpty())
+                assertEquals(1, server.requestCount)
+                assertTrue(server.takeRequest().path.orEmpty().endsWith("/audio/transcriptions"))
+            } finally { call.end() }
+        }
+    }
+
+    @Test fun voiceDistinguishesChatAndSpeechErrorsAfterSuccessfulTranscription() = runBlocking {
+        for (chatFailure in listOf(true, false)) {
+            MockWebServer().use { server ->
+                val p = server.profile()
+                server.enqueue(mockJson(obj("text" to "Hello")))
+                val error = obj("error" to obj("code" to "out_of_memory", "message" to "private detail"))
+                if (!chatFailure) server.enqueue(mockJson(error).setResponseCode(503))
+                val journal = Journal {
+                    if (chatFailure) throw apiError(503, error)
+                    Message(role = Role.Assistant, text = "Hi")
+                }
+                val call = create(VoiceSettings(handsFree = false, ttsModel = "Speak"), p, p, p, journal)
+                try {
+                    call.start()
+                    call.push()
+                    audio.audio()
+                    call.releasePush()
+                    eventually { latest.phase == Phase.Disconnected }
+                    val stage = if (chatFailure) "Chat reply" else "Speech synthesis"
+                    assertEquals("$stage failed. The service reported a memory allocation failure (HTTP 503).", latest.note)
+                    assertEquals(if (chatFailure) 1 else 2, server.requestCount)
+                    assertNull(audio.input)
+                } finally { call.end() }
+            }
         }
     }
 
@@ -630,6 +764,8 @@ class VoiceTest {
                 audio.audio(36,0)
                 eventually { latest.phase == Phase.Disconnected }
                 assertTrue(latest.note.contains("401"))
+                assertTrue(latest.note.startsWith("Transcription failed."))
+                assertFalse(latest.needsMicrophonePermission)
                 assertTrue(audio.released)
                 assertNull(audio.input)
                 assertEquals(1,server.requestCount)

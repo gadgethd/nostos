@@ -66,13 +66,15 @@ fun AssistantSetup(w: Workspace) {
             Line(Icons.Rounded.Dns, "New conversations", w.selected?.let { "${it.model} · ${it.display(w.prefs.hideHosts)}" } ?: "Choose a model in chat first.")
             if (w.prefs.voice.mode == VoiceMode.Realtime && w.voiceReady())
                 Line(Icons.Rounded.GraphicEq, "Realtime calls", voiceDestination(w))
-            Line(Icons.Rounded.MicOff, "Mic off until you start", "Voice uses your configured services. No wake word or background listening.")
+            if (w.prefs.voice.handsFree)
+                Line(Icons.Rounded.Mic, "Hands-free shortcut", "The shortcut starts a configured call while unlocked. Closing the overlay stops the mic.")
+            else Line(Icons.Rounded.MicOff, "Push to talk", "Tap the orb to start a call, then hold it to speak.")
             Line(Icons.Rounded.VisibilityOff, "No screen sharing", "Nostos ignores screen content and assistant context. You can turn off Android’s screen sharing options in the picker.")
         }
         Primary(if (chosen) "Manage default assistant" else "Set as default assistant", Icons.Rounded.AutoAwesome) {
             settings()
         }
-        OutlinedButton({ context.startActivity(Intent(context, AssistantActivity::class.java).setAction(Intent.ACTION_ASSIST)) },
+        OutlinedButton({ context.startActivity(Intent(context, AssistantActivity::class.java)) },
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Try the overlay") }
         Text("If prompted, select Nostos under Android Settings → Apps → Default apps → Digital assistant app. Gesture availability depends on your system settings.",
             style = fonts.bodySmall, color = colors.onSurfaceVariant)
@@ -172,8 +174,9 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
                                     reveal = false
                                     options = false
                                 }
-                                if (interactive && !live && w.chat?.realtime == false) {
+                                if (interactive && !w.sending && w.chat?.realtime == false) {
                                     Line(Icons.Rounded.Keyboard, "Type a message") {
+                                        if (live) w.endVoice()
                                         typing = true; options = false; reveal = false
                                     }
                                     if (!w.busy) Line(Icons.Rounded.AttachFile, "Attach a file") {
