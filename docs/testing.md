@@ -7,12 +7,14 @@ All checked-in fixtures run locally with synthetic inputs. Keep credentials, rea
 Follow the [build guide](release.md) to set up Android and JDK 21. With one test emulator running, use the following commands from the project root.
 
 ```sh
+python3 -m unittest discover -s tools -p 'test_*.py'
 ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
 | Suite | Coverage |
 | --- | --- |
+| [Release](../tools/test_publish.py) | Simulated draft verification, public and private repositories, changed tags, switched visibility and replaced uploads |
 | [Wire](../app/src/test/java/dev/nostos/WireTest.kt) | Prefixed addresses, destination changes, fragmented UTF-8 and multi-line SSE, overlapping tool calls, structured options, reasoning, usage and malformed responses |
 | [Engine](../app/src/test/java/dev/nostos/EngineTest.kt) | Native continuations, call IDs, cancellation, redirect refusal, denied calls, interrupted audio context and replay prevention |
 | [Tools](../app/src/test/java/dev/nostos/ToolTest.kt) | Strict arguments, local panels, MCP negotiation, schema changes, cancellation after dispatch and duplicate suppression |
@@ -66,6 +68,6 @@ Remove the test mapping with `adb reverse --remove tcp:8765` and stop the fixtur
 
 ## Release coverage
 
-The v0.1.0 checks include 34 JVM tests and six instrumentation tests on each of API 31, 35 and 37. The signed package was also installed separately for the black-box checks. The network permission on API 37 was tested on a LAN in addition to the loopback tests. See [gateway and fixture results](capabilities.md) for the distinction between actual inference and scripted peer events.
+The v0.1.0 checks include six release tests, 34 JVM tests and six instrumentation tests on each of API 31, 35 and 37. The signed package was also installed separately for the black-box checks. The network permission on API 37 was tested on a LAN in addition to the loopback tests. See [gateway and fixture results](capabilities.md) for the distinction between actual inference and scripted peer events.
 
 A test emulator cannot establish physical microphone quality, echo cancellation, Bluetooth routing, hardware shortcuts, GrapheneOS behavior or accessibility with a real screen reader. Those remain handset checks. Fixture response times measure the harness and client, including any manual approval.

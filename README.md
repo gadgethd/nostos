@@ -10,7 +10,7 @@ Built in Kotlin with Jetpack Compose and Material 3. No Nostos account, analytic
 
 ## Install and connect
 
-1. Download `Nostos-v0.1.0.apk` and its `.sha256` file from **Releases**. Compare the digest with [the tested build](releases/v0.1.0.sha256). On a computer you can run `sha256sum -c Nostos-v0.1.0.apk.sha256` in the download directory.
+1. Download [Nostos-v0.1.0.apk](https://github.com/gadgethd/nostos/releases/download/v0.1.0/Nostos-v0.1.0.apk) and its [SHA-256 file](https://github.com/gadgethd/nostos/releases/download/v0.1.0/Nostos-v0.1.0.apk.sha256) from the [v0.1.0 release](https://github.com/gadgethd/nostos/releases/tag/v0.1.0). Compare the digest with [the tested build](releases/v0.1.0.sha256). On a computer you can run `sha256sum -c Nostos-v0.1.0.apk.sha256` in the download directory.
 2. Open the APK on Android and allow that installer when prompted. You can also use `adb install Nostos-v0.1.0.apk` on a connected test device.
 3. Tap **Connect an endpoint**, choose a distinct name, and enter a base URL such as `https://ai.example/lab/v1`. Include any prefix your server requires. Enter an API key only if the service requires one.
 4. Select **Chat Completions** or **Responses**. Tap **Discover models** or type an exact model or agent ID. In **Request options**, adjust streaming and Chat usage reporting to match your server. Save.

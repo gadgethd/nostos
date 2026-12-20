@@ -34,11 +34,18 @@ jobs:
       - name: Install Android build packages
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' "build-tools;$TOOLS"
-      - name: Verify and build without signing credentials
+      - name: Test release checks
         run: |
           python3 -m py_compile tools/*.py
-          ./gradlew --no-daemon --console=plain :app:lintDebug :app:testDebugUnitTest \
-            :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+          python3 -m unittest discover -s tools -p 'test_*.py'
+      - name: Run JVM tests and build the debug app and Android tests
+        run: |
+          ./gradlew --no-daemon --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
+            :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Lint app and tests
+        run: ./gradlew --no-daemon --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:lintDebug
+      - name: Assemble release without signing credentials
+        run: ./gradlew --no-daemon --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleRelease
 
   publish:
     name: Verify and publish the tested APK

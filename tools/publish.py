@@ -1,4 +1,4 @@
-"""Verify and optionally promote a private release draft. No signing material is used here."""
+"""Verify and optionally publish a reviewed draft. No signing material is used here."""
 
 import argparse
 import json
@@ -35,12 +35,19 @@ def check_draft(tag, commit, releases):
     return draft
 
 
+def repository_state(repo, data):
+    check(data["full_name"].casefold() == repo.casefold(), "Unexpected release destination")
+    check(data["visibility"] in ("private", "public"), "Unsupported repository visibility")
+    check(not data["archived"] and not data["disabled"], "Repository is unavailable")
+    return data["id"], data["visibility"]
+
+
 def main(tag, publish):
     check(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag), "Invalid tag")
     repo = os.environ["GITHUB_REPOSITORY"]
     check(re.fullmatch(r"[\w.-]+/nostos", repo), "Expected the Nostos repository")
     root = f"repos/{repo}"
-    check(api(root)["private"], "This workflow is for private releases")
+    destination = repository_state(repo, api(root))
     head = output("git", "rev-parse", "HEAD").strip()
     if publish:
         check(os.environ.get("GITHUB_REF") == f"refs/tags/{tag}", "Publishing requires the matching tag")
@@ -60,6 +67,8 @@ def main(tag, publish):
               sorted((a["id"], a["name"], a["updated_at"]) for a in draft["assets"]) ==
               sorted((a["id"], a["name"], a["updated_at"]) for a in current["assets"]),
               "Assets changed during validation")
+        check(repository_state(repo, api(root)) == destination, "Repository or visibility changed during validation")
+        check(api(f"{root}/commits/{tag}")["sha"] == head, "Remote tag no longer matches this commit")
         result = api(route, "--method", "PATCH", "-F", "draft=false", "-f", "make_latest=true")
         check(not result["draft"] and result["tag_name"] == tag, "Release was not published")
         print("Published", tag)

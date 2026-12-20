@@ -39,7 +39,7 @@ For a new version, update the version name and code and prepare matching release
 
 Before each push, check the complete outbound history including author and tag metadata, plus an export of every tracked file. Inspect the APK, unpacked resources, binary strings, notes and both assets. Run a secret scanner and a private identifying-data scan. Review screenshots visually for synthetic content and strip metadata. Keep scan reports outside the repository.
 
-The [Android workflow](../.github/workflows/android.yml) runs checks on main, pull requests, manual runs and matching version tags. The check job only has read access. For an authorized private release, push the reviewed main commit first and wait for the checks. Create the draft from that precise commit. The example assumes v0.1.0 has not been published yet.
+The [Android workflow](../.github/workflows/android.yml) runs checks on main, pull requests, manual runs and matching version tags. The check job only has read access. Push the reviewed main commit and check the results before pushing a version tag. Prepare the draft from that precise commit. On a public repository, publishing makes the APK and checksum available to everyone. The example assumes v0.1.0 has not been published yet.
 
 ```sh
 gh release create v0.1.0 --draft --target "$(git rev-parse HEAD)" \
@@ -56,4 +56,4 @@ After checking the annotated tag and repeating the privacy scan, push only the i
 git push origin refs/tags/v0.1.0
 ```
 
-The tag job runs after the checks. It uses the scoped workflow token to validate the repository visibility, draft, tag target, title, notes and both assets. It downloads and verifies the signed APK, rechecks the draft and promotes those same uploads. Missing or mismatched inputs stop publication. The signing key stays off the runner. After publication, download the release into a new directory and run `python3 tools/verify_apk.py v0.1.0 DIRECTORY` on the downloaded files.
+The tag job runs after the checks. It uses the scoped workflow token to validate the repository visibility, draft, tag target, title, notes and both assets. It downloads and verifies the signed APK, rechecks the draft, destination, visibility and remote tag and promotes those same uploads. Missing or mismatched inputs stop publication. The signing key stays off the runner. After publication, download the release into a new directory and run `python3 tools/verify_apk.py v0.1.0 DIRECTORY` on the downloaded files.
