@@ -160,9 +160,11 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
                 Surface(Modifier.fillMaxWidth(), color = colors.surfaceContainer, shape = smallRound) {
                     Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)) {
                         AttachmentRow(file) { w.change(c.id) { it.copy(attachment = null) } }
-                        if (file.kind == Kind.Image && info.image != true && !small)
-                            Text("Image support is unverified. The photo will be sent with your message.",
-                                style = fonts.bodySmall, color = colors.onSurfaceVariant)
+                        if (file.kind == Kind.Image && info.image != true && (!small || info.image == false)) {
+                            Text(if (info.image == false) "Choose a model with image support or remove the photo."
+                                else "Image support is unverified. The photo will be sent with your message.",
+                                style = fonts.bodySmall, color = if (info.image == false) colors.error else colors.onSurfaceVariant)
+                        }
                     }
                 }
             }

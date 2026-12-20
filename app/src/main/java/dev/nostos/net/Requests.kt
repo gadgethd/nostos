@@ -46,6 +46,8 @@ object Requests {
         for (m in messages) {
             if (m.role == Role.User) {
                 if (m.status != Status.Complete || m.voice && m.note.isNotBlank()) continue // Unsent or missing transcript
+                requireSafe(m.file?.kind != Kind.Image || profile.info(chat.model).image != false,
+                    "This conversation includes a photo. Choose a vision model or start a new chat.")
                 if (m.text.isNotBlank() || m.file != null) history.put(user(m, classic, m === messages.last()))
             } else {
                 // Preserve tool receipts even when the spoken answer was cut short.

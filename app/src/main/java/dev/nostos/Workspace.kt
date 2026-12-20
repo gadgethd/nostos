@@ -139,7 +139,8 @@ class Workspace(
     val policy get() = profile?.settings?.tools ?: ToolPolicy()
     val busy get() = sending || voice.active || switching || attachmentLoading || dictation.active || playing.isNotBlank()
     val canSend get() = !busy && profile != null && chat?.let {
-        !it.archived && it.model.isNotBlank() && (it.draft.isNotBlank() || it.attachment != null)
+        !it.archived && it.model.isNotBlank() && (it.draft.isNotBlank() || it.attachment != null) &&
+            !(it.attachment?.kind == Kind.Image && profile?.info(it.model)?.image == false)
     } == true
     var confirmation by mutableStateOf<Confirmation?>(null)
         private set
@@ -635,10 +636,10 @@ class Workspace(
         }
     }
 
-    private fun kit(c: Chat): ToolKit {
+    private fun kit(c: Chat, model: ModelInfo = requireNotNull(profile).info(c.model)): ToolKit {
         val owner = requireNotNull(profile)
         val rule = owner.settings.tools
-        val effective = rule.restrict(c.controls)
+        val effective = rule.forModel(c.controls, model)
         val memory = claims
         val dispatch: (String, String) -> Boolean = if (c.temporary) { turn, key -> memory.add("$turn/$key") } else db::claim
         return ToolKit(effective, rule.mcp, mcp, approve, dispatch,
@@ -646,7 +647,7 @@ class Workspace(
             stillAllowed = {
                 val current = chat
                 current?.id == c.id && profile?.id == owner.id && profile?.settings?.tools == rule &&
-                    rule.restrict(current.controls) == effective
+                    rule.forModel(current.controls, model) == effective
             }, display = { card ->
                 withContext(Dispatchers.Main.immediate) {
                     if (chat?.id == c.id) panel { it?.update(card) ?: PanelState(card) }
@@ -857,7 +858,16 @@ class Workspace(
         val entry = recordings.find { it.message == message.id }
         if (entry != null) {
             play(message.id) {
-                val bytes = withContext(dbThread) { db.audio.read(entry) }
+                val bytes = try {
+                    withContext(dbThread) { db.audio.read(entry) }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) {
+                    confirm("The saved recording can’t be played",
+                        "Remove this unreadable recording? Messages and attachments stay on your device." +
+                            if (message.text.isNotBlank()) " You can then choose to regenerate the speech." else "",
+                        "Remove recording") { write { db.audio.remove(entry.message); syncAudio() } }
+                    return@play
+                }
                 playSample(app) { output -> output(entry.format, bytes) }
             }
             return
@@ -874,7 +884,7 @@ class Workspace(
         confirm(if (message.voice) "Regenerate speech?" else "Read aloud?", details, "Play") {
             play(message.id) {
                 playSample(app) { output ->
-                    withContext(Dispatchers.IO) { Speech(transport).synthesize(server, v, message.text, output) }
+                    withContext(Dispatchers.IO) { Speech(transport).synthesize(server, v, speakable(message.text), output) }
                 }
             }
         }
@@ -951,7 +961,8 @@ class Workspace(
                 observe(server, model, service, voice)
             override suspend fun generate(text: String) = generate(text, true)
         }
-        val next = VoiceSession(scope, cfg, deviceFactory(), transport, kit(c), journal) { voice = it }
+        val model = if (v.mode == VoiceMode.Realtime) provider.info(v.realtimeModel) else provider.info(c.model)
+        val next = VoiceSession(scope, cfg, deviceFactory(), transport, kit(c, model), journal) { voice = it }
         session = next
         next.start()
     }
@@ -1027,7 +1038,10 @@ class Workspace(
         messages = emptyList()
         claims.clear()
         confirmation = null
-        if (!sending) selected?.let { newChat(it) }
+        scope.launch {
+            if (sending) snapshotFlow { sending }.first { !it }
+            if (!inAssistant && chat == null) selected?.let { newChat(it) }
+        }
     }
 
     fun beginAssistant(fromShortcut: Boolean = false) {

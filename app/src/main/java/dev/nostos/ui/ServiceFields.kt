@@ -67,7 +67,7 @@ fun ServiceFields(
     } else if (realtime) {
         Caption("A two-way voice conversation over one WebSocket. Choose a conversational audio model.")
         CatalogField(w, server, role, "Realtime model", v.realtimeModel, refresh = refresh) {
-            if (it != v.realtimeModel) change(provider(server.id).copy(realtimeModel = it.take(384), realtimeVoice = ""))
+            if (it != v.realtimeModel) change(provider(server.id).copy(realtimeModel = it.take(384), realtimeVoice = "", allowUnconfirmedLimit = false))
         }
         CatalogField(w, server, role, "Realtime voice", v.realtimeVoice, "Server default",
             voiceFor = v.realtimeModel, refresh = refresh) { change(provider(server.id).copy(realtimeVoice = it.take(120))) }

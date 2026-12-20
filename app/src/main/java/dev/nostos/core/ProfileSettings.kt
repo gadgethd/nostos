@@ -35,7 +35,7 @@ data class ToolPolicy(
     /** Never escalate a chat to match a newly granted profile permission. */
     fun restrict(chat: Controls) = chat.copy(
         calculator = if (!calculator || chat.calculator == Permission.Off) Permission.Off else Permission.Ask,
-        panel = Permission.Allow,
+        panel = if (chat.panel == Permission.Off) Permission.Off else Permission.Allow,
         device = DeviceAccess(
             pages = device.pages && chat.device.pages,
             wikipedia = device.wikipedia && chat.device.wikipedia,
@@ -91,4 +91,11 @@ fun Profile.suggestedVoice(): VoiceSettings {
         ttsVoice = v.ttsVoice.ifBlank { if (v.tts == this.id) voice(Service.Speech, v.ttsModel) else "" },
         realtimeVoice = v.realtimeVoice.ifBlank { if (v.realtime == this.id) voice(Service.Realtime, v.realtimeModel) else "" }
     )
+}
+
+/** An explicit lack of function calling support disables exposure and dispatch for this model. */
+fun ToolPolicy.forModel(chat: Controls, model: ModelInfo): Controls {
+    val allowed = restrict(chat)
+    return if (model.tools != false) allowed else allowed.copy(calculator = Permission.Off,
+        device = DeviceAccess(), panel = Permission.Off, remoteTools = emptySet())
 }

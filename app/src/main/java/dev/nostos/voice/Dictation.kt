@@ -121,7 +121,7 @@ class Dictation(
                 if (!heard) {
                     fail(id, "No speech detected. Try again or adjust speech sensitivity.")
                 } else if (localTest) {
-                    cancel()
+                    this@Dictation.cancel()
                     label = if (autoStopped) "Speech detected · stopped after ${voice.pauseMs} ms of quiet" else "Speech detected · test ended"
                 } else {
                     label = "Transcribing"
@@ -153,7 +153,7 @@ class Dictation(
             override fun onBeginningOfSpeech() = state("Hearing you")
             override fun onEndOfSpeech() = state("Transcribing on device")
             override fun onRmsChanged(rmsdB: Float) {
-                if (generation == id) level = (rmsdB / 12f).coerceIn(0f, 1f)
+                if (generation == id && rmsdB.isFinite()) level = (rmsdB / 12f).coerceIn(0f, 1f)
             }
             override fun onError(error: Int) = fail(id, when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Allow microphone access to dictate."

@@ -183,8 +183,13 @@ fun ControlsSheet(w: Workspace, close: () -> Unit) {
         Field("Instructions for this chat", controls.instructions, multi = true,
             hint = "How should the model respond?") { controls = controls.copy(instructions = it.take(8000)) }
         Section("Tools in this conversation")
-        Caption(if (policy.yolo) "YOLO is on. Enabled tools run automatically." else "Each action needs approval.")
+        Caption(if (policy.yolo) "YOLO is on. Enabled tools run automatically." else "Actions require approval. Displaying a panel is local.")
+        if (p.info(c.model).tools == false) Hint("This model reports no tool support. Your choices will apply to compatible models.", warning = true)
         Panel {
+            Toggle("Interactive panels", controls.panel != Permission.Off, "Display charts and choices on this device.") {
+                controls = controls.copy(panel = if (it) Permission.Allow else Permission.Off)
+            }
+            Rule()
             Toggle("Calculator", controls.calculator != Permission.Off,
                 if (policy.calculator) "" else "Off in this profile.", policy.calculator) {
                 controls = controls.copy(calculator = if (it) Permission.Ask else Permission.Off)

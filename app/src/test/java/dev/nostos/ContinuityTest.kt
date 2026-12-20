@@ -65,4 +65,22 @@ class ContinuityTest {
         assertEquals("Blocked", registry(true).execute("turn", action).stage)
         assertEquals(3, questions)
     }
+
+    @Test fun reportedModelLimitCannotBeOverriddenByYoloOrOldPermissions() {
+        val grants = ToolPolicy(yolo = true, device = DeviceAccess(true, true, true, true))
+        val original = grants.defaults()
+        val off = grants.forModel(original, ModelInfo("No-tools", tools = false))
+        assertEquals(Permission.Off, off.calculator)
+        assertEquals(Permission.Off, off.panel)
+        assertEquals(DeviceAccess(), off.device)
+        assertTrue(off.remoteTools.isEmpty())
+        assertEquals(Permission.Off, grants.forModel(original.copy(panel = Permission.Off), ModelInfo("Full", tools = true)).panel)
+        assertEquals(Permission.Ask, grants.forModel(original, ModelInfo("Full", tools = true)).calculator)
+        val textOnly = Profile(model = "Text", catalog = listOf(ModelInfo("Text", image = false)))
+        val photo = Message(role = Role.User, file = Attachment(Kind.Image, "image.jpg", "image/jpeg", "AA=="))
+        assertThrows(Problem::class.java) {
+            Requests.build(textOnly, Chat(profileId = textOnly.id, model = textOnly.model), listOf(photo), emptyList())
+        }
+        assertFalse(VoiceSettings(realtime = "old", allowUnconfirmedLimit = true).selectRealtime("new").allowUnconfirmedLimit)
+    }
 }

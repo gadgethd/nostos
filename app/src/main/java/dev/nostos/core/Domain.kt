@@ -272,7 +272,7 @@ data class VoiceSettings(
     fun selectSpeech(id: String) = if (tts == id) this else copy(tts = id, ttsModel = "",
         ttsVoice = "", defaultSpeech = false, rawPcm = false, streamSpeech = false)
     fun selectRealtime(id: String) = if (realtime == id) this else copy(realtime = id,
-        realtimeModel = "", realtimeVoice = "", transcription = "")
+        realtimeModel = "", realtimeVoice = "", transcription = "", allowUnconfirmedLimit = false)
 
     fun json() = obj("mode" to mode.name, "realtime" to realtime, "model" to realtimeModel,
         "voice" to realtimeVoice, "stt" to stt, "sttModel" to sttModel, "tts" to tts,
