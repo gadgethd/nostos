@@ -1,258 +1,279 @@
 package dev.nostos.ui
 
+import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import dev.nostos.*
+import dev.nostos.Section as PrefPage
 import dev.nostos.core.*
 import dev.nostos.net.*
-import kotlinx.coroutines.launch
+import java.util.Locale
 
 @Composable
 fun Settings(w: Workspace) {
-    val p = w.prefs
-    PageForm("Settings", w::back) {
-        Section("Connections")
-        Panel {
-            Line(Icons.Rounded.Dns, "Endpoints", "${w.profiles.size} saved on this device") { w.navigate(Page.Endpoints) }
-            Line(Icons.Rounded.GraphicEq, "Voice", p.voice.mode.label) { w.navigate(Page.VoiceSetup) }
-            Line(Icons.Rounded.AutoAwesome, "Default assistant", "Open Nostos over another app") { w.navigate(Page.Assistant) }
-            Line(Icons.Rounded.Build, "Tools & permissions", "On-device web tools, calculator, panels and MCP") { w.navigate(Page.Tools) }
+    when (w.section) {
+        PrefPage.Overview -> Overview(w)
+        PrefPage.Appearance -> PageForm("Appearance", w::back) {
+            val p = w.prefs
+            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                Beacon(Modifier.size(140.dp))
+            }
+            Section("Theme")
+            Choices(Appearance.entries, p.appearance, { it.label }) { w.preferences(p.copy(appearance = it)) }
+            Caption("Applies to chat, voice and the Android assistant.")
+            Panel {
+                Toggle("Dynamic colour", p.dynamic, "Use the Android system palette for controls and surfaces.") {
+                    w.preferences(p.copy(dynamic = it))
+                }
+            }
         }
-        Section("Appearance")
-        Choices(Appearance.entries, p.appearance, { it.label }) { w.preferences(p.copy(appearance = it)) }
+        PrefPage.Privacy -> Privacy(w)
+        PrefPage.Chat -> ChatPreferences(w)
+        PrefPage.About -> About(w)
+    }
+}
+
+private class SettingLink(val icon: ImageVector, val title: String, val words: String, val open: () -> Unit)
+
+@Composable
+private fun Overview(w: Workspace) {
+    val server = w.selected
+    var search by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var tests by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    fun leaveSearch() { search = false; query = "" }
+    BackHandler(search, ::leaveSearch)
+    val main = listOf(
+        SettingLink(Icons.Rounded.Dns, "Servers & models", "endpoint connection server profile defaults switch") { w.navigate(Page.Endpoints) },
+        SettingLink(Icons.Rounded.GraphicEq, "Voice & dictation", "mic push talk hands free interrupt on device transcribe microphone") { w.navigate(Page.VoiceSetup) },
+        SettingLink(Icons.Rounded.AutoAwesome, "Default assistant", "android gesture shortcut permission") { w.navigate(Page.Assistant) },
+        SettingLink(Icons.Rounded.ChatBubbleOutline, "Chat preferences", "instructions enter send prompts") { w.section = PrefPage.Chat },
+        SettingLink(Icons.Rounded.Contrast, "Appearance", "theme system dark light dynamic colour color") { w.section = PrefPage.Appearance },
+        SettingLink(Icons.Rounded.Tune, "Tools & MCP", "permissions yolo calculator clock wikipedia network web search actions") { w.navigate(Page.Tools) },
+        SettingLink(Icons.Rounded.Shield, "Privacy & data", "audio usage recordings delete storage temporary recent preview hide host lan permission") { w.section = PrefPage.Privacy },
+        SettingLink(Icons.Rounded.Info, "About Nostos", "help issues github license agpl version") { w.section = PrefPage.About }
+    )
+    val extra = buildList {
+        add(SettingLink(Icons.Rounded.Hearing, "Listening", "pause sensitivity quick balanced relaxed local test") {
+            w.navigate(Page.VoiceSetup); w.listeningRequested = true
+        })
+        if (server != null) {
+            add(SettingLink(Icons.Rounded.Cable, "Advanced routes", "path url http https API key port network") {
+                w.editProfile(server); w.editor().go(FormPage.Routes)
+            })
+            add(SettingLink(Icons.AutoMirrored.Rounded.FactCheck, "Test services", "last test errors results") { tests = true })
+            for (role in server.mainRoles()) {
+                val words = when (role) {
+                    Service.Speech -> "voice output speech synthesis tts wav pcm websocket"
+                    Service.Chat, Service.Responses -> "chat completions responses stream reasoning"
+                    Service.Realtime -> "realtime session call socket"
+                    else -> "transcription stt speech to text dictation"
+                }
+                add(SettingLink(Icons.Rounded.Tune, "${server.roleTitle(role)} model", words + " " + server.selection(role)) {
+                    val provider = server.provider(role, w.profiles)
+                    if (provider != null && provider.id != server.id) w.navigate(Page.VoiceSetup, server)
+                    else w.editProfile(server, role)
+                })
+            }
+        }
+    }
+    PageForm("Settings", { if (search) leaveSearch() else w.back() }, extra = {
+        Glyph(if (search) Icons.Rounded.Close else Icons.Rounded.Search, if (search) "Close search" else "Search settings") {
+            if (search) leaveSearch() else search = true
+        }
+    }) {
+        if (search) {
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            Field("Search settings", query, Modifier.focusRequester(focus)) { query = it }
+            val entries = (main + extra).filter { (it.title + " " + it.words).contains(query.trim(), true) }
+            if (entries.isEmpty()) Caption("No settings found. Try “voice”, “server” or “storage”.")
+            else LinkGroup(entries)
+        } else {
+            if (server == null) Panel {
+                Line(Icons.Rounded.Add, "Connect a server", "Use your own models for chat and voice.") {
+                    if (w.profiles.isEmpty()) w.editProfile() else w.navigate(Page.Endpoints)
+                }
+            } else Panel {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(server.name, style = fonts.titleLarge, modifier = Modifier.weight(1f))
+                        TextButton({ w.navigate(Page.Endpoints) }) { Text("Switch") }
+                    }
+                    StatusSummary(w, server)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton({ tests = true }) { Text(if (server.currentChecks(w.profiles).isEmpty()) "Test services" else "View results") }
+                        TextButton({ w.editProfile(server) }) { Text("Edit server") }
+                    }
+                }
+            }
+            LinkGroup(main.take(3))
+            LinkGroup(main.drop(3))
+        }
+    }
+    if (tests && server != null) TestSheet(w, server) { tests = false }
+}
+
+@Composable
+private fun LinkGroup(items: List<SettingLink>) {
+    Panel {
+        items.forEachIndexed { i, link ->
+            if (i > 0) Rule(52)
+            Line(link.icon, link.title, click = link.open)
+        }
+    }
+}
+
+@Composable
+private fun ChatPreferences(w: Workspace) {
+    val p = w.prefs
+    val owner = w.selected
+    var draft by remember(owner?.id) { mutableStateOf(owner?.settings?.instructions.orEmpty()) }
+    var discard by remember { mutableStateOf(false) }
+    val dirty = owner != null && draft != owner.settings.instructions
+    fun exit() { if (dirty) discard = true else w.back() }
+    BackHandler(dirty, ::exit)
+    PageForm("Chat preferences", ::exit) {
         Panel {
-            Toggle("Dynamic colour", p.dynamic, "Use the Android system palette.") { w.preferences(p.copy(dynamic = it)) }
-            Toggle("Send with Enter", p.enterToSend, "Use Shift + Enter for a new line on a keyboard.") {
+            Toggle("Send with Enter", p.enterToSend, "Shift + Enter starts a new line on a keyboard.") {
                 w.preferences(p.copy(enterToSend = it))
             }
+            Rule()
+            Toggle("Temporary by default", p.temporaryByDefault, "Applies to new chats and the Android assistant.") {
+                w.preferences(p.copy(temporaryByDefault = it))
+            }
         }
-        Section("Privacy")
-        LocalNetworkPermission()
+        if (owner != null) {
+            Section("New chats on ${owner.name}")
+            Field("Default instructions", draft, multi = true,
+                supporting = "Included in new conversations. Use Chat controls to change an existing conversation.") {
+                draft = it.take(8000)
+            }
+            Primary("Save instructions", enabled = dirty) { w.instructions(owner, draft); w.back() }
+        } else Caption("Connect a server to set default instructions.")
+    }
+    if (discard) Confirm("Discard instructions?", "Unsaved edits will be lost.", "Discard", { discard = false }, true, w::back)
+}
+
+private fun usage(bytes: Long) = when {
+    bytes == 0L -> "0 MiB"
+    bytes < 104_858L -> "Less than 0.1 MiB"
+    else -> String.format(Locale.getDefault(), "%.1f MiB", bytes / 1048576.0)
+}
+
+@Composable
+private fun Privacy(w: Workspace) {
+    val p = w.prefs
+    var limit by remember(p.audioLimitMiB) { mutableStateOf(p.audioLimitMiB.toString()) }
+    var discard by remember { mutableStateOf(false) }
+    val count = w.recordings.size
+    val newLimit = limit.toIntOrNull()?.takeIf { it in 0..8192 }
+    val dirty = limit != p.audioLimitMiB.toString()
+    fun exit() { if (dirty) discard = true else w.back() }
+    BackHandler(dirty, ::exit)
+    PageForm("Privacy & data", ::exit) {
+        Section("Assistant audio")
         Panel {
-            Toggle("Hide server addresses", p.hideHosts, "Show just endpoint names in chat, voice and the assistant. Details remain available in settings.") {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(usage(w.audioBytes), style = fonts.headlineMedium)
+                Caption("$count saved · ${p.audioLimitMiB} MiB limit")
+                LinearProgressIndicator(progress = { (w.audioBytes.toFloat() / w.audioLimit.coerceAtLeast(1L)).coerceIn(0f,1f) },
+                    modifier = Modifier.fillMaxWidth())
+            }
+            Rule()
+            Line(Icons.Rounded.DeleteOutline, "Delete saved audio", enabled = count > 0 && !w.busy, danger = true) {
+                w.confirm("Delete all saved audio?", "This removes $count assistant recordings (${usage(w.audioBytes)}). Transcripts and attachments stay. Generating new speech contacts your server.", "Delete", w::deleteAudio)
+            }
+        }
+        Field("Audio limit (MiB)", limit, keyboard = KeyboardType.Number,
+            supporting = "0–8192 MiB. The oldest recordings are removed first. Set 0 to stop saving audio.") {
+            if (it.length <= 4 && it.all(Char::isDigit)) limit = it
+        }
+        Primary("Apply limit", enabled = newLimit != null && dirty && !w.busy) {
+            if (newLimit != null) {
+                var total = w.audioBytes
+                val expired = w.recordings.takeWhile {
+                    val drop = total > newLimit * 1048576L
+                    if (drop) total -= it.bytes
+                    drop
+                }
+                if (expired.isEmpty()) w.audioQuota(newLimit)
+                else w.confirm("Lower audio limit?", "This removes the oldest ${expired.size} recordings (${usage(w.audioBytes - total)}). Messages, transcripts and attachments stay.", "Apply and remove") { w.audioQuota(newLimit) }
+            }
+        }
+        Caption("Original assistant speech plays offline. Regenerating missing speech sends the transcript to your selected service. Microphone audio isn’t saved.")
+        Section("Local history")
+        Panel {
+            Toggle("Temporary by default", p.temporaryByDefault, "Skip device history for new conversations, including the shortcut. Your server may retain requests.") {
+                w.preferences(p.copy(temporaryByDefault = it))
+            }
+            Rule()
+            Toggle("Hide server addresses", p.hideHosts, "Use server names in chat and voice. Connection settings still show the addresses.") {
                 if (it && w.profiles.distinctBy { server -> server.name.lowercase() }.size != w.profiles.size)
-                    w.notify("Give each endpoint a unique name before hiding addresses.")
+                    w.notify("Give each server a unique name before hiding addresses.")
                 else w.preferences(p.copy(hideHosts = it))
             }
-            if (android.os.Build.VERSION.SDK_INT >= 33) Toggle("Hide recent app previews", p.hidePreviews,
-                "Keep conversations out of the Android overview.") { w.preferences(p.copy(hidePreviews = it)) }
-            Line(Icons.Rounded.Shield, "History lives here",
-                "Chats, drafts and attachments stay in app storage. Your keys are protected by Android Keystore. Device backups are off.")
-            Line(Icons.Rounded.CloudOff, "No Nostos account or analytics",
-                "Sending shares this chat with its server. Voice uses the services you select. Each provider decides what it keeps.")
-        }
-        Text("Nostos   ·   ${dev.nostos.BuildConfig.VERSION_NAME}", style = fonts.labelLarge, color = colors.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp))
-    }
-}
-
-@Composable
-fun ToolSettings(w: Workspace) {
-    val p = w.prefs
-    val current = p.mcp
-    var form by remember { mutableStateOf(false) }
-    var url by remember { mutableStateOf("") }
-    var lan by remember { mutableStateOf(false) }
-    var key by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf("") }
-    var working by remember { mutableStateOf(false) }
-    var tools by remember { mutableStateOf<List<ExternalTool>?>(null) }
-    var confirmed by remember { mutableStateOf(setOf<String>()) }
-    var remove by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    PageForm("Tools & permissions", w::back) {
-        Hint("Nostos controls local functions and approved MCP calls. A remote agent can use its own tools independently.", icon = Icons.Rounded.VerifiedUser)
-        Section("On-device MCP for new chats")
-        DeviceToolsPanel(p.defaultDevice, compact = false) { w.preferences(p.copy(defaultDevice = it)) }
-        Text("Nostos runs these tools on this phone. For existing conversations, use Chat controls.",
-            style = fonts.bodySmall, color = colors.onSurfaceVariant)
-        Section("Calculator for new chats")
-        Choices(Permission.entries, p.defaultCalc, { it.label }) { w.preferences(p.copy(defaultCalc = it)) }
-        Text("Runs basic arithmetic on this device. Change the permission for an existing chat in Chat controls.",
-            style = fonts.bodyMedium, color = colors.onSurfaceVariant)
-        Section("On-screen panels for new chats")
-        Choices(Permission.entries, p.defaultPanel, { it.label }) { w.preferences(p.copy(defaultPanel = it)) }
-        Text("Lets a model display Markdown, tables and interactive options. Selections stay on this device.",
-            style = fonts.bodyMedium, color = colors.onSurfaceVariant)
-        Section("External MCP connection")
-        if (current != null) {
-            Panel {
-                Line(Icons.Rounded.Cable, "Approved server", current.url)
-                current.tools.forEach { Line(title = it.name, detail = it.description) }
-            }
-            Text("Enable individual tools in Chat controls. Each external call needs approval.", style = fonts.bodyMedium)
-            OutlinedButton({ remove = true }, enabled = !w.busy, modifier = Modifier.fillMaxWidth()) { Text("Disconnect server") }
-        } else if (!form) {
-            Text("Connect a trusted Streamable HTTP server. Only reviewed tools with simple arguments can be enabled.",
-                style = fonts.bodyMedium, color = colors.onSurfaceVariant)
-            Primary("Add MCP server", Icons.Rounded.Add, !w.busy) { form = true }
-        } else {
-            Field("MCP URL", url, hint = "https://tools.example/mcp", keyboard = KeyboardType.Uri, enabled = !working) {
-                url = it; tools = null; key = ""; lan = false; confirmed = emptySet()
-            }
-            if (url.trim().startsWith("http:", true)) Panel {
-                Toggle("Trust this LAN server", lan, Destination.WARNING, !working) { lan = it; tools = null }
-            }
-            LocalNetworkPermission(url, lan)
-            Field("API key (optional)", key, secret = true, enabled = !working) { key = it; tools = null }
-            Hint("Review contacts this server to list tools. It cannot install anything, read your phone or change settings.", warning = true)
-            Primary("Connect & review tools", Icons.Rounded.Search, url.isNotBlank(), working) {
-                scope.launch {
-                    working = true
-                    error = ""
-                    confirmed = emptySet()
-                    try { tools = w.inspectMcp(url, lan, key) } catch (e: Exception) { error = failure(e) }
-                    finally { working = false }
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                Rule()
+                Toggle("Hide recent app previews", p.hidePreviews, "Hide conversation content from Android Overview.") {
+                    w.preferences(p.copy(hidePreviews = it))
                 }
             }
-            tools?.let { list ->
-                if (list.isEmpty()) Hint("No supported tools were returned.")
-                else {
-                    list.forEach { t ->
-                        Panel {
-                            Toggle(t.name, t.identity in confirmed, t.description + "\n" + t.schema, !working) {
-                                confirmed = if (it) confirmed + t.identity else confirmed - t.identity
-                            }
-                        }
-                    }
-                    Primary("Approve selected tools", Icons.Rounded.Check, confirmed.isNotEmpty(), working) {
-                        scope.launch {
-                            working = true
-                            try {
-                                w.connectMcp(url, lan, key, list.filter { it.identity in confirmed })
-                                form = false; key = ""; tools = null
-                            } catch (e: Exception) { error = failure(e) }
-                            finally { working = false }
-                        }
-                    }
-                }
-            }
-            if (error.isNotEmpty()) Hint(error, error = true)
         }
-    }
-    if (remove) Confirm("Disconnect MCP?", "The key and approvals for this connection will be deleted.",
-        "Disconnect", { remove = false }, true, w::removeMcp)
-}
-
-@Composable
-private fun DeviceToolsPanel(access: DeviceAccess, compact: Boolean, change: (DeviceAccess) -> Unit) {
-    var expanded by remember { mutableStateOf(!compact) }
-    Panel {
-        if (compact) Line(Icons.Rounded.Public, "Web & device tools",
-            if (access.count == 0) "Off for this chat" else "${access.count} enabled in this chat",
-            end = { Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null) }) {
-            expanded = !expanded
-        }
-        if (expanded) {
-            Line(Icons.Rounded.TravelExplore, "Web reader", "Approve each site before opening it. Page excerpts go back to your model.")
-            Toggle("Read web pages", access.pages, "Read text and links from a public HTTPS address.") {
-                change(access.copy(pages = it))
-            }
-            Toggle("Wikipedia", access.wikipedia, "Look up an article by title on English Wikipedia.") {
-                change(access.copy(wikipedia = it))
-            }
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
-            Line(Icons.Rounded.PhoneAndroid, "On this phone", "These lookups run offline. Results go back to your model.")
-            Toggle("Search this chat’s pages", access.search, "Find words in the 24 most recent web excerpts in this chat.") {
-                change(access.copy(search = it))
-            }
-            Toggle("Local time", access.clock, "Share the date, time and UTC offset. No location access.") {
-                change(access.copy(clock = it))
-            }
-        }
-    }
-}
-
-@Composable
-fun ControlsSheet(w: Workspace, close: () -> Unit) {
-    val c = w.chat ?: return
-    val p = w.profile ?: return
-    var controls by remember { mutableStateOf(c.controls) }
-    var temperature by remember { mutableStateOf(controls.temperature?.toString().orEmpty()) }
-    var maximum by remember { mutableStateOf(controls.maxOutput?.toString().orEmpty()) }
-    var error by remember { mutableStateOf("") }
-    var advanced by remember { mutableStateOf(controls.schema.isNotBlank() || controls.thinking != null || controls.effort.isNotBlank() || controls.summary) }
-    var info by remember { mutableStateOf(false) }
-    Sheet("Chat controls", close) {
+        Section("Network & access")
+        LocalNetworkPermission()
         Panel {
-            Line(Icons.Rounded.Dns, c.model, p.display(w.prefs.hideHosts) + "\n" + p.protocol.label) { info = true }
+            Line(Icons.Rounded.Shield, "Private device storage", "Chats, drafts and selected files stay in app storage. Android Keystore protects credentials. Device backup is off.")
+            Rule(52)
+            Line(Icons.Rounded.CloudOff, "No Nostos account or analytics", "Sending shares context with the configured server. Voice, web tools and MCP contact the services you allow.")
         }
-        Field("Instructions for this chat", controls.instructions, multi = true,
-            hint = "How should the model respond?") { controls = controls.copy(instructions = it.take(8000)) }
-        Section("On-device MCP")
-        DeviceToolsPanel(controls.device, compact = true) { controls = controls.copy(device = it) }
-        Section("Calculator")
-        Choices(Permission.entries, controls.calculator, { it.label }) { controls = controls.copy(calculator = it) }
-        Section("On-screen panels")
-        Choices(Permission.entries, controls.panel, { it.label }) { controls = controls.copy(panel = it) }
-        w.prefs.mcp?.let { server ->
-            Section("MCP · ${server.url}")
-            Panel {
-                server.tools.forEach { t ->
-                    Toggle(t.name, t.identity in controls.remoteTools, "Ask before each external action.") {
-                        controls = controls.copy(remoteTools = if (it) controls.remoteTools + t.identity else controls.remoteTools - t.identity)
-                    }
-                }
-            }
+        PermissionLink(w)
+    }
+    if (discard) Confirm("Discard the new limit?", "Your current limit will remain in place.", "Discard", { discard = false }, false, w::back)
+}
+
+@Composable
+private fun About(w: Workspace) {
+    val context = LocalContext.current
+    fun open(path: String) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, "https://github.com/gadgethd/nostos$path".toUri())) }
+            .onFailure { w.notify("Install a browser to open GitHub.") }
+    }
+    PageForm("About Nostos", w::back) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Mark(76.dp)
+            Text("Nostos", style = fonts.headlineMedium, modifier = Modifier.padding(top = 12.dp))
+            Caption("${BuildConfig.VERSION_NAME} · build ${BuildConfig.VERSION_CODE}")
         }
-        Text("Remote agents can still use their own tools. Nostos shows server activity when it’s reported.",
-            style = fonts.bodySmall, color = colors.onSurfaceVariant)
-        Section("Model controls")
-        Text("Blank fields use server defaults. The server may reject or ignore optional fields. Nostos never retries with different settings.",
-            style = fonts.bodyMedium, color = colors.onSurfaceVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Field("Temperature", temperature, Modifier.weight(1f), "0 to 2", KeyboardType.Decimal) { temperature = it }
-            Field("Max tokens", maximum, Modifier.weight(1f), "Default", KeyboardType.Number) { maximum = it }
-        }
+        Section("Help")
         Panel {
-            Line(Icons.Rounded.Tune, "Advanced options", end = {
-                Icon(if (advanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
-            }) { advanced = !advanced }
+            Line(Icons.Rounded.Dns, "Connecting a server", "Enter your OpenAI-compatible API address. A bare host uses /v1. For HTTP, review the unencrypted LAN warning first.")
+            Rule(52)
+            Line(Icons.Rounded.GraphicEq, "Talking and dictating", "The keyboard mic fills a draft. Voice mode starts a conversation. Tap Beacon to interrupt a reply.")
+            Rule(52)
+            Line(Icons.Rounded.History, "Finding chats", "Open History to search offline, export a chat or start a temporary conversation.")
         }
-        if (advanced) {
-            Section("Reasoning effort")
-            Choices(listOf("", "low", "medium", "high"), controls.effort, { it.ifEmpty { "Auto" }.replaceFirstChar(Char::uppercase) }) {
-                controls = controls.copy(effort = it)
-            }
-            if (p.protocol == Protocol.Responses) Panel {
-                Toggle("Request reasoning summary", controls.summary, "Only explicit provider summaries are saved.") {
-                    controls = controls.copy(summary = it)
-                }
-            } else {
-                Section("Template thinking · compatible servers only")
-                Choices(listOf(null, true, false), controls.thinking, { when (it) { null -> "Omit"; true -> "On"; false -> "Off" } }) {
-                    controls = controls.copy(thinking = it)
-                }
-                Text("Sends chat_template_kwargs.enable_thinking.", style = fonts.bodySmall, color = colors.onSurfaceVariant)
-            }
-            Field("Structured output · JSON schema", controls.schema, hint = """{"type":"object", "properties":{}}""",
-                multi = true, supporting = "Optional. Sent with strict mode. Clear to request normal text.") {
-                controls = controls.copy(schema = it.take(16_000))
-            }
-        }
-        if (error.isNotBlank()) Hint(error, error = true)
-        Primary("Apply to this chat", Icons.Rounded.Check) {
-            error = when {
-                temperature.isNotBlank() && temperature.toDoubleOrNull()?.let { it in 0.0..2.0 } != true -> "Choose a temperature between 0 and 2."
-                maximum.isNotBlank() && maximum.toIntOrNull()?.let { it in 1..1_000_000 } != true -> "Check the output token limit."
-                controls.schema.isNotBlank() && runCatching { parseObject(controls.schema).str("type") }.getOrNull() != "object" ->
-                    "Enter a JSON object schema with type set to object."
-                else -> ""
-            }
-            if (error.isEmpty()) {
-                val final = controls.copy(temperature = temperature.toDoubleOrNull(), maxOutput = maximum.toIntOrNull())
-                w.change(c.id) { it.copy(controls = final) }
-                close()
-            }
+        Section("Project")
+        Panel {
+            Line(Icons.Rounded.Code, "Source & documentation", "Open GitHub") { open("") }
+            Rule(52)
+            Line(Icons.Rounded.BugReport, "Report an issue", "Remove addresses, keys and private conversation details first.") { open("/issues") }
+            Rule(52)
+            Line(Icons.Rounded.Description, "GNU AGPL version 3", "AGPL-3.0-only · View license on GitHub") { open("/blob/main/LICENSE") }
         }
     }
-    if (info) ModelDetails(p.info(c.model)) { info = false }
 }
