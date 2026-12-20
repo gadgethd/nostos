@@ -31,6 +31,9 @@ class PublicationTest(unittest.TestCase):
         if args:
             self.assertEqual(route, root + "/releases/7")
             self.assertIn("PATCH", args)
+            self.assertIn("draft=false", args)
+            self.assertIn(f"tag_name={self.tag}", args)
+            self.assertIn(f"target_commitish={self.head}", args)
             self.writes.append(route)
             return dict(self.current, draft=False)
         return {

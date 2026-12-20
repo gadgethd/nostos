@@ -69,7 +69,9 @@ def main(tag, publish):
               "Assets changed during validation")
         check(repository_state(repo, api(root)) == destination, "Repository or visibility changed during validation")
         check(api(f"{root}/commits/{tag}")["sha"] == head, "Remote tag no longer matches this commit")
-        result = api(route, "--method", "PATCH", "-F", "draft=false", "-f", "make_latest=true")
+        # A draft edit that omits tag_name can replace it with a temporary name.
+        result = api(route, "--method", "PATCH", "-f", f"tag_name={tag}", "-f", f"target_commitish={head}",
+                     "-F", "draft=false", "-f", "make_latest=true")
         check(not result["draft"] and result["tag_name"] == tag, "Release was not published")
         print("Published", tag)
     else:
