@@ -298,8 +298,8 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
 
 @Composable
 private fun OverlayAction(close: Boolean, label: String, invoke: () -> Unit) {
-    IconButton(invoke, modifier = Modifier.size(54.dp)) {
-        Canvas(Modifier.size(24.dp).semantics { contentDescription = label }) {
+    IconButton(invoke, modifier = Modifier.size(54.dp).semantics { contentDescription = label }) {
+        Canvas(Modifier.size(24.dp)) {
             val d = size.minDimension * if (close) .28f else .36f
             fun stroke(dx: Float, dy: Float) {
                 val v = androidx.compose.ui.geometry.Offset(dx, dy)

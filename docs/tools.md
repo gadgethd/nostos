@@ -6,7 +6,7 @@ A server may run tools within its own infrastructure. Nostos displays catalog en
 
 Two built-in servers run inside the Android process. **Nostos Utilities** provides arithmetic and the device clock. **Nostos Web** reads and searches web material. The app uses [MCP initialization](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle), `tools/list` and `tools/call` over a [custom in-memory transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports). The phone opens no listening port and launches no external process. These tools work without an external MCP connection.
 
-Open **Chat controls → Web & device tools** for the current conversation or **Settings → Tools & permissions** for defaults on future conversations. The new tools start off. Phone-hosted tools still require a model that can call functions. Results and tool receipts become part of the chat.
+Open **Chat controls → Web & device tools** for the current conversation or **Settings → Tools & permissions** for defaults on future conversations. The new tools are off by default. Phone-hosted tools still require a model that can call functions. Results and tool receipts become part of the chat.
 
 | Tool | Arguments | Behaviour |
 | --- | --- | --- |

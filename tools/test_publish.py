@@ -10,7 +10,7 @@ import publish
 
 
 class PublicationTest(unittest.TestCase):
-    tag = "v0.1.1"
+    tag = "v0.1.2"
     repo = "example/nostos"
     head = "a" * 40
 
@@ -38,7 +38,7 @@ class PublicationTest(unittest.TestCase):
             return dict(self.current, draft=False)
         return {
             root: self.repository,
-            root + "/releases?per_page=100": [dict(tag_name="v0.1.0", draft=False), self.draft],
+            root + "/releases?per_page=100": [dict(tag_name="v0.1.1", draft=False), self.draft],
             root + "/releases/7": self.current,
             root + "/commits/" + self.tag: {"sha": self.remote}
         }[route]

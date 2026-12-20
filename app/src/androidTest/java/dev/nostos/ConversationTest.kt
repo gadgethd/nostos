@@ -108,6 +108,11 @@ class ConversationTest {
             ActivityScenario.launch<AssistantActivity>(intent).use { scenario ->
                 scenario.onActivity { assertNull(it.intent.extras) }
                 await(hasContentDescription("Assistant options"))
+                // Accessibility services must see the label on the full action, even if the drawing is clipped.
+                for (label in listOf("Assistant options", "Close assistant")) {
+                    ui.onNodeWithContentDescription(label, useUnmergedTree = true)
+                        .assertHasClickAction().assertIsDisplayed()
+                }
                 ui.onNodeWithText("Ignored context").assertDoesNotExist()
                 button("Assistant options").performClick()
                 await(hasText("Type a message"))

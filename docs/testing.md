@@ -46,8 +46,8 @@ python3 -u tools/fixture.py
 In another terminal, verify the artifact and run the [black-box check](../tools/device_smoke.py).
 
 ```sh
-python3 tools/verify_apk.py v0.1.1
-python3 tools/device_smoke.py dist/Nostos-v0.1.1.apk
+python3 tools/verify_apk.py v0.1.2
+python3 tools/device_smoke.py dist/Nostos-v0.1.2.apk
 ```
 
 This installs the APK, verifies a rejected HTTP profile, approves that exact destination and chooses chat, transcription and speech settings from a single server. It checks a streamed reply and usage, approves the calculator, opens an assistant panel and verifies draft isolation. It removes its port mapping, force-stops the app, relaunches offline, reopens the saved conversation and verifies cached Realtime and speech choices. It refuses to overwrite an installation or operate on a physical device. The test app and its synthetic history remain available for inspection.
@@ -66,11 +66,11 @@ Run `adb reverse tcp:8765 tcp:8765` with the fixture still running. Use the exis
 1. In the editor, enter a host and optional port with no scheme. Check the expanded HTTPS URL. A bare address adds `/v1`, while the example fixture needs its explicit `/demo/v1` prefix. No requests should appear while typing.
 2. Choose **Discover services & models** and check the five API routes. Try **Save & set up voice**. Select `Orion`. The only reported transcription model is `Listen`. Pick `Sonata` and `Cove` for speech, then check `Call` and `Wren` in Realtime. All use the same profile.
 3. Preview speech with the fixture available. Check that the synthesis model becomes **Used here** and remains available after a refresh. Stop the fixture. Open each picker offline and check that a failed refresh leaves previous choices intact.
-4. For an upgrade, install the published v0.1.0 APK on a separate test emulator. Save a conversation, a draft, voice IDs and the pre-warm toggle. Install v0.1.1 over it with `adb install -r`. Check the original settings offline before refreshing and verify the selection after a fresh lookup.
+4. For an upgrade, install the published v0.1.1 APK on a separate test emulator. Save a conversation, a draft, voice IDs and the pre-warm toggle. Install v0.1.2 over it with `adb install -r`. Check the original settings offline before refreshing and verify the selection after a fresh lookup.
 
-### On-device tools in the preview
+### On-device tools
 
-1. Upgrade a test conversation from v0.1.1. Check that new tools start off. In **Chat controls → Web & device tools** select individual capabilities and tap **Apply to this chat**. Defaults for the next chat are independent.
+1. Upgrade a test conversation from v0.1.1. Check that the new tools are off by default. In **Chat controls → Web & device tools** select individual capabilities and tap **Apply to this chat**. Defaults for the next chat are independent.
 2. With a tool-capable test model, request a public page. Deny the first attempt and verify no page access. In another turn check the exact proposed URL and approve it once. Check the source and text in the expanded result. Websites receive the path and query. Use only public, non-sensitive test inputs.
 3. Restart the app and ask the model to search a distinctive word in that chat’s excerpts. Verify that the result retains the source and no website is contacted. Repeat in an unrelated empty conversation to check isolation.
 4. During turn-based voice, request a page and then search that page from the next turn. Verify both tool results and check that speech receives the final answers. Test the assistant separately with the local clock enabled for new chats. The automated fixtures in this repository need no public network access.
@@ -93,7 +93,9 @@ Remove the test mapping with `adb reverse --remove tcp:8765` and stop the fixtur
 
 ## Release coverage
 
-The local preview adds tests for managed catalogs and in-process MCP. Check the signed preview separately with `tools/device_smoke.py` using the APK path as its argument. The script checks the signature, refuses an existing installation and prints the tested digest. The stable-release verifier above uses the published version and checksum.
+The v0.1.2 suite covers managed gateway catalogs and on-device MCP. It includes eight Python tests for publishing and UI automation, 71 JVM tests and 13 instrumentation tests per Android version. Run the instrumentation suite on API 31, 35 and 37. Let initial Android setup finish before starting the suite. A system dialog can take focus away from the app during a test.
+
+Check the signed APK separately with the commands above. The smoke test refuses an existing installation and prints the digest. For an upgrade test, install the older APK first on a separate emulator.
 
 The v0.1.1 checks include six release tests, 54 JVM tests and ten instrumentation tests on each of API 31, 35 and 37. The signed package was also installed separately for the black-box checks. The network permission on API 37 was tested on a LAN in addition to the loopback tests. See [gateway and fixture results](capabilities.md) for the distinction between actual inference and scripted peer events.
 

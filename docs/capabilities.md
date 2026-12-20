@@ -12,7 +12,7 @@ Nostos treats each server and model as a separate target. In the model picker, *
 
 The gateway's documentation and OpenAPI paths under the supplied prefix returned HTTP 200 with error envelopes. Discovery returned a usable catalog. Model labels below are anonymous. Tests used selected loaded profiles. A listing on its own only established discovery.
 
-## Local preview
+## New in v0.1.2
 
 | Check | Result |
 | --- | --- |

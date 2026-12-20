@@ -10,28 +10,36 @@ Built in Kotlin with Jetpack Compose and Material 3. No Nostos account, analytic
 
 ## Install and connect
 
-1. Download [Nostos-v0.1.1.apk](https://github.com/gadgethd/nostos/releases/download/v0.1.1/Nostos-v0.1.1.apk) and its [SHA-256 file](https://github.com/gadgethd/nostos/releases/download/v0.1.1/Nostos-v0.1.1.apk.sha256) from the [v0.1.1 release](https://github.com/gadgethd/nostos/releases/tag/v0.1.1). Compare the digest with [the tested build](releases/v0.1.1.sha256). On a computer you can run `sha256sum -c Nostos-v0.1.1.apk.sha256` in the download directory.
-2. Open the APK on Android and allow that installer when prompted. You can also use `adb install -r Nostos-v0.1.1.apk` on a connected test device.
+1. Download [Nostos-v0.1.2.apk](https://github.com/gadgethd/nostos/releases/download/v0.1.2/Nostos-v0.1.2.apk) and its [SHA-256 file](https://github.com/gadgethd/nostos/releases/download/v0.1.2/Nostos-v0.1.2.apk.sha256) from the [v0.1.2 release](https://github.com/gadgethd/nostos/releases/tag/v0.1.2). Compare the digest with [the tested build](releases/v0.1.2.sha256). On a computer you can run `sha256sum -c Nostos-v0.1.2.apk.sha256` in the download directory.
+2. Open the APK on Android and allow that installer when prompted. You can also use `adb install -r Nostos-v0.1.2.apk` on a connected test device.
 3. Tap **Connect an endpoint** and enter an IP address, a host with an optional port, or a full base URL such as `https://ai.example/lab/v1`. Bare addresses use HTTPS and add `/v1` if you leave out the path. Full URLs keep your prefix. Enter a key if needed.
 4. Select **Chat Completions** or **Responses**. **Save** looks up the catalogs and lets you pick a model. **Discover services & models** shows a summary first. To configure voice with the same address, choose **Save & set up voice**. For offline setup, turn off **Discover on save** and type a model ID.
 5. Check the model and destination above the chat. Selecting a different destination starts a separate conversation. The menu opens local search, pins and archives. **Explore offline** lets you use the app before adding a server.
 
 For an unencrypted private network, enter a literal private address, read the warning and enable **Trust this LAN endpoint** for that profile. HTTP and WS expose keys, prompts and audio in transit. Prefer HTTPS. On Android 17, grant local network access in the editor or Nostos settings for LAN servers. On systems with a separate app network switch, enable that permission too. [Network policy and privacy](docs/privacy.md)
 
-## Local preview
+## New in v0.1.2
 
-The working build adds **Gateway catalogs** and **On-device MCP**. The v0.1.1 download above predates these options.
+Nostos can find voice services on a managed gateway and run web and utility tools on your phone. Install the update over your existing copy to keep your chats and settings.
 
-- With a new private server address and no path, review the displayed `/v1` destination and **Gateway catalogs** switch. For an existing `/v1` endpoint, enable the switch in **Settings → Endpoints**, then choose **Discover services & models** and save. Managed gateways can advertise voices and other speech IDs outside the text API. Check the backend label and preview the selected speech ID. The picker keeps voices with their advertised engine.
-- Open **Chat controls → Web & device tools** to allow individual tools for one chat. Set defaults under **Settings → Tools & permissions** for new chats and the Android assistant. Try asking for the time, a summary of a public HTTPS page, or a Wikipedia article by title. Approve each page separately. **Search this chat’s pages** searches the most recent 24 source excerpts on the device. [Learn how on-device tools work](docs/tools.md#on-device-mcp).
+### Gateway catalogs
+
+For a new private server address with no path, review the displayed `/v1` destination and **Gateway catalogs** switch. For a saved `/v1` endpoint, turn on **Gateway catalogs** in **Settings → Endpoints**, choose **Discover services & models** and save. Nostos can find speech models and matching voices that the text API leaves out. The extra requests go to the same server without your API key.
+
+### On-device MCP
+
+Two built-in servers run inside the app. The new tools are off by default. Choose individual tools under **Chat controls → Web & device tools** or set defaults for new chats and the Android assistant in **Settings → Tools & permissions**.
+
+- **Nostos Utilities** provides the calculator and the phone’s local date and time.
+- **Nostos Web** reads a public HTTPS page or an English Wikipedia article by title. Approve each page separately. The site sees the request and the model receives the extracted text. **Search this chat’s pages** searches the last 24 saved excerpts locally. [How on-device tools work](docs/tools.md#on-device-mcp)
+
+| Services at one address | Speech model picker | On-device tools |
+| :---: | :---: | :---: |
+| ![Reported and previously used API routes for one demonstration server](docs/screenshots/discovery.png) | ![A saved speech model above other reported choices on the same server](docs/screenshots/speech-models.png) | ![Tool settings with page reading, Wikipedia, saved page search and local time disabled by default](docs/screenshots/tools.png) |
 
 ## One server for chat and voice
 
-Upgrading from v0.1.0? Install over the existing app. Tap the model at the top of a chat and choose **Refresh models**. Open **Settings → Voice** to review the transcription and speech servers. **Use chat server** brings both onto the current server if you previously used separate endpoints.
-
-| Services at one address | Speech model picker |
-| :---: | :---: |
-| ![Reported and previously used API routes for one demonstration server](docs/screenshots/discovery.png) | ![A saved speech model above other reported choices on the same server](docs/screenshots/speech-models.png) |
+Tap the model at the top of a chat and choose **Refresh models**. Open **Settings → Voice** to review the transcription and speech servers. **Use chat server** brings both onto the current server if you previously used separate endpoints.
 
 Tap the list beside a model field for role-specific matches or **All models**. Only one unambiguous reported or previously used model is suggested automatically. Check the IDs and save to apply them. The voice picker lists voice names separately from speech models. Servers can omit working models from their public list. In that case, type the ID and use **Preview speech**. A successful preview adds it to that server’s local list.
 
@@ -76,7 +84,7 @@ All screenshots use synthetic data. The addresses are hidden with the in-app pri
 
 ## Compatibility and verification
 
-[Capability matrix](docs/capabilities.md) · [Checks and fixture guide](docs/testing.md) · [Release notes](releases/v0.1.1.md)
+[Capability matrix](docs/capabilities.md) · [Checks and fixture guide](docs/testing.md) · [Release notes](releases/v0.1.2.md)
 
 The test gateway supported streaming chat, native function results, on-screen panels, vision and turn-based voice on selected routes. Responses varied by model. A separate WebSocket fixture verified Realtime, interruption and tool results. Check the matrix before choosing a mode.
 

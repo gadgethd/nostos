@@ -13,8 +13,8 @@ android {
         applicationId = "dev.nostos"
         minSdk = 31
         targetSdk = 37
-        versionCode = 3
-        versionName = "0.1.2-preview"
+        versionCode = 4
+        versionName = "0.1.2"
         testInstrumentationRunner = "dev.nostos.FixtureRunner"
     }
     if (releaseStore != null) {
