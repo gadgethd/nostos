@@ -2,6 +2,10 @@
 
 All checked-in fixtures run locally with synthetic inputs. Keep credentials, real conversations, personal files, recorded audio and real server addresses out of tests. Use a dedicated, unlocked English phone emulator. The Android test runner has a separate database.
 
+## Emulator setup
+
+For the Android 17 system image, verify that the AVD’s `target` matches the SDK image version before starting it. In our tests an older command-line tool wrote `target=android-0` for an Android 37.0 image. Android booted, but the emulator’s graphics driver crashed during system task snapshots. Setting `target=android-37.0` in the stopped test AVD’s `.ini` file resolved it. This setting belongs to the emulator and has no effect on the app’s target SDK.
+
 ## Automated checks
 
 Follow the [build guide](release.md) to set up Android and JDK 21. With one test emulator running, use the following commands from the project root.
@@ -88,6 +92,8 @@ Approve the first calculation. During the second reply, interrupt while the peer
 Remove the test mapping with `adb reverse --remove tcp:8765` and stop the fixture. Never use it as a general speech service.
 
 ## Release coverage
+
+The local preview adds tests for managed catalogs and in-process MCP. Check the signed preview separately with `tools/device_smoke.py` using the APK path as its argument. The script checks the signature, refuses an existing installation and prints the tested digest. The stable-release verifier above uses the published version and checksum.
 
 The v0.1.1 checks include six release tests, 54 JVM tests and ten instrumentation tests on each of API 31, 35 and 37. The signed package was also installed separately for the black-box checks. The network permission on API 37 was tested on a LAN in addition to the loopback tests. See [gateway and fixture results](capabilities.md) for the distinction between actual inference and scripted peer events.
 

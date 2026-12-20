@@ -44,6 +44,10 @@ def dump():
     result = []
     for item in root.iter("node"):
         x, y, right, bottom = map(int, re.findall(r"-?\d+", item.get("bounds")))
+        # Older Android versions can list off-screen Compose labels with empty bounds.
+        # Keep looking or scroll instead of treating the corner of the screen as a tap.
+        if right <= x or bottom <= y:
+            continue
         result.append((item, ((x + right) // 2, (y + bottom) // 2)))
     return result
 
