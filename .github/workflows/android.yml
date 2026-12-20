@@ -1,0 +1,66 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  JAVA_RELEASE: '21.0.12+8'
+  TOOLS: '36.0.0'
+
+jobs:
+  checks:
+    name: Lint, test and assemble
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the Gradle wrapper
+        run: |
+          echo '55243ef57851f12b070ad14f7f5bb8302daceeebc5bce5ece5fa6edb23e1145c  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check -
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_RELEASE }}
+      - name: Install Android build packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' "build-tools;$TOOLS"
+      - name: Verify and build without signing credentials
+        run: |
+          python3 -m py_compile tools/*.py
+          ./gradlew --no-daemon --console=plain :app:lintDebug :app:testDebugUnitTest \
+            :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+
+  publish:
+    name: Verify and publish the tested APK
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_RELEASE }}
+      - name: Install APK inspection tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;$TOOLS"
+          echo "$ANDROID_HOME/build-tools/$TOOLS" >> "$GITHUB_PATH"
+      - name: Match tag, commit, signed APK, notes and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/publish.py "$GITHUB_REF_NAME" --publish

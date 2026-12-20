@@ -1,0 +1,72 @@
+# Nostos
+
+**A native Android home for the models you run.** Connect an OpenAI-compatible server, choose a model or agent, then type, talk or use Android’s assistant gesture. Inference runs at the endpoints you choose. Chats, attachments and drafts live on your device.
+
+Built in Kotlin with Jetpack Compose and Material 3. No Nostos account, analytics, Play Services dependency or built-in inference provider. Android 12 or newer.
+
+| Welcome | Chat | Voice |
+| :---: | :---: | :---: |
+| ![Warm stone onboarding with a sailboat returning to the harbour](docs/screenshots/welcome.png) | ![Light chat showing a walking plan and a completed calculation](docs/screenshots/chat.png) | ![A live voice turn with both transcripts, audio timing and call controls](docs/screenshots/voice.png) |
+
+## Install and connect
+
+1. Download `Nostos-v0.1.0.apk` and its `.sha256` file from **Releases**. Compare the digest with [the tested build](releases/v0.1.0.sha256). On a computer you can run `sha256sum -c Nostos-v0.1.0.apk.sha256` in the download directory.
+2. Open the APK on Android and allow that installer when prompted. You can also use `adb install Nostos-v0.1.0.apk` on a connected test device.
+3. Tap **Connect an endpoint**, choose a distinct name, and enter a base URL such as `https://ai.example/lab/v1`. Include any prefix your server requires. Enter an API key only if the service requires one.
+4. Select **Chat Completions** or **Responses**. Tap **Discover models** or type an exact model or agent ID. In **Request options**, adjust streaming and Chat usage reporting to match your server. Save.
+5. Check the model and destination above the chat. Selecting a different destination starts a separate conversation. The menu opens local search, pins and archives. **Explore offline** lets you use the app before adding a server.
+
+For an unencrypted private network, enter a literal private address, read the warning and enable **Trust this LAN endpoint** for that profile. HTTP and WS expose keys, prompts and audio in transit. Prefer HTTPS. On Android 17, grant local network access in the editor or Nostos settings for LAN servers. On systems with a separate app network switch, enable that permission too. [Network policy and privacy](docs/privacy.md)
+
+## Chat and tools
+
+- Tap the model name to switch or refresh a cached catalog. Model details separate server claims from features observed during successful requests.
+- Use the sliders for instructions, generation limits, temperature, reasoning options, structured output and per-chat tools. Some servers reject unsupported fields. Start with defaults and turn off tools if your text endpoint rejects them.
+- Tap a message or its actions to copy, edit or branch. Regenerating asks before resending into a new branch. Stop cancels the stream. A partial answer and its status remain in history.
+- **+** opens the system document picker. Supported inputs include images, UTF-8 text, Markdown, CSV and JSON. Compatible Responses servers can also receive PDFs. Files travel with subsequent turns in the same conversation.
+- The calculator asks before running by default. Expand a tool card to inspect it. Approve external MCP servers in **Settings → Tools & permissions**, enable individual tools in the chat and review each invocation. A remote agent can operate its own tools independently.
+
+## Talk to your AI
+
+Open **Settings → Voice** or tap the waveform in an empty composer.
+
+| Mode | What to configure |
+| --- | --- |
+| Turn-based | Select a transcription service, a text chat and a speech service. Select **Transcriptions** or **Chat audio** for compatible audio-input models. Enter the synthesis model in **Speech model** and use **Preview speech**. Choose WAV or explicitly supported raw PCM. |
+| Realtime | Choose a compatible WebSocket service and model. Enter a voice and input transcription model if needed. Each session starts fresh. Audio starts after compatible session settings are confirmed. |
+
+To split providers, add a **Voice service only** endpoint. Neither mode contacts a fallback speech provider. Chat audio enables transcript review by default. Grant microphone access when starting a call. Hold to talk or choose hands-free and adjust the noise threshold. The hand button interrupts playback. The route picker lists call devices Android makes available. Leaving the foreground ends the call.
+
+## Android assistant
+
+Go to **Settings → Default assistant → Set as default assistant**, then choose Nostos in Android’s digital assistant settings. **Try the overlay** works before changing the default. Use the configured assistant gesture or button while unlocked.
+
+| Compact | A model calls `show_panel` | Dark chat |
+| :---: | :---: | :---: |
+| ![Translucent assistant over the launcher with a blue orb](docs/screenshots/assistant.png) | ![Speaking assistant with a route table, local radio choices and a detail view](docs/screenshots/talking.png) | ![Dark chat with a copyable code block](docs/screenshots/dark.png) |
+
+The overlay opens a fresh conversation. Tap the orb to start a configured call. A tap during playback interrupts it. Hold to continue speaking. **+** offers typing, attachments, call controls, details and **Open Nostos** as applicable. Closing cancels a pending request and restores your earlier conversation. Nostos ignores screen context and starts with the microphone off.
+
+A compatible agent can use the built-in [`show_panel` tool](docs/tools.md) for formatted instructions, comparisons and local interactive choices while speaking. Try asking it to compare two routes in a table with selectable alternatives. Tapping a choice changes the local explanation without sending a message.
+
+![Wide layout with searchable local history and an active conversation](docs/screenshots/tablet.png)
+
+All screenshots use synthetic data. The addresses are hidden with the in-app privacy setting. The voice timing shown here includes a fixture and a manual approval.
+
+## Compatibility and verification
+
+[Capability matrix](docs/capabilities.md) · [Checks and fixture guide](docs/testing.md) · [Release notes](releases/v0.1.0.md)
+
+The test gateway supported streaming chat, native function results, on-screen panels, vision and turn-based voice on selected routes. Responses varied by model. A separate WebSocket fixture verified Realtime, interruption and tool results. Check the matrix before choosing a mode.
+
+## Build
+
+Use JDK 21 and the Android SDK with platform 37.0 and build tools 36.0.0. Set `ANDROID_HOME` and `JAVA_HOME` for your installation. The wrapper pins Gradle and its distribution checksum.
+
+```sh
+./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+./gradlew :app:connectedDebugAndroidTest
+./gradlew :app:assembleRelease
+```
+
+The connected suite needs an unlocked English phone emulator. Debug APKs use `dev.nostos.debug`. The release build uses `dev.nostos` and is unsigned without the external distribution credentials. Outputs are under `app/build/outputs/apk/`. See [building and publishing](docs/release.md) for signing, verification and the tag workflow.

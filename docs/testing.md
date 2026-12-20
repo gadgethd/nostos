@@ -1,0 +1,71 @@
+# Verifying Nostos
+
+All checked-in fixtures run locally with synthetic inputs. Keep credentials, real conversations, personal files, recorded audio and real server addresses out of tests. Use a dedicated, unlocked English phone emulator. The Android test runner has a separate database.
+
+## Automated checks
+
+Follow the [build guide](release.md) to set up Android and JDK 21. With one test emulator running, use the following commands from the project root.
+
+```sh
+./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+./gradlew :app:connectedDebugAndroidTest
+```
+
+| Suite | Coverage |
+| --- | --- |
+| [Wire](../app/src/test/java/dev/nostos/WireTest.kt) | Prefixed addresses, destination changes, fragmented UTF-8 and multi-line SSE, overlapping tool calls, structured options, reasoning, usage and malformed responses |
+| [Engine](../app/src/test/java/dev/nostos/EngineTest.kt) | Native continuations, call IDs, cancellation, redirect refusal, denied calls, interrupted audio context and replay prevention |
+| [Tools](../app/src/test/java/dev/nostos/ToolTest.kt) | Strict arguments, local panels, MCP negotiation, schema changes, cancellation after dispatch and duplicate suppression |
+| [Voice](../app/src/test/java/dev/nostos/VoiceTest.kt) | Session negotiation, reconnection, playback truncation, noise, focus, transcript review, mute, barge-in, split services and an approved calculation |
+| [Android](../app/src/androidTest/java/dev/nostos) | Keystore isolation, migrations, pending message recovery, picker access, image sanitization, local-only navigation, HTTP policy, offline search, branching, separate voice service and assistant isolation |
+
+## Exact signed APK
+
+Download the two release assets into `dist/`. Put `adb`, `aapt` and `apksigner` on PATH. Use an emulator with a hardware keyboard, default display settings, no Nostos release installed and no other reverse mapping on port 8765. Set `ANDROID_SERIAL` to the dedicated emulator listed by `adb devices`.
+
+In one terminal, start the [loopback fixture](../tools/fixture.py). For the optional voice checks also install `espeak-ng` and `ffmpeg` on the development machine.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r tools/requirements.txt
+python3 -u tools/fixture.py
+```
+
+In another terminal, verify the artifact and run the [black-box check](../tools/device_smoke.py).
+
+```sh
+python3 tools/verify_apk.py v0.1.0
+python3 tools/device_smoke.py dist/Nostos-v0.1.0.apk
+```
+
+This installs the APK, verifies a rejected HTTP profile, approves that exact destination, checks a streamed reply and usage, approves the calculator, opens an assistant panel and verifies draft isolation. It removes its port mapping, force-stops the app, relaunches offline and reopens the saved conversation. It refuses to overwrite an installation or operate on a physical device. The test app and its synthetic history remain available for inspection.
+
+## Interactive checks
+
+Run `adb reverse tcp:8765 tcp:8765` with the fixture still running. Use the existing **Harbour** profile, or configure HTTP on the numeric IPv4 loopback address, port 8765, path `/demo/v1`, no key, model `Orion`. Approve cleartext for that test address. Keep streaming on for tool calls. Repeat with a separate Responses profile.
+
+- Send `code`, `compare`, `calculate` and `slow` as separate turns. Copy code, change a panel selection, deny a calculation, then stop the long stream. Selection must leave the fixture event count unchanged.
+- Send `malformed`, `empty`, `auth` and `context-limit` individually. Inspect the error and retained history. Interrupt a stream by stopping the fixture. Restart it and send a fresh turn. There should be no automatic replay.
+- Test the system assistant picker, launch gesture, **+** menu and dismiss button. Try typing with a large font and the keyboard visible. An existing draft should survive a separate assistant invocation.
+- Check a wide layout, dark theme, a larger font scale and the order of accessible labels. Verify the destination is still visible before sending.
+
+### Turn-based voice
+
+Use a fresh fixture process. Choose **Transcriptions** and select the test profile for both services. Use the synthetic speech model `Synth` with **WAV**. Leave transcript review off for this check. First deny the microphone permission, then grant it in Android settings. With the host microphone disabled, feed synthetic speech through the emulator or hold push-to-talk for a second with emulated silence.
+
+The peer checks the WAV format and returns fixed transcripts in sequence. It does no speech recognition. The first turn exercises an approved calculator call and a spoken result. The second shows the route panel. Interrupt during speech, inspect history and try another turn. Look for `transcribe`, `calculator-returned`, `panel-returned` and `synthesis`. Test hands-free with non-silent synthetic samples, a quiet gap and a second utterance during playback. Confirm mute and leaving the app stop capture.
+
+### Realtime
+
+Select **Realtime** and point its WebSocket service at the test profile. Supply a synthetic model ID such as `Call`. Start a new session and hold push-to-talk for at least a second per turn. The fixture requires negotiated 24 kHz mono PCM16, client turn detection and disabled automatic truncation.
+
+Approve the first calculation. During the second reply, interrupt while the peer is still streaming, then send a third turn. Check for `ws-calculator`, `ws-panel`, `ws-cancel`, `ws-truncated` and three `ws-turn` events on one connection. Ending the session should produce `ws-close`. Stop the peer mid-call to verify disconnection. Reconnect explicitly to a fresh session.
+
+Remove the test mapping with `adb reverse --remove tcp:8765` and stop the fixture. Never use it as a general speech service.
+
+## Release coverage
+
+The v0.1.0 checks include 34 JVM tests and six instrumentation tests on each of API 31, 35 and 37. The signed package was also installed separately for the black-box checks. The network permission on API 37 was tested on a LAN in addition to the loopback tests. See [gateway and fixture results](capabilities.md) for the distinction between actual inference and scripted peer events.
+
+A test emulator cannot establish physical microphone quality, echo cancellation, Bluetooth routing, hardware shortcuts, GrapheneOS behavior or accessibility with a real screen reader. Those remain handset checks. Fixture response times measure the harness and client, including any manual approval.

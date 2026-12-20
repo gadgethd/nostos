@@ -1,0 +1,117 @@
+package dev.nostos
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import dev.nostos.ui.*
+
+class MainActivity : ComponentActivity() {
+    private val state get() = (application as Nostos).workspace
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            NostosTheme(state.prefs) {
+                SideEffect {
+                    if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!state.prefs.hidePreviews)
+                }
+                Root(state)
+            }
+        }
+    }
+
+    override fun onPause() {
+        state.endVoice()
+        super.onPause()
+    }
+}
+
+@Composable
+fun NoticeHost(state: Workspace, modifier: Modifier = Modifier) {
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(state) {
+        state.notices.collect { message -> snackbar.showSnackbar(message) }
+    }
+    SnackbarHost(snackbar, modifier)
+}
+
+@Composable
+private fun Root(w: Workspace) {
+    BackHandler(w.ready && w.page != Page.Chat && w.page != Page.Welcome) { w.back() }
+    Box(Modifier.fillMaxSize().background(colors.surface).safeDrawingPadding().imePadding()) {
+        if (!w.ready) CircularProgressIndicator(Modifier.align(Alignment.Center))
+        else if (w.startupError.isNotEmpty()) Hint(w.startupError, error = true)
+        else key(w.page) {
+            when (w.page) {
+                Page.Welcome -> Welcome(w)
+                Page.Editor -> EndpointEditor(w)
+                Page.Endpoints -> Endpoints(w)
+                Page.Settings -> Settings(w)
+                Page.Chat -> if (!w.inAssistant) ChatScreen(w)
+                Page.History -> HistoryScreen(w)
+                Page.Voice -> if (!w.inAssistant) VoiceScreen(w)
+                Page.VoiceSetup -> VoiceSetup(w)
+                Page.Tools -> ToolSettings(w)
+                Page.Assistant -> AssistantSetup(w)
+            }
+        }
+        NoticeHost(w, Modifier.align(Alignment.BottomCenter))
+        if (!w.inAssistant) ApprovalDialog(w)
+    }
+}
+
+@Composable
+fun ApprovalDialog(w: Workspace) {
+    val transcript = w.voice.reviewText
+    if (transcript.isNotBlank()) {
+        var text by remember(transcript) { mutableStateOf(transcript) }
+        AlertDialog(
+            onDismissRequest = { w.reviewTranscript(null) },
+            title = { Text("Review transcript") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Microphone paused. Check the wording before sending to ${voiceDestination(w)}.",
+                        style = fonts.bodyMedium)
+                    Field("What you said", text, multi = true) { if (it.length <= 16_000) text = it }
+                }
+            },
+            confirmButton = {
+                Button({ w.reviewTranscript(text) }, enabled = text.isNotBlank()) { Text("Send") }
+            },
+            dismissButton = { TextButton({ w.reviewTranscript(null) }) { Text("Discard") } }
+        )
+        return
+    }
+    val choice = w.consent ?: return
+    val request = choice.request
+    val remote = request.destination
+    fun finish(yes: Boolean) { choice.decision.complete(yes) }
+    AlertDialog(onDismissRequest = { finish(false) },
+        title = { Text(if (remote != null) "Approve external action?" else if (request.card.name == "show_panel") "Show this panel?" else "Use calculator?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(request.card.name, style = fonts.titleMedium)
+                if (remote != null) Hint("This will send the arguments below to $remote. This service may change data.", warning = true)
+                Text(request.card.arguments, style = fonts.bodyMedium, fontFamily = FontFamily.Monospace)
+                Text("The result goes back to ${w.profile?.name} · ${w.chat?.model}.", style = fonts.bodySmall)
+            }
+        }, confirmButton = { Button({ finish(true) }) { Text("Allow once") } },
+        dismissButton = { TextButton({ finish(false) }) { Text("Deny") } })
+}

@@ -1,0 +1,264 @@
+package dev.nostos.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+fun uid(): String = UUID.randomUUID().toString()
+fun now(): Long = System.currentTimeMillis()
+fun obj(vararg entries: Pair<String, Any?>): JSONObject = JSONObject().apply {
+    for ((key, value) in entries) if (value != null) put(key, value)
+}
+fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else
+    (0 until length()).mapNotNull { optJSONObject(it) }
+fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else
+    (0 until length()).mapNotNull { opt(it) as? String }
+fun JSONObject.str(key: String, default: String = ""): String = (opt(key) as? String) ?: default
+fun JSONObject.number(key: String): Int? = (opt(key) as? Number)?.toInt()
+fun JSONObject.flag(key: String): Boolean? = opt(key) as? Boolean
+inline fun <reified T : Enum<T>> JSONObject.enum(key: String, fallback: T): T =
+    enumValues<T>().firstOrNull { it.name == str(key) } ?: fallback
+
+enum class Protocol(val label: String) { Chat("Chat Completions"), Responses("Responses") }
+enum class Permission(val label: String) { Off("Off"), Ask("Ask each time"), Allow("Always allow") }
+enum class Appearance(val label: String) { System("System"), Light("Light"), Dark("Dark") }
+enum class VoiceMode(val label: String) { Turns("Turn-based"), Realtime("Realtime") }
+enum class Status { Writing, Complete, Stopped, Failed, Interrupted, Playing }
+enum class Role { User, Assistant }
+enum class Kind { Image, Text, Pdf }
+
+data class ModelInfo(
+    val id: String,
+    val context: Int? = null,
+    val image: Boolean? = null,
+    val audio: Boolean? = null,
+    val reasoning: Boolean? = null,
+    val tools: Boolean? = null,
+    val loaded: Boolean? = null,
+    val serverTools: List<String> = emptyList(),
+    val alternate: List<String> = emptyList(),
+    val observed: Set<String> = emptySet(),
+) {
+    fun json() = obj("id" to id, "context" to context, "image" to image, "audio" to audio,
+        "reasoning" to reasoning, "tools" to tools, "loaded" to loaded,
+        "server" to JSONArray(serverTools), "alternate" to JSONArray(alternate),
+        "observed" to JSONArray(observed))
+    companion object {
+        fun read(j: JSONObject) = ModelInfo(j.str("id"), j.number("context"), j.flag("image"),
+            j.flag("audio"), j.flag("reasoning"), j.flag("tools"), j.flag("loaded"),
+            j.optJSONArray("server").strings(), j.optJSONArray("alternate").strings(),
+            j.optJSONArray("observed").strings().toSet())
+
+        fun discover(j: JSONObject): ModelInfo {
+            val capabilities = j.optJSONObject("capabilities") ?: JSONObject()
+            val input = j.optJSONArray("input_modalities") ?: j.optJSONArray("input")
+            val advertised = j.optJSONArray("tools")
+            val serverTools = (advertised.strings() + advertised.objects().map {
+                it.str("name", it.str("type"))
+            }).filter { it.isNotBlank() }.take(32)
+            return ModelInfo(
+                id = j.str("id"),
+                context = j.number("context_window") ?: j.number("context_length") ?: j.number("context_tokens"),
+                image = capabilities.flag("vision") ?: input?.strings()?.contains("image"),
+                audio = capabilities.flag("audio") ?: input?.strings()?.contains("audio"),
+                reasoning = j.flag("reasoning") ?: capabilities.flag("reasoning"),
+                tools = capabilities.flag("tools") ?: capabilities.flag("function_calling"),
+                loaded = j.optJSONObject("gateway")?.flag("loaded"),
+                serverTools = serverTools,
+                alternate = j.optJSONArray("fast_input_modalities").strings().filterNot { it in input.strings() }
+            )
+        }
+    }
+}
+
+data class Profile(
+    val id: String = uid(),
+    val name: String = "",
+    val base: String = "",
+    val trusted: Boolean = false,
+    val protocol: Protocol = Protocol.Chat,
+    val model: String = "",
+    val catalog: List<ModelInfo> = emptyList(),
+    val credential: String = "",
+    val stream: Boolean = true,
+    val usage: Boolean = true,
+) {
+    /** Never offer a previous destination's catalog or model when editing the server. */
+    fun withAddress(address: String) = copy(base = address, trusted = false, catalog = emptyList(),
+        model = if (base.trim().trimEnd('/') == address.trim().trimEnd('/')) model else "")
+    fun info(id: String = model): ModelInfo = catalog.find { it.id == id } ?: ModelInfo(id)
+    fun json() = obj("id" to id, "name" to name, "base" to base, "trusted" to trusted,
+        "protocol" to protocol.name, "model" to model, "catalog" to JSONArray(catalog.map { it.json() }),
+        "credential" to credential, "stream" to stream, "usage" to usage)
+    companion object {
+        fun read(j: JSONObject) = Profile(j.str("id"), j.str("name"), j.str("base"), j.optBoolean("trusted"),
+            j.enum("protocol", Protocol.Chat), j.str("model"), j.optJSONArray("catalog").objects().map(ModelInfo::read),
+            j.str("credential"), j.optBoolean("stream", true), j.optBoolean("usage", true))
+    }
+}
+
+data class Controls(
+    val instructions: String = "",
+    val temperature: Double? = null,
+    val maxOutput: Int? = null,
+    val effort: String = "",
+    val summary: Boolean = false,
+    val schema: String = "",
+    val thinking: Boolean? = null,
+    val calculator: Permission = Permission.Ask,
+    val remoteTools: Set<String> = emptySet(),
+    val panel: Permission = Permission.Allow,
+) {
+    fun json() = obj("instructions" to instructions, "temperature" to temperature, "max" to maxOutput,
+        "effort" to effort, "summary" to summary, "schema" to schema, "thinking" to thinking,
+        "calculator" to calculator.name, "remote" to JSONArray(remoteTools), "panel" to panel.name)
+    companion object {
+        fun read(j: JSONObject) = Controls(j.str("instructions"), (j.opt("temperature") as? Number)?.toDouble(),
+            j.number("max"), j.str("effort"), j.optBoolean("summary"), j.str("schema"), j.flag("thinking"),
+            j.enum("calculator", Permission.Ask), j.optJSONArray("remote").strings().toSet(), j.enum("panel", Permission.Allow))
+    }
+}
+
+data class Attachment(val kind: Kind, val name: String, val mime: String, val data: String) {
+    fun json() = obj("kind" to kind.name, "name" to name, "mime" to mime, "data" to data)
+    companion object {
+        fun read(j: JSONObject) = Attachment(j.enum("kind", Kind.Text), j.str("name"), j.str("mime"), j.str("data"))
+    }
+}
+data class Usage(val input: Int? = null, val output: Int? = null, val cached: Int? = null, val reasoning: Int? = null) {
+    fun json() = obj("input" to input, "output" to output, "cached" to cached, "reasoning" to reasoning)
+    operator fun plus(other: Usage) = Usage(add(input, other.input), add(output, other.output),
+        add(cached, other.cached), add(reasoning, other.reasoning))
+    private fun add(a: Int?, b: Int?): Int? = if (a == null) b else a + (b ?: 0)
+    companion object {
+        fun read(j: JSONObject) = Usage(j.number("input"), j.number("output"), j.number("cached"), j.number("reasoning"))
+        fun fromApi(j: JSONObject) = Usage(
+            j.number("prompt_tokens") ?: j.number("input_tokens"),
+            j.number("completion_tokens") ?: j.number("output_tokens"),
+            (j.optJSONObject("prompt_tokens_details") ?: j.optJSONObject("input_tokens_details"))?.number("cached_tokens"),
+            (j.optJSONObject("completion_tokens_details") ?: j.optJSONObject("output_tokens_details"))?.number("reasoning_tokens")
+        )
+    }
+}
+
+data class ToolCard(
+    val id: String, val name: String, val arguments: String, val result: String = "",
+    val stage: String = "Requested", val server: Boolean = false, val round: Int = 0, val offset: Int = 0,
+) {
+    fun json() = obj("id" to id, "name" to name, "arguments" to arguments, "result" to result,
+        "stage" to stage, "server" to server, "round" to round, "offset" to offset)
+    companion object {
+        fun read(j: JSONObject) = ToolCard(j.str("id"), j.str("name"), j.str("arguments"),
+            j.str("result"), j.str("stage"), j.optBoolean("server"), j.optInt("round"), j.optInt("offset"))
+    }
+}
+
+data class Message(
+    val id: String = uid(),
+    val role: Role,
+    val text: String = "",
+    val at: Long = now(),
+    val status: Status = Status.Complete,
+    val note: String = "",
+    val summary: String = "",
+    val usage: Usage = Usage(),
+    val cards: List<ToolCard> = emptyList(),
+    val file: Attachment? = null,
+    val voice: Boolean = false,
+    val turnId: String = uid(),
+    val firstTokenMs: Long? = null,
+) {
+    fun json() = obj("id" to id, "role" to role.name, "text" to text, "at" to at,
+        "status" to status.name, "note" to note, "summary" to summary, "usage" to usage.json(),
+        "cards" to JSONArray(cards.map { it.json() }), "file" to file?.json(), "voice" to voice,
+        "turnId" to turnId, "ttft" to firstTokenMs)
+    companion object {
+        fun read(j: JSONObject) = Message(j.str("id"), j.enum("role", Role.User), j.str("text"),
+            j.optLong("at"), j.enum("status", Status.Complete), j.str("note"), j.str("summary"),
+            j.optJSONObject("usage")?.let(Usage::read) ?: Usage(),
+            j.optJSONArray("cards").objects().map(ToolCard::read), j.optJSONObject("file")?.let(Attachment::read),
+            j.optBoolean("voice"), j.str("turnId", j.str("id")), j.number("ttft")?.toLong())
+    }
+}
+
+data class Chat(
+    val id: String = uid(),
+    val profileId: String,
+    val model: String,
+    val title: String = "New conversation",
+    val updated: Long = now(),
+    val pinned: Boolean = false,
+    val archived: Boolean = false,
+    val controls: Controls = Controls(),
+    val draft: String = "",
+    val attachment: Attachment? = null,
+    val parent: String = "",
+    val realtime: Boolean = false,
+    val retryTurn: String = "",
+)
+
+data class VoiceSettings(
+    val mode: VoiceMode = VoiceMode.Turns,
+    val realtime: String = "", val realtimeModel: String = "", val realtimeVoice: String = "",
+    val stt: String = "", val sttModel: String = "",
+    val tts: String = "", val ttsModel: String = "", val ttsVoice: String = "",
+    val handsFree: Boolean = false, val vadThreshold: Int = 700, val transcription: String = "",
+    val rawPcm: Boolean = false, val chatAudio: Boolean = false, val defaultSpeech: Boolean = false,
+    val reviewTranscript: Boolean = false,
+) {
+    val hasSpeechModel get() = ttsModel.isNotBlank() || defaultSpeech
+
+    /** A provider change requires an explicit choice of its model and voice. */
+    fun selectTranscription(id: String) = if (stt == id) this else copy(stt = id, sttModel = "")
+    fun selectSpeech(id: String) = if (tts == id) this else copy(tts = id, ttsModel = "",
+        ttsVoice = "", defaultSpeech = false, rawPcm = false)
+    fun selectRealtime(id: String) = if (realtime == id) this else copy(realtime = id,
+        realtimeModel = "", realtimeVoice = "", transcription = "")
+
+    fun json() = obj("mode" to mode.name, "realtime" to realtime, "model" to realtimeModel,
+        "voice" to realtimeVoice, "stt" to stt, "sttModel" to sttModel, "tts" to tts,
+        "ttsModel" to ttsModel, "ttsVoice" to ttsVoice, "handsFree" to handsFree,
+        "threshold" to vadThreshold, "transcription" to transcription, "rawPcm" to rawPcm, "chatAudio" to chatAudio, "defaultSpeech" to defaultSpeech,
+        "reviewTranscript" to reviewTranscript)
+    companion object {
+        fun read(j: JSONObject) = VoiceSettings(j.enum("mode", VoiceMode.Turns), j.str("realtime"),
+            j.str("model"), j.str("voice"), j.str("stt"), j.str("sttModel"), j.str("tts"),
+            j.str("ttsModel"), j.str("ttsVoice"), j.optBoolean("handsFree"), j.optInt("threshold", 700),
+            j.str("transcription"), j.optBoolean("rawPcm"), j.optBoolean("chatAudio"), j.optBoolean("defaultSpeech"),
+            j.optBoolean("reviewTranscript"))
+    }
+}
+
+data class Preferences(
+    val welcomeDone: Boolean = false, val appearance: Appearance = Appearance.System,
+    val dynamic: Boolean = false, val selected: String = "", val lastChat: String = "",
+    val voice: VoiceSettings = VoiceSettings(), val defaultCalc: Permission = Permission.Ask,
+    val hidePreviews: Boolean = true, val enterToSend: Boolean = false,
+    val mcp: McpConnection? = null, val defaultPanel: Permission = Permission.Allow, val hideHosts: Boolean = false,
+) {
+    fun json() = obj("welcome" to welcomeDone, "appearance" to appearance.name, "dynamic" to dynamic,
+        "selected" to selected, "last" to lastChat, "voice" to voice.json(), "calculator" to defaultCalc.name,
+        "hide" to hidePreviews, "enter" to enterToSend, "mcp" to mcp?.json(), "panel" to defaultPanel.name, "hideHosts" to hideHosts)
+    companion object {
+        fun read(j: JSONObject) = Preferences(j.optBoolean("welcome"), j.enum("appearance", Appearance.System),
+            j.optBoolean("dynamic"), j.str("selected"), j.str("last"),
+            j.optJSONObject("voice")?.let(VoiceSettings::read) ?: VoiceSettings(),
+            j.enum("calculator", Permission.Ask), j.optBoolean("hide", true), j.optBoolean("enter"),
+            j.optJSONObject("mcp")?.let(McpConnection::read), j.enum("panel", Permission.Allow), j.optBoolean("hideHosts"))
+    }
+}
+
+data class McpConnection(val url: String, val trusted: Boolean, val credential: String, val tools: List<ExternalTool>) {
+    fun json() = obj("url" to url, "trusted" to trusted, "credential" to credential, "tools" to JSONArray(tools.map { it.json() }))
+    companion object {
+        fun read(j: JSONObject) = McpConnection(j.str("url"), j.optBoolean("trusted"), j.str("credential"),
+            j.optJSONArray("tools").objects().map(ExternalTool::read))
+    }
+}
+
+data class ExternalTool(val name: String, val description: String, val schema: String, val identity: String = uid()) {
+    fun json() = obj("name" to name, "description" to description, "schema" to schema, "identity" to identity)
+    companion object {
+        fun read(j: JSONObject) = ExternalTool(j.str("name"), j.str("description"), j.str("schema"), j.str("identity"))
+    }
+}
