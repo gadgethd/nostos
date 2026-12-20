@@ -40,8 +40,12 @@ class DiscoveryTest {
             val p = server.profile().copy(credential = "ref")
             server.routes { path ->
                 when (path) {
-                    "models" -> index("""{"id":"Orion","mode":"chat","input":["text"],"context_window":8192}""",
-                        """{"id":"Mix","capabilities":{"audio":true}}""")
+                    "models" -> mockJson(
+                        """{"data":[{"id":"Orion","mode":"chat","input":["text"],"context_window":8192},
+                        {"id":"Mix","capabilities":{"audio":true}},
+                        {"id":"Listen","gateway":{"endpoints":["/v1/audio/transcriptions"]}},
+                        {"id":"Sing","type":"tts","voices":["Bay",{"name":"Sea"}]},
+                        {"id":"Call","type":"realtime","voices":["Air"]}],"voices":["Oak"]}""")
                     "audio/transcriptions/models" -> mockJson("""["Listen"]""")
                     "audio/speech/models" -> mockJson("""{"models":[{"id":"Sing","voices":["Bay",{"name":"Sea"}]}]}""")
                     "realtime/models" -> index("""{"id":"Call"}""")
@@ -65,9 +69,8 @@ class DiscoveryTest {
             assertEquals(listOf("Listen", "Sing", "Call"), listOf(form.sttModel, form.ttsModel, form.realtimeModel))
             assertEquals(result, Profile.read(JSONObject(result.json().toString())))
             val requests = List(server.requestCount) { server.takeRequest() }
-            assertEquals(metadataPaths.size + 1, requests.size)
+            assertEquals(1, requests.size)
             assertEquals("/nested/test/v1/models", requests.first().path)
-            assertEquals((metadataPaths + "models").map { "/nested/test/v1/$it" }.toSet(), requests.map { it.path }.toSet())
             assertTrue(requests.all { it.method == "GET" && it.bodySize == 0L && it.getHeader("Authorization") == "Bearer demo" })
         }
     }
@@ -102,7 +105,7 @@ class DiscoveryTest {
         }
     }
 
-    @Test fun openApiOnlyReadsBuiltInOperationsAndLocalMetadataNeverServerUrls() = runBlocking {
+    @Test fun noOpenApiScanOrFollowingServerUrls() = runBlocking {
         MockWebServer().use { other -> MockWebServer().use { server ->
             val external = other.url("/neither-ref-nor-redirect")
             server.routes { path ->
@@ -125,15 +128,15 @@ class DiscoveryTest {
                 }
             }
             val result = Transport().discover(server.profile(), "demo")
-            assertEquals(setOf(Service.Chat, Service.Transcription, Service.Speech, Service.Realtime), result.directory.reported)
-            assertEquals("Echo", result.suggestion(Service.Speech))
-            assertEquals("Now", result.suggestion(Service.Realtime))
-            assertEquals(listOf("Oak","Reed"), result.directory.voices.map { it.id })
+            assertTrue(result.directory.reported.isEmpty())
+            assertTrue(result.directory.voices.isEmpty())
+            assertEquals(1, server.requestCount)
+            assertEquals("/nested/test/v1/models", server.takeRequest().path)
             assertEquals(0, other.requestCount)
         } }
     }
 
-    @Test fun voiceOnlyServerWithNoMainIndexStillDiscoversDedicatedServices() = runBlocking {
+    @Test fun voiceOnlyMissingIndexStaysManualWithoutProbes() = runBlocking {
         MockWebServer().use { server ->
             server.routes { path ->
                 when (path) {
@@ -142,11 +145,8 @@ class DiscoveryTest {
                     else -> mockJson("<html>missing</html>")
                 }
             }
-            val result = Transport().discover(server.profile().copy(model = ""))
-            assertEquals("", result.model)
-            assertEquals("Voice", result.suggestion(Service.Speech))
-            assertEquals("Ear", result.suggestion(Service.Transcription))
-            assertEquals("Chime", result.directory.voices.single().id)
+            assertThrows(Problem::class.java) { runBlocking { Transport().discover(server.profile().copy(model = "")) } }
+            assertEquals(1, server.requestCount)
         }
     }
 
@@ -195,8 +195,9 @@ class DiscoveryTest {
                 }
             }
             val result = Transport().discover(server.profile())
-            assertEquals(listOf("Orion", "Cirrus", "New"), result.catalog.map { it.id })
-            assertEquals(setOf(Service.Speech), result.directory.reported)
+            assertEquals(listOf("Orion", "Cirrus"), result.catalog.map { it.id })
+            assertTrue(result.directory.reported.isEmpty())
+            assertEquals(1, server.requestCount)
             assertTrue(result.directory.voices.isEmpty())
         }
     }
@@ -242,7 +243,7 @@ class DiscoveryTest {
         MockWebServer().use { server ->
             server.routes { path ->
                 if (path == "models") mockJson("""
-                    {"models":[
+                    {"data":[
                         {"id":"One","architecture":{"input_modalities":["audio"],"output_modalities":["text"]}},
                         {"id":"Two","type":"tts","capabilities":{"audio":true}}
                     ],"endpoints":{"/nested/test/v1/realtime":{"enabled":false,"models":["Ignored"]}},

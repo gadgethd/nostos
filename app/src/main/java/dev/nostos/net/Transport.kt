@@ -22,7 +22,7 @@ import okio.BufferedSource
 import org.json.JSONException
 import org.json.JSONObject
 
-class Problem(val reason: String, val missingRoute: Boolean = false) : IOException(reason)
+class Problem(val reason: String, val missingRoute: Boolean = false, val status: Int? = null, val stage: String = "") : IOException(reason)
 fun requireSafe(condition: Boolean, reason: String) {
     if (!condition) throw Problem(reason)
 }
@@ -40,33 +40,38 @@ fun failure(e: Throwable): String = when (e) {
 }
 
 fun apiError(status: Int, json: JSONObject? = null): Problem {
-    val error = json?.opt("error")?.toString().orEmpty().lowercase()
-    // Match only the reported failure, never echoed request data or unrelated metadata.
     val details = json?.optJSONObject("error")
-    val report = listOf(json?.str("error"), details?.str("message"), details?.str("code"),
-        details?.str("type"), json?.str("message"), json?.str("detail"))
-        .joinToString(" ") { it.orEmpty() }.lowercase().replace('_', ' ')
+    val code = listOfNotNull(details?.str("code"), details?.str("type"), json?.str("code"))
+        .map { it.lowercase().replace('-', '_') }
+    val message = (details?.str("message") ?: json?.str("error")).orEmpty().lowercase()
+    val error = (code + message).joinToString(" ")
+    // Only explicit allocation codes or anchored runtime failures count. Do not
+    // diagnose arbitrary error prose, echoed prompts or top-level metadata.
+    val gpu = code.any { it in setOf("cuda_out_of_memory", "gpu_out_of_memory", "cuda_oom") } ||
+        Regex("""^(cuda|gpu)( error)?:? (allocation failed: )?out of memory([.:]|$)""").containsMatchIn(message)
+    val allocation = code.any { it in setOf("out_of_memory", "memory_allocation_failed", "oom") }
     val http = if (status >= 400) " (HTTP $status)" else ""
     val missing = status == 404 || status == 405 || status == 200 &&
         ("unexpected endpoint" in error || "not implemented" in error)
     return Problem(when {
         status in 300..399 -> "Redirect refused. Enter the final server address directly."
-        status == 401 || status == 403 -> "Access denied ($status). Check your key and server permissions."
+        status == 401 -> "Authentication required (HTTP 401). Check the credential for this service."
+        status == 403 -> "The server refused this request (HTTP 403). Check the route, model and access policy."
         status == 413 || ("context" in error && ("length" in error || "limit" in error || "window" in error)) ->
             "Context limit reached. Start a new chat or edit a branch. History is intact."
         missing ->
             "This route is unavailable. Check the base path and protocol."
         status == 429 -> "Server rate limit reached. Wait before trying again."
-        "out of memory" in report && ("cuda" in report || "gpu" in report) ->
+        gpu ->
             "The service reported a GPU memory allocation failure$http."
-        "out of memory" in report -> "The service reported a memory allocation failure$http."
+        allocation -> "The service reported a memory allocation failure$http."
         "model" in error && ("not found" in error || "does not exist" in error) -> "Model unavailable. Check the model ID."
         "max_tokens" in error || "max_output_tokens" in error -> "The server rejected a token limit. Try the server default or a different protocol."
         "tool" in error || "function" in error -> "The server rejected tool calling. Check this chat’s tools."
         status >= 500 -> "Server error ($status). Check service availability."
         status >= 400 -> "Request rejected ($status). Check the model, protocol and optional controls."
         else -> "The server reported an error instead of a reply. Check the route and controls."
-    }, missingRoute = missing)
+    }, missingRoute = missing, status = status.takeIf { it >= 300 })
 }
 
 class Destination private constructor(val url: HttpUrl, private val lan: Boolean) {
@@ -215,7 +220,9 @@ class Transport(
                             read(it)
                         }
                         continuation.resume(value)
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
+                        // The callback runs on OkHttp's dispatcher. Always finish the
+                        // suspended caller even when a decoder throws an assertion.
                         continuation.resumeWithException(e)
                     }
                 }
@@ -223,8 +230,8 @@ class Transport(
         }
 
     suspend fun models(profile: Profile, key: String? = null): List<ModelInfo> {
-        val dest = Destination.parse(profile.base, profile.trusted)
-        return exchange(dest, profile.credential, dest.route("models"), suppliedKey = key) { response ->
+        val route = profile.resolve(Service.Models)
+        return exchange(route.scope, route.credential, route.url, suppliedKey = key) { response ->
             readModels(response.json(2_000_000), profile)
         }
     }
@@ -240,9 +247,9 @@ class Transport(
     }
 
     fun realtime(profile: Profile, model: String, listener: WebSocketListener): WebSocket {
-        val dest = Destination.parse(profile.base, profile.trusted)
-        val target = dest.route("realtime").newBuilder().addQueryParameter("model", model).build()
-        val req = request(dest, target, profile.credential, null).build()
+        val (dest, url, credential) = profile.resolve(Service.Realtime)
+        val target = url.newBuilder().addQueryParameter("model", model).build()
+        val req = request(dest, target, credential, null).build()
         return client(dest).newBuilder().pingInterval(20, TimeUnit.SECONDS).build().newWebSocket(req, listener)
     }
 }

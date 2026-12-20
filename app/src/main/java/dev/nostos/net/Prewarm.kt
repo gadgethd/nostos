@@ -12,9 +12,8 @@ import org.json.JSONArray
  */
 internal suspend fun Transport.prewarm(profile: Profile, model: String) {
     requireSafe(model.isNotBlank(), "Select a model.")
-    val dest = Destination.parse(profile.base, profile.trusted)
+    val (dest, target, credential) = profile.resolve(profile.protocol.service)
     val chat = profile.protocol == Protocol.Chat
-    val target = dest.route(if (chat) "chat/completions" else "responses")
     val greeting = obj("role" to "user", "content" to "Hi")
     val body = obj("model" to model, "stream" to false)
     if (chat) {
@@ -24,7 +23,7 @@ internal suspend fun Transport.prewarm(profile: Profile, model: String) {
             .put("max_output_tokens", 1).put("store", false)
     }
     currentCoroutineContext().ensureActive()
-    exchange(dest, profile.credential, target, body.postBody()) { response ->
+    exchange(dest, credential, target, body.postBody()) { response ->
         val reply = response.json(65_536)
         // Reaching the requested limit is expected, even with no visible text.
         val answered = if (chat) {

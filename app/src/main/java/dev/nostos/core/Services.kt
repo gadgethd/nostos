@@ -5,6 +5,7 @@ import org.json.JSONObject
 
 /** Routes relative to a single, user-approved API prefix. Never follow URLs in a catalog. */
 enum class Service(val label: String, val route: String) {
+    Models("Model discovery", "models"),
     Chat("Chat Completions", "chat/completions"),
     Responses("Responses", "responses"),
     Transcription("Transcription", "audio/transcriptions"),
@@ -38,6 +39,7 @@ enum class Service(val label: String, val route: String) {
                         .mapNotNullTo(this) { fromToken(it) }
                 }
             }
+            model.optJSONObject("gateway")?.optJSONArray("endpoints").strings().mapNotNullTo(this) { fromToken(it) }
             val capabilities = model.optJSONObject("capabilities")
             val architecture = model.optJSONObject("architecture")
             fun modalities(side: String) = (model.optJSONArray("${side}_modalities") ?: model.optJSONArray(side)
@@ -167,7 +169,8 @@ fun Profile.recordUse(model: String, service: Service, voice: String = "", detai
 
 /** Keep locally demonstrated uses when the server omits them, including previews completed during a refresh. */
 fun Profile.retainUsage(previous: Profile): Profile {
-    if (id != previous.id || base != previous.base || credential != previous.credential) return this
+    if (id != previous.id || base != previous.base || credential != previous.credential || trusted != previous.trusted ||
+        settings.overrides != previous.settings.overrides) return this
     val items = catalog.associateByTo(linkedMapOf()) { it.id }
     for (old in previous.catalog) if (old.observed.isNotEmpty()) {
         val item = items[old.id] ?: ModelInfo(old.id)
@@ -184,8 +187,8 @@ fun Profile.suggestion(service: Service): String {
     val used = catalog.filter { it.evidence(service) == Evidence.Used }
     // With other documented speech choices, let the user choose before making a first request.
     if (used.isEmpty() && service == Service.Speech && directory.gateway?.candidates(service)?.isNotEmpty() == true) return ""
-    return (used.ifEmpty { catalog.filter { it.evidence(service) == Evidence.Reported } })
-        .singleOrNull()?.id.orEmpty()
+    val choices = used.ifEmpty { catalog.filter { it.evidence(service) == Evidence.Reported } }
+    return (choices.singleOrNull { it.preferred } ?: choices.singleOrNull())?.id.orEmpty()
 }
 
 fun VoiceSettings.suggest(profile: Profile, replace: Boolean = false): VoiceSettings {

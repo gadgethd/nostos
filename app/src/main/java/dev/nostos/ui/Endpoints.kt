@@ -107,7 +107,7 @@ fun EndpointEditor(w: Workspace) {
         Field("Endpoint name", p.name, hint = fallback, enabled = editing) { p = p.copy(name = it.take(60)) }
         Field("Base URL", p.base, hint = "IP, host:port or https://ai.example/v1", keyboard = KeyboardType.Uri, enabled = editing,
             supporting = if (shorthand || p.gatewayCatalogs) "Will use $base" else "A bare address uses HTTPS and /v1. Custom prefixes stay fixed.") {
-            p = p.withAddress(it).copy(gatewayCatalogs = original == null && suggestGateway(it))
+            p = p.withAddress(it).copy(gatewayCatalogs = false)
             key = ""
             checked = false
             error = ""

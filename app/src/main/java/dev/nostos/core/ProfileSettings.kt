@@ -1,0 +1,94 @@
+package dev.nostos.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** The credential is a vault reference bound to the exact override, never inherited. */
+data class RouteOverride(val url: String, val trusted: Boolean = false, val credential: String = "") {
+    fun json() = obj("url" to url, "trusted" to trusted, "credential" to credential)
+    companion object {
+        fun read(j: JSONObject) = RouteOverride(j.str("url"), j.optBoolean("trusted"), j.str("credential"))
+    }
+}
+
+val routes = listOf(Service.Models, Service.Chat, Service.Responses, Service.Transcription, Service.Speech, Service.Realtime)
+
+/** Safe, bounded observations. No response bodies, transcripts, URLs or keys. */
+data class Check(
+    val service: Service, val at: Long, val binding: String, val passed: Boolean,
+    val note: String, val status: Int? = null
+) {
+    fun json() = obj("service" to service.name, "at" to at, "binding" to binding,
+        "passed" to passed, "note" to note, "status" to status)
+    companion object {
+        fun read(j: JSONObject) = Check(j.enum("service", Service.Other), j.optLong("at"), j.str("binding"),
+            j.optBoolean("passed"), j.str("note"), j.number("status"))
+    }
+}
+
+data class ToolPolicy(
+    val calculator: Boolean = true, val device: DeviceAccess = DeviceAccess(),
+    val mcp: McpConnection? = null, val yolo: Boolean = false,
+) {
+    fun defaults() = Controls(calculator = if (calculator) Permission.Ask else Permission.Off, device = device)
+
+    /** Never escalate a chat to match a newly granted profile permission. */
+    fun restrict(chat: Controls) = chat.copy(
+        calculator = if (!calculator || chat.calculator == Permission.Off) Permission.Off else Permission.Ask,
+        panel = Permission.Allow,
+        device = DeviceAccess(
+            pages = device.pages && chat.device.pages,
+            wikipedia = device.wikipedia && chat.device.wikipedia,
+            search = device.search && chat.device.search,
+            clock = device.clock && chat.device.clock,
+        ),
+        remoteTools = chat.remoteTools.intersect(mcp?.tools.orEmpty().map { it.identity }.toSet())
+    )
+
+    fun json() = obj("calculator" to calculator, "device" to device.json(), "mcp" to mcp?.json(), "yolo" to yolo)
+    companion object {
+        fun read(j: JSONObject) = ToolPolicy(j.optBoolean("calculator", true), DeviceAccess.read(j.optJSONObject("device")),
+            j.optJSONObject("mcp")?.let(McpConnection::read), j.optBoolean("yolo"))
+    }
+}
+
+data class ProfileSettings(
+    val voice: VoiceSettings = VoiceSettings(),
+    val tools: ToolPolicy = ToolPolicy(),
+    val overrides: Map<Service, RouteOverride> = emptyMap(),
+    val checks: List<Check> = emptyList(),
+    val templateOptions: Boolean = false,
+    val instructions: String = "",
+) {
+    fun json() = obj("voice" to voice.json(), "tools" to tools.json(),
+        "overrides" to JSONObject().apply { overrides.forEach { (role, cfg) -> put(role.name, cfg.json()) } },
+        "checks" to JSONArray(checks.map { it.json() }), "templateOptions" to templateOptions,
+        "instructions" to instructions)
+    companion object {
+        fun read(j: JSONObject) = ProfileSettings(
+            j.optJSONObject("voice")?.let(VoiceSettings::read) ?: VoiceSettings(),
+            j.optJSONObject("tools")?.let(ToolPolicy::read) ?: ToolPolicy(),
+            routes.mapNotNull { s -> j.optJSONObject("overrides")?.optJSONObject(s.name)?.let { s to RouteOverride.read(it) } }.toMap(),
+            j.optJSONArray("checks").objects().map(Check::read),
+            j.optBoolean("templateOptions"), j.str("instructions")
+        )
+    }
+}
+
+fun Profile.withVoice(value: VoiceSettings) = copy(settings = settings.copy(voice = value))
+fun Profile.withTools(value: ToolPolicy) = copy(settings = settings.copy(tools = value))
+
+fun Profile.clearObservations() = copy(
+    catalog = catalog.map { it.copy(observed = emptySet()) },
+    directory = directory.copy(used = emptySet(), voices = directory.voices.filterNot { it.used }),
+    settings = settings.copy(checks = emptyList())
+)
+
+fun Profile.suggestedVoice(): VoiceSettings {
+    val v = settings.voice.suggest(this)
+    fun voice(role: Service, id: String) = voicesFor(role, id).singleOrNull()?.id.orEmpty()
+    return v.copy(
+        ttsVoice = v.ttsVoice.ifBlank { if (v.tts == this.id) voice(Service.Speech, v.ttsModel) else "" },
+        realtimeVoice = v.realtimeVoice.ifBlank { if (v.realtime == this.id) voice(Service.Realtime, v.realtimeModel) else "" }
+    )
+}

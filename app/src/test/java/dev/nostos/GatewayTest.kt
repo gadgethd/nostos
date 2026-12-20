@@ -158,7 +158,7 @@ class GatewayTest {
                 server.setup(first)
                 val r = Transport().discover(c)
                 assertNull(r.directory.gateway)
-                repeat(metadataPaths.size + 1) {
+                repeat(1) {
                     val root = Destination.parse(c.base, true).url.encodedPath.trimEnd('/')
                     assertTrue(server.takeRequest().path!!.startsWith("$root/"))
                 }

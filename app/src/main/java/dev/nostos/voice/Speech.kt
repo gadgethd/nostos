@@ -72,8 +72,9 @@ object Wave {
     }
 }
 
-/** Adaptive floor, 120 ms attack and 720 ms hangover. The caller retains pre-roll. */
-class VoiceGate(private val threshold: Int) {
+/** Adaptive floor, 120 ms attack and configurable pause. The caller retains pre-roll. */
+class VoiceGate(private val threshold: Int, pauseMs: Int = 720) {
+    private val quietFrames = (pauseMs.coerceIn(200, 2000) + FRAME_MS - 1) / FRAME_MS
     private var noise = threshold * .35
     private var loud = 0
     private var quiet = 0
@@ -96,7 +97,7 @@ class VoiceGate(private val threshold: Int) {
             }
         } else {
             quiet = if (level < high * .62) quiet + 1 else 0
-            if (quiet >= 36) {
+            if (quiet >= quietFrames) {
                 reset()
                 return Edge.End
             }
@@ -113,7 +114,7 @@ class VoiceGate(private val threshold: Int) {
 class Speech(private val transport: Transport) {
     suspend fun transcribe(profile: Profile, model: String, audio: ByteArray, chatAudio: Boolean = false): String {
         requireSafe(audio.size in RATE / 2..(RATE * 2 * 31), "Speak for a little longer and try again.")
-        val dest = Destination.parse(profile.base, profile.trusted)
+        val (dest, target, credential) = profile.resolve(if (chatAudio) Service.Chat else Service.Transcription)
         if (chatAudio) {
             requireSafe(model.isNotBlank(), "Choose a model that supports audio input.")
             val part = obj("type" to "input_audio", "input_audio" to obj("format" to "wav",
@@ -123,7 +124,7 @@ class Speech(private val transport: Transport) {
             val user = obj("role" to "user", "content" to org.json.JSONArray().put(prompt).put(part))
             val body = obj("model" to model, "messages" to org.json.JSONArray().put(user), "stream" to true)
             val decoder = Stream(Protocol.Chat)
-            val result = transport.exchange(dest, profile.credential, dest.route("chat/completions"),
+            val result = transport.exchange(dest, credential, target,
                 body.postBody(), read = decoder::read)
             requireSafe(result.calls.isEmpty() && result.text.isNotBlank() && result.text.length <= 16_000,
                 "No usable transcript. Nothing was sent to the text model.")
@@ -132,7 +133,7 @@ class Speech(private val transport: Transport) {
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("file", "turn.wav", Wave.wrap(audio).toRequestBody("audio/wav".toMediaType()))
             .apply { if (model.isNotBlank()) addFormDataPart("model", model) }.build()
-        return transport.exchange(dest, profile.credential, dest.route("audio/transcriptions"), form) { response ->
+        return transport.exchange(dest, credential, target, form) { response ->
             val text = response.json(128_000).str("text").trim()
             requireSafe(text.isNotBlank() && text.length <= 16_000, "No usable transcript. Nothing was sent to the text model.")
             text
@@ -142,30 +143,38 @@ class Speech(private val transport: Transport) {
     /** Decoding is incremental. A chunk can reach AudioTrack before the request finishes. */
     suspend fun synthesize(profile: Profile, settings: VoiceSettings, text: String, output: (Pcm, ByteArray) -> Unit) {
         requireSafe(text.isNotBlank() && text.length <= 16_000, "Reply saved as text. It is too long or empty for speech.")
-        val dest = Destination.parse(profile.base, profile.trusted)
         requireSafe(settings.hasSpeechModel, "Choose a speech model or explicitly use the server default.")
         if (settings.streamSpeech) return transport.streamSpeech(profile, settings, text, output)
+        val (dest, target, credential) = profile.resolve(Service.Speech)
         val body = obj("input" to text, "model" to settings.ttsModel.takeIf { it.isNotBlank() },
             "voice" to settings.ttsVoice.takeIf { it.isNotBlank() },
             "response_format" to if (settings.rawPcm) "pcm" else "wav")
-        transport.exchange(dest, profile.credential, dest.route("audio/speech"), body.postBody()) { response ->
+        transport.exchange(dest, credential, target, body.postBody()) { response ->
             val payload = response.body ?: throw Problem("No speech returned.")
             val type = payload.contentType()
+            if (type?.subtype == "json") {
+                response.json(32_768)
+                throw Problem("The speech service returned data instead of audio.")
+            }
             requireSafe(type?.type == "audio" || type?.subtype == "octet-stream", "Server did not return audio.")
             val source = payload.source()
             val riff = source.rangeEquals(0, okio.ByteString.of(82, 73, 70, 70))
             val (format, size) = when {
                 riff -> Wave.header(source)
                 settings.rawPcm && type?.subtype in listOf("pcm", "raw", "octet-stream", "l16") ->
-                    Pcm() to Long.MAX_VALUE
+                    Pcm() to payload.contentLength().takeIf { it >= 0L }.let { it ?: Long.MAX_VALUE }
                 else -> throw Problem("Expected a PCM16 WAV. Check speech output settings.")
             }
             var received = 0L
             val unlimited = size == Long.MAX_VALUE || size == 0xffffffffL || size == 0L
+            requireSafe(unlimited || size <= 18_000_000L && size % format.frameBytes == 0L,
+                "Invalid or oversized audio stream.")
             while ((unlimited || received < size) && !source.exhausted()) {
                 val available = minOf(8192L, if (unlimited) 8192L else size - received)
-                source.request(available)
-                val count = minOf(available, source.buffer.size)
+                // Release complete frames as soon as they arrive, including
+                // tiny initial chunks. An odd byte waits for its partner.
+                source.request(format.frameBytes.toLong())
+                val count = minOf(available, source.buffer.size).let { it - it % format.frameBytes }
                 requireSafe(count > 0 && count % format.frameBytes == 0L, "Invalid speech sample alignment.")
                 val bytes = source.readByteArray(count)
                 received += count

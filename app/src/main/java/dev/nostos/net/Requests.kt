@@ -15,6 +15,7 @@ object Requests {
     fun build(profile: Profile, chat: Chat, messages: List<Message>, tools: List<FunctionSpec>): JSONObject {
         val classic = profile.protocol == Protocol.Chat
         val controls = chat.controls
+        val effort = controls.effort.takeIf { it in profile.info(chat.model).efforts }
         val body = obj("model" to chat.model, "stream" to profile.stream, "temperature" to controls.temperature)
         if (tools.isNotEmpty()) body.put("tools", JSONArray(tools.map { it.build(classic) }))
         val history = JSONArray()
@@ -23,14 +24,14 @@ object Requests {
             if (instructions.isNotEmpty()) history.put(obj("role" to "system", "content" to instructions))
             if (profile.usage && profile.stream) body.put("stream_options", obj("include_usage" to true))
             controls.maxOutput?.let { body.put("max_tokens", it) }
-            if (controls.effort.isNotEmpty()) body.put("reasoning_effort", controls.effort)
-            controls.thinking?.let { body.put("chat_template_kwargs", obj("enable_thinking" to it)) }
+            if (effort != null) body.put("reasoning_effort", effort)
+            if (profile.settings.templateOptions) controls.thinking?.let { body.put("chat_template_kwargs", obj("enable_thinking" to it)) }
         } else {
             body.put("store", false)
             if (instructions.isNotEmpty()) body.put("instructions", instructions)
             controls.maxOutput?.let { body.put("max_output_tokens", it) }
-            if (controls.effort.isNotEmpty() || controls.summary) {
-                body.put("reasoning", obj("effort" to controls.effort.ifEmpty { null },
+            if (effort != null || controls.summary) {
+                body.put("reasoning", obj("effort" to effort,
                     "summary" to if (controls.summary) "auto" else null))
             }
         }

@@ -1,0 +1,62 @@
+package dev.nostos.net
+
+import dev.nostos.core.*
+import okhttp3.HttpUrl
+import java.security.MessageDigest
+import org.json.JSONArray
+
+data class ResolvedRoute(val scope: Destination, val url: HttpUrl, val credential: String) {
+    fun address(socket: Boolean) = if (socket) url.toString().replaceFirst("http", "ws") else url.toString()
+}
+
+fun Profile.resolve(service: Service): ResolvedRoute {
+    val role = if (service == Service.ChatAudio) Service.Chat else service
+    requireSafe(role in routes, "Unknown request type.")
+    val override = settings.overrides[role]
+    if (override == null) {
+        val dest = Destination.parse(base, trusted)
+        return ResolvedRoute(dest, dest.route(role.route), credential)
+    }
+    val input = override.url.trim()
+    val address = when {
+        input.startsWith("/") && !input.startsWith("//") ->
+            Destination.parse(base, trusted).url.newBuilder().encodedPath("/").build().toString().dropLast(1) + input
+        role == Service.Realtime && input.startsWith("wss://") -> "https://" + input.removePrefix("wss://")
+        role == Service.Realtime && input.startsWith("ws://") -> "http://" + input.removePrefix("ws://")
+        else -> input
+    }
+    val dest = Destination.parse(address, override.trusted)
+    return ResolvedRoute(dest, dest.url, override.credential)
+}
+
+/** Change any aspect of the request and old evidence no longer describes it. */
+fun Profile.binding(service: Service, voice: VoiceSettings = settings.voice): String {
+    val route = resolve(service)
+    val options = when (service) {
+        Service.Chat, Service.Responses -> listOf(model, stream, usage, settings.templateOptions)
+        Service.Transcription, Service.ChatAudio -> listOf(voice.sttModel, voice.chatAudio)
+        Service.Speech -> listOf(voice.ttsModel, voice.ttsVoice, voice.rawPcm, voice.streamSpeech, voice.defaultSpeech)
+        Service.Realtime -> listOf(voice.realtimeModel, voice.realtimeVoice, voice.transcription, voice.allowUnconfirmedLimit)
+        else -> listOf(gatewayCatalogs)
+    }
+    val bytes = JSONArray(listOf(id, service.name, route.url.toString(), route.credential, route.scope.plain,
+        if (service == Service.Speech && voice.streamSpeech) base else "", JSONArray(options))).toString().toByteArray()
+    return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+}
+
+fun Profile.currentChecks(peers: List<Profile>): List<Check> = settings.checks.filter { check ->
+    val v = settings.voice
+    val p = provider(check.service, peers)
+    p != null && runCatching { p.binding(check.service, v) == check.binding }.getOrDefault(false)
+}
+
+fun Profile.provider(service: Service, peers: List<Profile>): Profile? {
+    val v = settings.voice
+    val ref = when (service) {
+        Service.Transcription, Service.ChatAudio -> v.stt
+        Service.Speech -> v.tts
+        Service.Realtime -> v.realtime
+        else -> id
+    }
+    return if (ref == id) this else peers.firstOrNull { it.id == ref }
+}

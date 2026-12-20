@@ -18,8 +18,7 @@ class ChatEngine(private val transport: Transport) {
         onProgress: (Progress) -> Unit
     ): Progress {
         requireSafe(profile.id == chat.profileId && chat.model.isNotBlank() && !chat.realtime, "Check the conversation destination.")
-        val dest = Destination.parse(profile.base, profile.trusted)
-        val path = if (profile.protocol == Protocol.Chat) "chat/completions" else "responses"
+        val (dest, target, credential) = profile.resolve(profile.protocol.service)
         val observed = mutableSetOf<String>()
         val context = currentCoroutineContext()
         val seen = HashSet<String>()
@@ -46,7 +45,7 @@ class ChatEngine(private val transport: Transport) {
                         if (s.reasoning && s.text.isBlank()) "Thinking" else if (s.text.isBlank()) "Waiting" else "Writing"))
                 }
             }
-            val reply = transport.exchange(dest, profile.credential, dest.route(path), payload.postBody(),
+            val reply = transport.exchange(dest, credential, target, payload.postBody(),
                 headers = mapOf("Accept" to if (profile.stream) "text/event-stream, application/json" else "application/json"),
                 read = decoder::read)
             context.ensureActive()
@@ -59,8 +58,8 @@ class ChatEngine(private val transport: Transport) {
             if (reply.summary.isNotBlank()) observed.add("Summary")
             if (chat.controls.maxOutput != null) observed.add("Token limit sent")
             if (chat.controls.temperature != null) observed.add("Temperature sent")
-            if (chat.controls.thinking != null && profile.protocol == Protocol.Chat) observed.add("Thinking toggle sent")
-            if (chat.controls.effort.isNotEmpty()) observed.add("Reasoning effort sent")
+            if (profile.settings.templateOptions && chat.controls.thinking != null && profile.protocol == Protocol.Chat) observed.add("Thinking toggle sent")
+            if (chat.controls.effort in profile.info(chat.model).efforts) observed.add("Reasoning effort sent")
             if (chat.controls.schema.isNotBlank() && reply.calls.isEmpty()) {
                 if (runCatching { parseObject(reply.text) }.isSuccess) observed.add("JSON object received")
                 else observed.add("Non-JSON reply to schema request")

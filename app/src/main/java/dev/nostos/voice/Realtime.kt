@@ -72,7 +72,7 @@ class Realtime(private val transport: Transport) {
                 val event = next()
                 if (event.str("type") == "session.updated") session = event.getJSONObject("session")
             }
-            confirm(session)
+            confirm(session, settings.allowUnconfirmedLimit)
             true
         }
         requireSafe(ready == true, "No Realtime session confirmation. Check the endpoint and model.")
@@ -100,7 +100,10 @@ class Realtime(private val transport: Transport) {
     }
 
     companion object {
-        fun confirm(session: JSONObject) {
+        fun confirm(session: JSONObject, allowUnconfirmedLimit: Boolean = false) {
+            requireSafe(session.str("type", "realtime") == "realtime" &&
+                (!session.has("output_modalities") || "audio" in session.optJSONArray("output_modalities").strings()),
+                "This session does not support spoken replies.")
             val input = session.optJSONObject("audio")?.optJSONObject("input")
             val out = session.optJSONObject("audio")?.optJSONObject("output")
             fun ok(p: JSONObject?): Boolean = p?.optJSONObject("format")?.let {
@@ -109,7 +112,7 @@ class Realtime(private val transport: Transport) {
             } == true
             requireSafe(ok(input) && ok(out), "Realtime requires PCM16 mono at 24 kHz in both directions.")
             requireSafe(input?.has("turn_detection") == true && input.isNull("turn_detection"), "Server did not accept manual turn control.")
-            requireSafe(session.str("truncation") == "disabled",
+            requireSafe(session.str("truncation") == "disabled" || (!session.has("truncation") && allowUnconfirmedLimit),
                 "Server did not confirm that automatic context trimming is off. Session refused.")
         }
     }

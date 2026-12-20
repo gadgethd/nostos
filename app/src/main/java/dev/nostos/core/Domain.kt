@@ -39,16 +39,20 @@ data class ModelInfo(
     val alternate: List<String> = emptyList(),
     val observed: Set<String> = emptySet(),
     val services: Set<Service> = emptySet(),
+    val efforts: List<String> = emptyList(),
+    val preferred: Boolean = false,
 ) {
     fun json() = obj("id" to id, "context" to context, "image" to image, "audio" to audio,
         "reasoning" to reasoning, "tools" to tools, "loaded" to loaded,
         "server" to JSONArray(serverTools), "alternate" to JSONArray(alternate),
-        "observed" to JSONArray(observed), "services" to services.names())
+        "observed" to JSONArray(observed), "services" to services.names(),
+        "efforts" to JSONArray(efforts), "preferred" to preferred)
     companion object {
         fun read(j: JSONObject) = ModelInfo(j.str("id"), j.number("context"), j.flag("image"),
             j.flag("audio"), j.flag("reasoning"), j.flag("tools"), j.flag("loaded"),
             j.optJSONArray("server").strings(), j.optJSONArray("alternate").strings(),
-            j.optJSONArray("observed").strings().toSet(), j.optJSONArray("services").services())
+            j.optJSONArray("observed").strings().toSet(), j.optJSONArray("services").services(),
+            j.optJSONArray("efforts").strings(), j.optBoolean("preferred"))
 
         fun discover(j: JSONObject): ModelInfo {
             val capabilities = j.optJSONObject("capabilities") ?: JSONObject()
@@ -57,6 +61,10 @@ data class ModelInfo(
             val serverTools = (advertised.strings() + advertised.objects().map {
                 it.str("name", it.str("type"))
             }).filter { it.validId(120) }.take(32)
+            val efforts = (j.optJSONArray("reasoning_efforts") ?: j.optJSONArray("supported_reasoning_efforts")
+                ?: j.optJSONArray("thinking_levels") ?: capabilities.optJSONArray("reasoning_efforts")
+                ?: capabilities.optJSONArray("thinking_levels") ?: j.optJSONObject("reasoning")?.optJSONArray("efforts"))
+                .strings().filter { it in listOf("none", "minimal", "low", "medium", "high", "xhigh", "max") }.distinct()
             return ModelInfo(
                 id = j.str("id"),
                 context = j.number("context_window") ?: j.number("context_length") ?: j.number("context_tokens"),
@@ -67,7 +75,9 @@ data class ModelInfo(
                 loaded = j.optJSONObject("gateway")?.flag("loaded"),
                 serverTools = serverTools,
                 alternate = j.optJSONArray("fast_input_modalities").strings().filter { it in listOf("text", "audio", "image") && it !in input.strings() }.distinct(),
-                services = Service.advertised(j)
+                services = Service.advertised(j),
+                efforts = if (j.flag("reasoning") == false || capabilities.flag("reasoning") == false) emptyList() else efforts,
+                preferred = j.flag("preferred") ?: j.optJSONObject("gateway")?.flag("preferred") ?: false
             )
         }
     }
@@ -86,24 +96,26 @@ data class Profile(
     val usage: Boolean = true,
     val directory: Directory = Directory(),
     val gatewayCatalogs: Boolean = false,
+    val settings: ProfileSettings = ProfileSettings(),
 ) {
     /** Never offer a previous destination's catalog or model when editing the server. */
     fun withAddress(address: String) = copy(base = address, trusted = false, catalog = emptyList(), directory = Directory(), credential = "", gatewayCatalogs = false,
-        model = if (base.trim().trimEnd('/') == address.trim().trimEnd('/')) model else "")
+        settings = ProfileSettings(), model = if (base.trim().trimEnd('/') == address.trim().trimEnd('/')) model else "")
     fun info(id: String = model): ModelInfo = catalog.find { it.id == id } ?: ModelInfo(id)
     fun json() = obj("id" to id, "name" to name, "base" to base, "trusted" to trusted,
         "protocol" to protocol.name, "model" to model, "catalog" to JSONArray(catalog.map { it.json() }),
         "credential" to credential, "stream" to stream, "usage" to usage, "directory" to directory.json(),
-        "gatewayCatalogs" to gatewayCatalogs)
+        "gatewayCatalogs" to gatewayCatalogs, "settings" to settings.json())
     companion object {
         fun read(j: JSONObject) = Profile(j.str("id"), j.str("name"), j.str("base"), j.optBoolean("trusted"),
             j.enum("protocol", Protocol.Chat), j.str("model"), j.optJSONArray("catalog").objects().map(ModelInfo::read),
             j.str("credential"), j.optBoolean("stream", true), j.optBoolean("usage", true),
-            j.optJSONObject("directory")?.let(Directory::read) ?: Directory(), j.optBoolean("gatewayCatalogs"))
+            j.optJSONObject("directory")?.let(Directory::read) ?: Directory(), j.optBoolean("gatewayCatalogs"),
+            j.optJSONObject("settings")?.let(ProfileSettings::read) ?: ProfileSettings())
     }
 }
 
-/** Internet reads always require individual approval. Device-only lookups are separately opt-in. */
+/** Every device tool is separately opt-in. */
 data class DeviceAccess(
     val pages: Boolean = false,
     val wikipedia: Boolean = false,
@@ -234,6 +246,9 @@ data class VoiceSettings(
     val reviewTranscript: Boolean = false,
     val prewarm: Set<PrewarmTarget> = emptySet(),
     val voiceInterruptions: Boolean = false, val streamSpeech: Boolean = false,
+    val pauseMs: Int = 720, val allowUnconfirmedLimit: Boolean = false,
+    val serverDictation: Boolean = false, val showTranscript: Boolean = false,
+    val listeningPreset: String = "Balanced",
 ) {
     fun prewarms(chat: Chat) = mode == VoiceMode.Turns && !chat.realtime &&
         PrewarmTarget(chat.profileId, chat.model) in prewarm
@@ -256,6 +271,8 @@ data class VoiceSettings(
         "voice" to realtimeVoice, "stt" to stt, "sttModel" to sttModel, "tts" to tts,
         "ttsModel" to ttsModel, "ttsVoice" to ttsVoice, "listenOnOpen" to handsFree,
         "voiceInterruptions" to voiceInterruptions, "streamSpeech" to streamSpeech,
+        "pauseMs" to pauseMs, "allowUnconfirmedLimit" to allowUnconfirmedLimit, "serverDictation" to serverDictation,
+        "showTranscript" to showTranscript, "listeningPreset" to listeningPreset,
         "threshold" to vadThreshold, "transcription" to transcription, "rawPcm" to rawPcm, "chatAudio" to chatAudio, "defaultSpeech" to defaultSpeech,
         "reviewTranscript" to reviewTranscript,
         "prewarm" to JSONArray(prewarm.map { obj("profile" to it.profileId, "model" to it.model) }))
@@ -267,7 +284,10 @@ data class VoiceSettings(
             j.optBoolean("reviewTranscript"), j.optJSONArray("prewarm").objects()
                 .map { PrewarmTarget(it.str("profile"), it.str("model")) }
                 .filter { it.profileId.isNotBlank() && it.model.isNotBlank() }.toSet(),
-            j.optBoolean("voiceInterruptions"), j.optBoolean("streamSpeech"))
+            j.optBoolean("voiceInterruptions"), j.optBoolean("streamSpeech"),
+            j.optInt("pauseMs", 720).coerceIn(200, 2000), j.optBoolean("allowUnconfirmedLimit"),
+            j.optBoolean("serverDictation"), j.optBoolean("showTranscript"),
+            j.str("listeningPreset", if (j.optInt("threshold", 700) == 700) "Balanced" else "Custom"))
     }
 }
 
