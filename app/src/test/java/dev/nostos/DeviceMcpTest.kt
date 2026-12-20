@@ -37,7 +37,7 @@ class DeviceMcpTest {
 
     private fun registry(
         permissions: Controls = controls, previous: List<Message> = emptyList(),
-        approval: Approve = { error("Unexpected approval") }, allow: (String,String) -> Boolean = { _,_ -> true },
+        approval: Approve = { it.card.name in setOf(DeviceMcp.TIME, DeviceMcp.SEARCH, "calculator") }, allow: (String,String) -> Boolean = { _,_ -> true },
         fetch: suspend (HttpUrl) -> PageBody = { error("Unexpected network request") },
     ) = ToolKit(permissions,null,McpClient(Transport()),approval,allow,DeviceMcp(permissions,previous,fetch,fixed))
 
@@ -97,6 +97,7 @@ class DeviceMcpTest {
         val events = mutableListOf<String>()
         val receipts = mutableSetOf<Pair<String,String>>()
         val client = registry(approval = {
+            if (it.card.name == DeviceMcp.SEARCH) return@registry true
             events.add("approval")
             assertEquals("example.org",it.webHost)
             assertEquals("https://example.org/articles?item=1",it.destination)

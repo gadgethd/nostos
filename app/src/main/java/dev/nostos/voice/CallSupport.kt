@@ -1,0 +1,85 @@
+package dev.nostos.voice
+
+import dev.nostos.core.*
+import dev.nostos.net.*
+import dev.nostos.tools.Approval
+import dev.nostos.tools.DeviceMcp
+import java.util.Locale
+import kotlin.math.sqrt
+
+data class CallFailure(val stage: String, val status: Int?, val explanation: String, val service: Service?) {
+    val title get() = if (status == 403) "$stage refused" else "$stage failed"
+}
+
+/** Receive only complete assistant output buffers, never input/approval capture. */
+class ReplyAudio {
+    private val chunks = mutableListOf<ByteArray>()
+    private var format: Pcm? = null
+    private var closed = false
+    private var size = 0L
+
+    @Synchronized fun append(pcm: Pcm, bytes: ByteArray) {
+        if (closed) return
+        requireSafe(format == null || format == pcm, "Speech format changed during playback.")
+        format = pcm
+        size += bytes.size
+        requireSafe(size <= 18_000_000 && chunks.size < 65_536, "Audio exceeded the playback limit.")
+        chunks.add(bytes)
+    }
+
+    @Synchronized fun finish(block: (Pcm, List<ByteArray>) -> Unit) {
+        if (closed) return
+        closed = true
+        format?.let { block(it, chunks.toList()) }
+        chunks.clear()
+    }
+}
+
+/** Small RMS windows keyed to rendered frames. Network bursts do not move the Beacon. */
+internal class PlaybackEnergy {
+    private data class Window(val end: Long, val level: Float)
+    private val windows = ArrayDeque<Window>()
+    private var frames = 0L
+
+    @Synchronized fun append(pcm: Pcm, bytes: ByteArray) {
+        val n = (pcm.rate / 40) * pcm.frameBytes
+        var start = 0
+        while (start < bytes.size) {
+            val end = minOf(bytes.size, start + n)
+            var sum = 0L
+            for (i in start until end - 1 step 2) {
+                val sample = (bytes[i].toInt() and 255) or (bytes[i + 1].toInt() shl 8)
+                sum += sample.toLong() * sample
+            }
+            frames += (end - start) / pcm.frameBytes
+            val level = (sqrt(sum.toDouble() * 2 / (end - start)) / 5500).toFloat().coerceIn(0f, 1f)
+            windows.addLast(Window(frames, level))
+            start = end
+        }
+    }
+    @Synchronized fun at(frame: Long): Float {
+        while (windows.isNotEmpty() && windows.first().end < frame) windows.removeFirst()
+        return if (frame <= 0) 0f else windows.firstOrNull()?.level ?: 0f
+    }
+}
+
+fun spokenDecision(text: String): Boolean? = when (
+    text.trim().lowercase(Locale.ROOT).trimEnd('.', '!', '?', ',').trim()
+) {
+    "yes", "yes please", "allow once" -> true
+    "no", "no thanks", "deny", "cancel" -> false
+    else -> null
+}
+
+internal fun Approval.prompt(): String {
+    // Do not forward arbitrary tool arguments, a private URL or retrieved text to speech.
+    val action = when (card.name) {
+        "calculator" -> "calculate the requested result"
+        DeviceMcp.TIME -> "check the time on this phone"
+        DeviceMcp.READ -> "read the web page shown"
+        DeviceMcp.WIKI -> "look up the Wikipedia article shown"
+        DeviceMcp.SEARCH -> "search this chat's saved pages"
+        else -> "run the external tool shown on screen"
+    }
+    return "May I $action? Say yes or no, or choose on screen."
+}

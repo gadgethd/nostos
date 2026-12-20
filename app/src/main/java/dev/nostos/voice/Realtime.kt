@@ -83,10 +83,22 @@ class Realtime(private val transport: Transport) {
         if (j.str("type") == "error") throw apiError(200, j)
         return j
     }
+    /** Carry available dialogue into a new socket. Do not replay pending tools,
+     * approval prompts, binary files or unread partial spoken replies. */
+    fun restore(history: List<Message>) {
+        val context = dialogue(history)
+        requireSafe(context.size <= 160 && context.sumOf { it.toString().toByteArray().size } <= 360_000,
+            "This conversation is too long for Realtime. Start a new chat or continue by typing.")
+        context.forEach { send(it) }
+    }
+
     fun append(bytes: ByteArray) = send(obj("type" to "input_audio_buffer.append",
         "audio" to Base64.getEncoder().encodeToString(bytes)))
     fun discard() = send(obj("type" to "input_audio_buffer.clear"))
-    fun commit() {
+    fun commit(choice: String = "") {
+        if (choice.isNotEmpty()) send(obj("type" to "conversation.item.create",
+            "item" to obj("type" to "message", "role" to "user",
+                "content" to JSONArray().put(obj("type" to "input_text", "text" to choice)))))
         send(obj("type" to "input_audio_buffer.commit"))
         requestResponse()
     }
@@ -100,6 +112,14 @@ class Realtime(private val transport: Transport) {
     }
 
     companion object {
+        internal fun dialogue(history: List<Message>): List<JSONObject> = history.mapNotNull { m ->
+            val user = m.role == Role.User
+            if (m.text.isBlank() || m.status != Status.Complete || (user && m.voice && m.note.isNotBlank())) return@mapNotNull null
+            val part = obj("type" to if (user) "input_text" else "output_text", "text" to m.text)
+            obj("type" to "conversation.item.create", "item" to obj("type" to "message",
+                "role" to if (user) "user" else "assistant", "content" to JSONArray().put(part)))
+        }
+
         fun confirm(session: JSONObject, allowUnconfirmedLimit: Boolean = false) {
             requireSafe(session.str("type", "realtime") == "realtime" &&
                 (!session.has("output_modalities") || "audio" in session.optJSONArray("output_modalities").strings()),

@@ -124,6 +124,9 @@ class ToolKit internal constructor(
     private val approve: Approve,
     private val claim: (String, String) -> Boolean,
     private val device: DeviceMcp,
+    private val yolo: Boolean = false,
+    private val stillAllowed: (String) -> Boolean = { true },
+    private val display: suspend (ToolCard) -> Unit = {},
 ) {
     constructor(controls: Controls, connection: McpConnection?, mcp: McpClient, approve: Approve,
         claim: (String, String) -> Boolean) : this(controls, connection, mcp, approve, claim,
@@ -149,9 +152,8 @@ class ToolKit internal constructor(
         val remote = external[card.name]
         val page = try { device.destination(card.name, args) }
             catch (e: Problem) { return denied(e.reason) }
-        val needsConsent = remote != null || page != null || panel && controls.panel == Permission.Ask ||
-            card.name == "calculator" && controls.calculator == Permission.Ask
-        if (needsConsent) {
+        if (!panel && !stillAllowed(card.name)) return denied("Permission changed")
+        if (!panel && !yolo) {
             val allowed = withTimeoutOrNull(90_000) {
                 val destination = page?.toString() ?: if (remote != null) connection?.url else null
                 approve(Approval(card.copy(arguments = args.toString(2)), destination, page?.host))
@@ -159,9 +161,11 @@ class ToolKit internal constructor(
             if (allowed != true) return denied(if (allowed == null) "Approval expired" else "User denied", "Denied")
         }
         currentCoroutineContext().ensureActive()
+        if (!panel && !stillAllowed(card.name)) return denied("Permission changed")
         return try {
             if (panel) {
-                card.copy(result = obj("displayed" to true, "selection" to "local_only").toString(), stage = "Completed")
+                card.copy(result = obj("displayed" to true, "selection" to "local_only").toString(),
+                    stage = "Completed").also { display(it) }
             } else if (remote == null) {
                 if (page != null && !claim(turn, fingerprint("web\n$page"))) {
                     return denied("This page was already requested for this turn.")

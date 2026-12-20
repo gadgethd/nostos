@@ -203,17 +203,20 @@ data class Message(
     val voice: Boolean = false,
     val turnId: String = uid(),
     val firstTokenMs: Long? = null,
+    // Set only for the initial request. Never serialized into a replayable history.
+    val choice: String = "",
+    val model: String = "",
 ) {
     fun json() = obj("id" to id, "role" to role.name, "text" to text, "at" to at,
         "status" to status.name, "note" to note, "summary" to summary, "usage" to usage.json(),
         "cards" to JSONArray(cards.map { it.json() }), "file" to file?.json(), "voice" to voice,
-        "turnId" to turnId, "ttft" to firstTokenMs)
+        "turnId" to turnId, "ttft" to firstTokenMs, "model" to model)
     companion object {
         fun read(j: JSONObject) = Message(j.str("id"), j.enum("role", Role.User), j.str("text"),
             j.optLong("at"), j.enum("status", Status.Complete), j.str("note"), j.str("summary"),
             j.optJSONObject("usage")?.let(Usage::read) ?: Usage(),
             j.optJSONArray("cards").objects().map(ToolCard::read), j.optJSONObject("file")?.let(Attachment::read),
-            j.optBoolean("voice"), j.str("turnId", j.str("id")), j.number("ttft")?.toLong())
+            j.optBoolean("voice"), j.str("turnId", j.str("id")), j.number("ttft")?.toLong(), model = j.str("model"))
     }
 }
 
@@ -231,6 +234,9 @@ data class Chat(
     val parent: String = "",
     val realtime: Boolean = false,
     val retryTurn: String = "",
+    val panel: PanelState? = null,
+    val temporary: Boolean = false,
+    val sourceProfile: String = "",
 )
 
 /** A wake-up request is an explicit opt-in for one model at one saved endpoint. */
@@ -298,18 +304,21 @@ data class Preferences(
     val hidePreviews: Boolean = true, val enterToSend: Boolean = false,
     val mcp: McpConnection? = null, val defaultPanel: Permission = Permission.Allow, val hideHosts: Boolean = false,
     val defaultDevice: DeviceAccess = DeviceAccess(),
+    val audioLimitMiB: Int = 256,
+    val temporaryByDefault: Boolean = false,
 ) {
     fun json() = obj("welcome" to welcomeDone, "appearance" to appearance.name, "dynamic" to dynamic,
         "selected" to selected, "last" to lastChat, "voice" to voice.json(), "calculator" to defaultCalc.name,
         "hide" to hidePreviews, "enter" to enterToSend, "mcp" to mcp?.json(), "panel" to defaultPanel.name, "hideHosts" to hideHosts,
-        "device" to defaultDevice.json())
+        "device" to defaultDevice.json(), "audioLimit" to audioLimitMiB, "temporary" to temporaryByDefault)
     companion object {
         fun read(j: JSONObject) = Preferences(j.optBoolean("welcome"), j.enum("appearance", Appearance.System),
             j.optBoolean("dynamic"), j.str("selected"), j.str("last"),
             j.optJSONObject("voice")?.let(VoiceSettings::read) ?: VoiceSettings(),
             j.enum("calculator", Permission.Ask), j.optBoolean("hide", true), j.optBoolean("enter"),
             j.optJSONObject("mcp")?.let(McpConnection::read), j.enum("panel", Permission.Allow), j.optBoolean("hideHosts"),
-            DeviceAccess.read(j.optJSONObject("device")))
+            DeviceAccess.read(j.optJSONObject("device")), j.optInt("audioLimit", 256).coerceIn(0, 8192),
+            j.optBoolean("temporary"))
     }
 }
 

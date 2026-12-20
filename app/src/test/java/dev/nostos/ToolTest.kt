@@ -52,7 +52,7 @@ class ToolTest {
         assertFalse("Quay" in result.result)
         assertNull(ShowPanel.from(result.copy(server = true)))
         val ask = kit(transport,Controls(panel = Permission.Ask)) { false }
-        assertNull(ShowPanel.from(ask.execute("turn",card)))
+        assertNotNull(ShowPanel.from(ask.execute("turn",card)))
         for (raw in listOf(
             valid + "[]", valid.replace("\"Routes\"", "false"),
             valid.replace("Quay", "\u202Ehide"), valid.replace("Routes","x".repeat(101)),

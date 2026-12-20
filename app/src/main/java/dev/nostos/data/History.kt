@@ -16,6 +16,7 @@ import java.io.OutputStream
  * partial answer and offer an explicit branch, never a network replay.
  */
 class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(context, name, null, VERSION) {
+    val audio = AudioArchive(context, name, this)
     init { setWriteAheadLoggingEnabled(true) }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -37,6 +38,54 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
             db.execSQL("CREATE TABLE executions(turn TEXT NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY(turn,fingerprint))")
             db.execSQL("CREATE INDEX by_chat ON messages(chat,seq)")
             db.execSQL("CREATE INDEX recent ON chats(archived,pinned,updated)")
+        }
+        if (oldVersion < 3 && newVersion >= 3) {
+            db.execSQL("ALTER TABLE chats ADD COLUMN panel TEXT")
+            db.execSQL("ALTER TABLE chats ADD COLUMN sourceProfile TEXT NOT NULL DEFAULT ''")
+            db.execSQL("""CREATE TABLE recordings(
+                message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+                saved INTEGER NOT NULL, rate INTEGER NOT NULL, channels INTEGER NOT NULL,
+                bytes INTEGER NOT NULL, checksum INTEGER NOT NULL, partial INTEGER NOT NULL)""")
+            migrateProfiles(db)
+        }
+    }
+
+    /** Runs inside SQLiteOpenHelper's upgrade transaction. A failed upgrade is rolled back. */
+    private fun migrateProfiles(db: SQLiteDatabase) {
+        val prefs = db.rawQuery("SELECT data FROM preferences WHERE id=1", null).use {
+            if (it.moveToFirst()) Preferences.read(JSONObject(it.getString(0))) else Preferences()
+        }
+        val originals = db.rawQuery("SELECT data FROM profiles", null).use { it.all { JSONObject(getString(0)) } }
+        val owner = prefs.selected.ifEmpty {
+            originals.singleOrNull { it.str("model").isNotEmpty() }?.str("id").orEmpty()
+        }
+        for (raw in originals) {
+            if (raw.has("settings")) continue
+            val old = Profile.read(raw)
+            val global = prefs.voice
+            // Global voice and MCP selections belonged to the old default. A
+            // different profile may retain its own explicitly selected roles only.
+            val voice = if (old.id == owner) global else VoiceSettings(
+                stt = old.id.takeIf { it == global.stt }.orEmpty(),
+                sttModel = global.sttModel.takeIf { old.id == global.stt }.orEmpty(),
+                chatAudio = old.id == global.stt && global.chatAudio,
+                tts = old.id.takeIf { it == global.tts }.orEmpty(),
+                ttsModel = global.ttsModel.takeIf { old.id == global.tts }.orEmpty(),
+                ttsVoice = global.ttsVoice.takeIf { old.id == global.tts }.orEmpty(),
+                rawPcm = old.id == global.tts && global.rawPcm,
+                streamSpeech = old.id == global.tts && global.streamSpeech,
+                defaultSpeech = old.id == global.tts && global.defaultSpeech,
+                realtime = old.id.takeIf { it == global.realtime }.orEmpty(),
+                realtimeModel = global.realtimeModel.takeIf { old.id == global.realtime }.orEmpty(),
+                realtimeVoice = global.realtimeVoice.takeIf { old.id == global.realtime }.orEmpty(),
+                transcription = global.transcription.takeIf { old.id == global.realtime }.orEmpty()
+            )
+            val policy = if (old.id == owner) ToolPolicy(prefs.defaultCalc != Permission.Off,
+                prefs.defaultDevice, prefs.mcp) else ToolPolicy()
+            val updated = old.clearObservations().copy(settings = ProfileSettings(
+                voice.copy(prewarm = global.prewarm.filter { it.profileId == old.id }.toSet()), policy))
+            check(db.update("profiles", ContentValues().apply { put("data", updated.json().toString()) },
+                "id=?", arrayOf(old.id)) == 1)
         }
     }
 
@@ -94,7 +143,7 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
         val args = if (filter.isEmpty()) emptyArray() else arrayOf(filter, filter, filter)
         return readableDatabase.rawQuery("""
             SELECT id,profileId,model,title,updated,pinned,archived,controls,substr(draft,1,80) AS draft,
-                NULL AS attachment,parent,realtime,retryTurn FROM chats WHERE archived=${if (archived) 1 else 0}
+                NULL AS attachment,parent,realtime,retryTurn,NULL AS panel,sourceProfile FROM chats WHERE archived=${if (archived) 1 else 0}
                 AND (title <> 'New conversation' OR draft <> '' OR attachment IS NOT NULL OR pinned=1
                 OR EXISTS(SELECT 1 FROM messages WHERE chat=chats.id)) $search
             ORDER BY pinned DESC, updated DESC
@@ -148,7 +197,11 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
     }
 
     fun delete(id: String) {
+        val files = readableDatabase.rawQuery(
+            "SELECT message FROM recordings JOIN messages ON message=messages.id WHERE messages.chat=?", arrayOf(id)
+        ).use { it.all { getString(0) } }
         writableDatabase.delete("chats", "id=?", arrayOf(id))
+        files.forEach(audio::discard)
     }
 
     fun claim(turnId: String, digest: String): Boolean =
@@ -158,6 +211,7 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
         }, SQLiteDatabase.CONFLICT_IGNORE) != -1L
 
     private fun Chat.values() = ContentValues().apply {
+        check(!temporary) { "Temporary chats cannot be persisted" }
         put("id", id)
         put("profileId", profileId)
         put("model", model)
@@ -171,6 +225,8 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
         put("parent", parent)
         put("realtime", if (realtime) 1 else 0)
         put("retryTurn", retryTurn)
+        put("panel", panel?.json()?.toString())
+        put("sourceProfile", sourceProfile)
     }
     private fun Cursor.asChat(): Chat {
         fun field(key: String) = getString(getColumnIndexOrThrow(key))
@@ -178,14 +234,15 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
             getLong(getColumnIndexOrThrow("updated")), field("pinned") == "1", field("archived") == "1",
             Controls.read(JSONObject(field("controls"))), field("draft"),
             field("attachment")?.let { Attachment.read(JSONObject(it)) }, field("parent"),
-            field("realtime") == "1", field("retryTurn"))
+            field("realtime") == "1", field("retryTurn"), field("panel")?.let { PanelState.read(JSONObject(it)) },
+            sourceProfile = field("sourceProfile"))
     }
     private fun <T> Cursor.all(value: Cursor.() -> T) = buildList {
         while (moveToNext()) add(value())
     }
 
     companion object {
-        const val VERSION = 2
+        const val VERSION = 3
         fun createV1(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE preferences(id INTEGER PRIMARY KEY, data TEXT NOT NULL)")
             db.execSQL("CREATE TABLE profiles(id TEXT PRIMARY KEY, data TEXT NOT NULL)")
@@ -203,6 +260,7 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
 
 /** Deliberate allowlist. No profile, network, credential, tool argument, attachment or draft blobs. */
 fun exportChat(chat: Chat, messages: List<Message>, out: OutputStream) {
+    check(!chat.temporary)
     out.bufferedWriter(Charsets.UTF_8).use { writer ->
         writer.appendLine("# ${chat.title}").appendLine()
         for (message in messages) {

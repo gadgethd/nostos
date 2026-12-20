@@ -23,6 +23,7 @@ interface Playback {
     suspend fun drain()
     fun interrupt(): Int
     val playedMs: Int
+    val energy: Float get() = 0f
 }
 interface VoiceDevice {
     fun begin(onLoss: () -> Unit, routes: (List<Route>, Int?) -> Unit)
@@ -46,6 +47,7 @@ class AudioDevice(private val context: Context) : VoiceDevice {
     private var micJob: Job? = null
     @Volatile private var activeRecorder: AudioRecord? = null
     private var playback: Track? = null
+    private var currentRoute: Int? = null
 
     override fun begin(onLoss: () -> Unit, routes: (List<Route>, Int?) -> Unit) {
         requireSafe(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
@@ -73,11 +75,17 @@ class AudioDevice(private val context: Context) : VoiceDevice {
                 }
                 label?.let { name -> Route(it.id, name) }
             }
-            routes(devices, audio.communicationDevice?.id)
+            currentRoute = audio.communicationDevice?.id
+            routes(devices, currentRoute)
         }
         routeCallback = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = refresh()
-            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = refresh()
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+                if (removedDevices.any { it.id == currentRoute || it.isSink && it.type in setOf(
+                        AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
+                        AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADSET) }) onLoss()
+                else refresh()
+            }
         }.also { audio.registerAudioDeviceCallback(it, Handler(Looper.getMainLooper())) }
         listener = AudioManager.OnCommunicationDeviceChangedListener { refresh() }.also {
             audio.addOnCommunicationDeviceChangedListener(context.mainExecutor, it)
@@ -172,7 +180,11 @@ class AudioDevice(private val context: Context) : VoiceDevice {
 /** The playback head, not bytes received or enqueued, determines truncation time. */
 private class Track(scope: CoroutineScope, private val firstFrame: () -> Unit,
     private val attributes: AudioAttributes = speechAttributes()) : Playback {
-    private val data = Channel<Pair<Pcm, ByteArray>>(Channel.UNLIMITED)
+    private val data = Channel<Pair<Pcm, ByteArray>>(65_536)
+    private val meter = PlaybackEnergy()
+    override val energy: Float get() = synchronized(lock) {
+        meter.at(track?.playbackHeadPosition?.toLong() ?: 0L)
+    }
     private val stopped = AtomicBoolean(false)
     private val byteCount = AtomicLong(0)
     private val lock = Any()
@@ -188,9 +200,14 @@ private class Track(scope: CoroutineScope, private val firstFrame: () -> Unit,
 
     private val worker = scope.async(Dispatchers.IO) {
         var written = 0L
-        var notified = false
+        val onset = launch {
+            while (isActive && playedMs == 0) delay(8)
+            if (isActive && !stopped.get()) firstFrame()
+        }
         try {
+            var lastWrite = System.nanoTime()
             for ((pcm, bytes) in data) {
+                lastWrite = System.nanoTime()
                 val player = synchronized(lock) {
                     if (stopped.get()) throw CancellationException()
                     val audio = track ?: build(pcm).also { track = it; format = pcm; it.play() }
@@ -203,11 +220,10 @@ private class Track(scope: CoroutineScope, private val firstFrame: () -> Unit,
                     requireSafe(count >= 0, "Audio output disconnected.")
                     offset += count
                     written += count
-                    if (!notified && player.playbackHeadPosition > 0) {
-                        firstFrame()
-                        notified = true
+                    if (count > 0) lastWrite = System.nanoTime() else {
+                        requireSafe(System.nanoTime() - lastWrite < 6_000_000_000L, "Audio output stalled. Playback stopped.")
+                        delay(5)
                     }
-                    if (count == 0) delay(5)
                 }
             }
             val drained = withTimeoutOrNull(6_000) {
@@ -217,13 +233,14 @@ private class Track(scope: CoroutineScope, private val firstFrame: () -> Unit,
                         t.playbackHeadPosition.toLong() * requireNotNull(format).frameBytes < written
                     }
                     if (!remaining) break
-                    if (!notified && playedMs > 0) { firstFrame(); notified = true }
                     delay(10)
                 }
                 true
             }
-            requireSafe(drained == true, "Audio output stalled. Playback stopped.")
+            requireSafe(drained == true && written > 0, "Audio output stalled. Playback stopped.")
+            if (playedMs > 0) onset.join()
         } finally {
+            onset.cancel()
             synchronized(lock) {
                 elapsed = measured()
                 runCatching { track?.pause() }
@@ -237,6 +254,7 @@ private class Track(scope: CoroutineScope, private val firstFrame: () -> Unit,
         if (stopped.get()) return
         requireSafe(byteCount.addAndGet(bytes.size.toLong()) <= 18_000_000L &&
             bytes.size % format.frameBytes == 0, "Invalid or oversized audio stream.")
+        meter.append(format, bytes)
         requireSafe(data.trySend(format to bytes).isSuccess, "Audio arrived after playback ended.")
     }
     override suspend fun drain() {

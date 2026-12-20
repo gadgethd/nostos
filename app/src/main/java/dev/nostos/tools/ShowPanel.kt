@@ -8,7 +8,7 @@ import okio.Buffer
 import org.json.JSONArray
 
 data class Option(val label: String, val value: String, val detail: String)
-data class PanelData(val title: String, val markdown: String, val choices: List<Option>)
+data class PanelData(val title: String, val markdown: String, val choices: List<Option>, val highlight: String = "")
 
 /** Local presentation only. No executable content, deep links, images, intents or callbacks. */
 object ShowPanel {
@@ -18,11 +18,12 @@ object ShowPanel {
     val spec get() = FunctionSpec(NAME,
         "Display a rich reference panel while answering. Use for comparisons, tables, steps or interactive options. " +
             "Use Markdown for the body and optional choices for local radio buttons with details. " +
-            "Selections stay local. Give a brief spoken or text answer after the tool result.",
+            "Only an explicit selection accompanies the next user turn. Give a brief spoken or text answer after the tool result.",
         obj("type" to "object", "additionalProperties" to false,
             "properties" to obj(
                 "title" to string(100),
                 "markdown" to string(3600),
+                "highlight" to string(60),
                 "choices" to obj("type" to "array", "maxItems" to 6, "items" to obj(
                     "type" to "object", "additionalProperties" to false,
                     "properties" to obj("label" to string(60), "value" to string(100), "detail" to string(280)),
@@ -31,10 +32,12 @@ object ShowPanel {
             ),
             "required" to required("title", "markdown")))
 
+    private val active = Regex("""(?i)<\s*(?:/?[a-z][\w:-]*(?:\s[^<>]*)?/?|![-\w][^<>]*)>|!\[.*?]\(|(?:javascript|data|file|intent):(?://|[a-z])""")
     private fun JsonReader.text(max: Int): String {
         require(peek() == JsonReader.Token.STRING)
         val s = nextString().trim()
         require(s.length <= max && s.none { it == '\u0000' || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' })
+        require(!active.containsMatchIn(s))
         return s
     }
 
@@ -45,6 +48,7 @@ object ShowPanel {
         val choices = mutableListOf<Option>()
         var title = ""
         var content = ""
+        var highlight = ""
         reader.beginObject()
         while (reader.hasNext()) {
             val key = reader.nextName()
@@ -52,6 +56,7 @@ object ShowPanel {
             when (key) {
                 "title" -> title = reader.text(100)
                 "markdown" -> content = reader.text(3600)
+                "highlight" -> highlight = reader.text(60)
                 "choices" -> {
                     reader.beginArray()
                     while (reader.hasNext()) {
@@ -80,7 +85,8 @@ object ShowPanel {
         reader.endObject()
         require(reader.peek() == JsonReader.Token.END_DOCUMENT && title.isNotBlank() && content.isNotBlank())
         require(choices.distinctBy { it.label }.size == choices.size)
-        return PanelData(title, content, choices)
+        require(highlight.isEmpty() || choices.any { it.label == highlight })
+        return PanelData(title, content, choices, highlight)
     }
 
     fun from(card: ToolCard): PanelData? =

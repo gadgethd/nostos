@@ -113,6 +113,9 @@ class VoiceTest {
                 assertNull(audio.input)
                 assertTrue(audio.released)
                 assertEquals(1,server.requestCount)
+                assertEquals(Service.Realtime, latest.failure?.service)
+                assertEquals(403, latest.failure?.status)
+                assertEquals("Realtime connection", latest.failure?.stage)
             } finally { rejected.end() }
             val sent = CopyOnWriteArrayList<JSONObject>()
             val peer = object : WebSocketListener() {
@@ -279,6 +282,8 @@ class VoiceTest {
                     call.start()
                     assertEquals(Phase.Ready, latest.phase)
                     assertNull(audio.input)
+                    assertEquals(0, server.requestCount)
+                    call.push()
                     eventually { latest.prewarm.startsWith("Pre-warm reply") }
                     val request = server.takeRequest()
                     assertEquals("/nested/test/v1/chat/completions", request.path)
@@ -370,6 +375,8 @@ class VoiceTest {
             val session = create(v, p, p, p, journal)
             try {
                 session.start()
+                assertEquals(0, server.requestCount)
+                session.push()
                 eventually { server.requestCount == 1 }
                 repeat(2) { turn ->
                     session.push()
@@ -393,6 +400,8 @@ class VoiceTest {
             val session = create(v, p, p, p)
             try {
                 session.start()
+                assertEquals(0, server.requestCount)
+                session.push()
                 eventually { server.requestCount == 1 }
                 audio.focusLost()
                 yield()

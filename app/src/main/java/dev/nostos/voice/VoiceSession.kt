@@ -3,6 +3,7 @@ package dev.nostos.voice
 import dev.nostos.core.*
 import dev.nostos.net.*
 import dev.nostos.tools.ToolKit
+import dev.nostos.tools.Approval
 import java.io.IOException
 import java.util.Base64
 import kotlinx.coroutines.*
@@ -22,17 +23,23 @@ data class VoiceUi(
     val selectedRoute: Int? = null, val note: String = "", val firstAudioMs: Long? = null,
     val turns: Int = 0, val turnId: String = "", val hasMic: Boolean = false, val reviewText: String = "",
     val prewarm: String = "", val needsMicrophonePermission: Boolean = false,
+    val failure: CallFailure? = null, val playbackLevel: Float = 0f,
+    val approval: String = "",
 ) {
     val canInterrupt get() = phase in listOf(Phase.Transcribing, Phase.Thinking, Phase.Rendering, Phase.Speaking, Phase.Tool)
 }
 data class VoiceConfig(
     val settings: VoiceSettings, val chat: Chat, val profile: Profile,
-    val stt: Profile? = null, val tts: Profile? = null
+    val stt: Profile? = null, val tts: Profile? = null,
+    val history: List<Message> = emptyList()
 )
 
 /** A voice session owns the entire audio lifetime. Only text and tool records cross this port. */
 interface VoiceJournal {
     fun write(message: Message)
+    fun pendingChoice(): String = ""
+    fun consumeChoice() {}
+    fun audio(id: String, format: Pcm, chunks: List<ByteArray>, partial: Boolean) {}
     suspend fun generate(text: String): Message
     fun used(server: Profile, service: Service, model: String, voice: String = "") {}
 }
@@ -55,7 +62,13 @@ class VoiceSession(
         if (lifetime.isActive) parent.launch { disconnect(error) }
     })
     private val speech = Speech(transport)
-    private val gate = VoiceGate(settings.vadThreshold)
+    private val gate = VoiceGate(settings.vadThreshold, settings.pauseMs)
+    private var warmed = false
+    private var capturedSpeech = false
+    private var replyAudio: ReplyAudio? = null
+    private var approvalFrame: ((ByteArray) -> Unit)? = null
+    private var approvalPlayer: Playback? = null
+    private var energyJob: Job? = null
     private val preroll = ArrayDeque<ByteArray>()
     private var recording = Buffer()
     private var frameCount = 0
@@ -102,17 +115,21 @@ class VoiceSession(
     fun start() = safely {
         check(!state.active)
         emit(VoiceUi(active = true, phase = Phase.Connecting, handsFree = settings.handsFree))
-        device.begin({ end("Audio focus lost. Start a new call to resume.") }) { routes, selected ->
+        device.begin({ end("Audio focus or output lost. Start a new call to resume.") }) { routes, selected ->
             if (state.active) emit(state.copy(routes = routes, selectedRoute = selected))
         }
         scope.launch {
-            for ((generation, frame) in frames) if (generation == micGeneration && state.hasMic && !state.muted) accept(frame)
+            for ((generation, frame) in frames) if (generation == micGeneration && state.hasMic && !state.muted) {
+                val listener = approvalFrame
+                if (listener == null) accept(frame) else listener(frame)
+            }
         }
         if (rtMode) {
             val realtime = Realtime(transport)
             wire = realtime
             scope.launch {
                 realtime.connect(config.profile, settings, config.chat.controls.instructions, tools.specs)
+                realtime.restore(config.history)
                 connected = true
                 ready()
                 while (isActive) receive(realtime.next())
@@ -121,14 +138,14 @@ class VoiceSession(
             requireSafe(config.stt != null && config.tts != null, "Select transcription and speech endpoints.")
             connected = true
             ready()
-            startPrewarm()
         }
     }
 
     /** One attempt per call, separate from the recording and the real turn. */
     private fun startPrewarm() {
         val chat = config.chat
-        if (!state.active || config.profile.id != chat.profileId || !settings.prewarms(chat)) return
+        if (warmed || !state.active || config.profile.id != chat.profileId || !settings.prewarms(chat)) return
+        warmed = true
         emit(state.copy(prewarm = "Pre-warming chat model…"))
         warming = scope.launch {
             val started = System.nanoTime()
@@ -158,8 +175,9 @@ class VoiceSession(
         if (!state.active) return
         watchdog?.cancel()
         val hands = state.handsFree && !state.muted
+        microphone(hands)
         phase(if (hands) Phase.Listening else Phase.Ready, note)
-        if (hands) microphone(true) else microphone(false)
+        if (hands) startPrewarm()
     }
 
     private fun microphone(on: Boolean) {
@@ -196,6 +214,7 @@ class VoiceSession(
         if (state.canInterrupt) interruptCurrent()
         if (!state.active) return@safely
         microphone(true)
+        startPrewarm()
         beginCapture()
     }
     fun releasePush() = safely {
@@ -224,6 +243,75 @@ class VoiceSession(
         }
     }
 
+    /** Spoken input and touch race to complete the same single-use deferred.
+     * Neither the prompt nor its answer is appended to the conversation. */
+    suspend fun ask(request: Approval, choice: CompletableDeferred<Boolean>) = coroutineScope {
+        val version = turnVersion
+        microphone(false)
+        val prompt = launch {
+            try {
+                val speaker = config.tts
+                val listener = config.stt
+                if (speaker == null || listener == null || !settings.hasSpeechModel || state.muted) {
+                    emit(state.copy(approval = "Choose on screen. Spoken decisions need speech and transcription."))
+                    return@launch
+                }
+                emit(state.copy(approval = "Asking for approval"))
+                val player = device.playback(scope) {}
+                approvalPlayer = player
+                withContext(Dispatchers.IO) {
+                    speech.synthesize(speaker, settings, request.prompt(), player::enqueue)
+                }
+                player.drain()
+                ensureActive()
+                if (!state.active || state.muted || version != turnVersion || choice.isCompleted) return@launch
+                // The approval turn has its own VAD and buffer. It never enters
+                // the live socket, the conversational gate or the tool stream.
+                val stopped = CompletableDeferred<Unit>()
+                val samples = Buffer()
+                val approvalGate = VoiceGate(settings.vadThreshold, 560)
+                approvalFrame = { frame ->
+                    if (samples.size < RATE * 2 * 8) samples.write(frame)
+                    if (approvalGate.accept(Wave.rms(frame)) == VoiceGate.Edge.End) stopped.complete(Unit)
+                }
+                microphone(true)
+                emit(state.copy(approval = "Say yes or no, or choose on screen"))
+                val heard = withTimeoutOrNull(8000) { stopped.await(); true }
+                microphone(false)
+                approvalFrame = null
+                if (heard == true && samples.size >= RATE / 2) {
+                    val input = samples.readByteArray()
+                    val text = try {
+                        withContext(Dispatchers.IO) { speech.transcribe(listener, settings.sttModel, input, settings.chatAudio) }
+                    } finally { input.fill(0) }
+                    ensureActive()
+                    if (state.active && !state.muted && version == turnVersion) {
+                        spokenDecision(text)?.let { choice.complete(it) }
+                    }
+                }
+                if (!choice.isCompleted) emit(state.copy(approval = "No clear decision. Choose on screen."))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (state.active) emit(state.copy(approval = "Spoken approval unavailable. Choose on screen."))
+            } finally {
+                approvalPlayer?.interrupt()
+                approvalPlayer = null
+                if (approvalFrame != null && state.active) microphone(false)
+                approvalFrame = null
+            }
+        }
+        try { choice.await() } finally {
+            withContext(NonCancellable) {
+                prompt.cancelAndJoin()
+                if (state.active && version == turnVersion) {
+                    emit(state.copy(approval = ""))
+                    if (settings.voiceInterruptions && state.handsFree && !state.muted) microphone(true)
+                }
+            }
+        }
+    }
+
     fun interrupt() = safely {
         if (state.canInterrupt) {
             interruptCurrent()
@@ -233,6 +321,7 @@ class VoiceSession(
 
     private fun beginCapture() {
         capture = true
+        capturedSpeech = false
         frameCount = 0
         recording = Buffer()
         phase(Phase.Capturing)
@@ -265,6 +354,7 @@ class VoiceSession(
     }
     private fun append(frame: ByteArray) {
         frameCount++
+        if (!capturedSpeech && Wave.rms(frame) >= 40) capturedSpeech = true
         if (rtMode) requireNotNull(wire).append(frame) else recording.write(frame)
     }
     private fun discard() {
@@ -280,15 +370,15 @@ class VoiceSession(
         request()
     } catch (e: IOException) {
         currentCoroutineContext().ensureActive()
-        throw Problem("$stage failed. ${failure(e)}")
+        throw Problem("$stage failed. ${failure(e)}", status = (e as? Problem)?.status, stage = stage)
     }
 
     private fun finishCapture() {
         // Pause capture before committing the turn. ready() reopens it after playback drains.
         if (!state.handsFree || !settings.voiceInterruptions) microphone(false)
-        if (frameCount < 13) {
+        if (frameCount < 13 || !capturedSpeech) {
             discard()
-            ready("Hold a little longer to speak.")
+            ready(if (frameCount < 13) "Hold a little longer to speak." else "No speech detected. Try again.")
             return
         }
         capture = false
@@ -303,7 +393,7 @@ class VoiceSession(
             turnCalls = 0
             calls = RealtimeCalls()
             val user = Message(role = Role.User, voice = true, text = "Voice message", turnId = activeTurn,
-                note = "Audio was not saved.")
+                note = "No transcript available. Microphone audio isn’t saved.")
             requireSafe(pendingUsers.size < 16, "Server is not confirming voice turns.")
             pendingUsers.add(user)
             journal.write(user)
@@ -312,7 +402,9 @@ class VoiceSession(
             wantsResponse = true
             responseId = ""
             itemId = ""
-            requireNotNull(wire).commit()
+            val choice = journal.pendingChoice()
+            requireNotNull(wire).commit(choice)
+            if (choice.isNotEmpty()) journal.consumeChoice()
             phase(Phase.Thinking)
             timeout()
         } else {
@@ -342,9 +434,11 @@ class VoiceSession(
                 output = reply
                 phase(Phase.Rendering)
                 val player = newPlayback(version)
+                val recording = replyAudio
                 voiceRequest("Speech synthesis") {
                     withContext(Dispatchers.IO) {
                         speech.synthesize(requireNotNull(config.tts), settings, speakable(reply.text)) { format, bytes ->
+                            recording?.append(format, bytes)
                             player.enqueue(format, bytes)
                         }
                     }
@@ -355,18 +449,40 @@ class VoiceSession(
         }
     }
 
-    private fun newPlayback(version: Int): Playback = device.playback(scope) {
-        scope.launch {
-            if (turnVersion == version && output != null) emit(state.copy(phase = Phase.Speaking,
-                firstAudioMs = (System.nanoTime() - turnStart) / 1_000_000))
+    private fun newPlayback(version: Int): Playback {
+        if (!config.chat.temporary) replyAudio = ReplyAudio()
+        val player = device.playback(scope) {
+            scope.launch {
+                if (turnVersion == version && output != null) {
+                    emit(state.copy(phase = Phase.Speaking, firstAudioMs = (System.nanoTime() - turnStart) / 1_000_000))
+                    energyJob?.cancel()
+                    energyJob = launch {
+                        while (turnVersion == version && output != null && isActive) {
+                            emit(state.copy(playbackLevel = playback?.energy ?: 0f))
+                            delay(32)
+                        }
+                    }
+                }
+            }
         }
-    }.also { playback = it }
+        playback = player
+        return player
+    }
+
+    private fun saveAudio(partial: Boolean) {
+        val id = output?.id
+        replyAudio?.finish { pcm, chunks -> if (id != null) journal.audio(id, pcm, chunks, partial) }
+        replyAudio = null
+        energyJob?.cancel()
+        if (state.playbackLevel != 0f) emit(state.copy(playbackLevel = 0f))
+    }
 
     private fun complete() {
         if (rtMode) journal.used(config.profile, Service.Realtime, settings.realtimeModel, settings.realtimeVoice)
-        else journal.used(requireNotNull(config.tts), Service.Speech, settings.ttsModel, settings.ttsVoice)
+        else if (!settings.streamSpeech) journal.used(requireNotNull(config.tts), Service.Speech, settings.ttsModel, settings.ttsVoice)
         output?.let { m -> journal.write(m.copy(status = Status.Complete,
             note = if (m.text.isBlank()) "Spoken reply · no transcript provided" else "")) }
+        saveAudio(false)
         output = null
         itemId = ""
         playback = null
@@ -378,6 +494,7 @@ class VoiceSession(
             journal.write(it.copy(status = Status.Interrupted, note = "Audio interrupted. The full reply may not have played.",
                 cards = it.cards.map { c -> if (c.result.isEmpty() && !c.server) c.copy(stage = "Interrupted") else c }))
         }
+        saveAudio(true)
         output = null
     }
 
@@ -465,6 +582,8 @@ class VoiceSession(
                 val player = playback ?: newPlayback(turnVersion)
                 val bytes = Base64.getDecoder().decode(j.getString("delta"))
                 requireSafe(bytes.isNotEmpty(), "Empty Realtime audio packet.")
+                requireSafe(bytes.size % 2 == 0, "Incomplete Realtime samples.")
+                replyAudio?.append(Pcm(), bytes)
                 player.enqueue(Pcm(), bytes)
             }
             "response.output_audio_transcript.delta", "response.output_text.delta" -> {
@@ -518,9 +637,27 @@ class VoiceSession(
 
     private fun disconnect(error: Throwable) {
         if (!lifetime.isActive) return
-        end(failure(error), disconnected = true)
+        val reason = failure(error)
+        val problem = error as? Problem
+        val stage = problem?.stage?.takeIf { it.isNotEmpty() } ?: when {
+            rtMode && !connected && state.phase == Phase.Connecting && wire != null -> "Realtime connection"
+            state.phase == Phase.Connecting -> "Audio setup"
+            state.phase in listOf(Phase.Listening, Phase.Capturing, Phase.Ready) && !rtMode -> "Microphone"
+            rtMode -> "Realtime session"
+            state.phase in listOf(Phase.Speaking, Phase.Rendering) -> "Audio playback"
+            else -> "Voice call"
+        }
+        val role = when {
+            stage.startsWith("Realtime") -> Service.Realtime
+            stage.startsWith("Transcription") -> Service.Transcription
+            stage.startsWith("Chat audio") -> Service.ChatAudio
+            stage.startsWith("Chat reply") -> config.profile.protocol.service
+            stage.startsWith("Speech") -> Service.Speech
+            else -> null
+        }
+        end(reason, disconnected = true, issue = CallFailure(stage, problem?.status, reason.removePrefix("$stage failed. "), role))
     }
-    fun end(note: String = "", disconnected: Boolean = false) {
+    fun end(note: String = "", disconnected: Boolean = false, issue: CallFailure? = null) {
         if (!lifetime.isActive) return
         ++turnVersion
         lifetime.cancel()
@@ -530,11 +667,14 @@ class VoiceSession(
         connected = false
         playback?.interrupt()
         playback = null
+        approvalPlayer?.interrupt()
+        approvalFrame = null
         device.release()
         recording.clear()
         preroll.clear()
         markInterrupted()
         emit(state.copy(active = false, hasMic = false, muted = false, level = 0f, reviewText = "", prewarm = "",
-            phase = if (disconnected) Phase.Disconnected else Phase.Ended, note = note))
+            phase = if (disconnected) Phase.Disconnected else Phase.Ended, note = note, failure = issue,
+            playbackLevel = 0f, approval = ""))
     }
 }

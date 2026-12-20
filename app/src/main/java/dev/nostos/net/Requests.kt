@@ -45,7 +45,8 @@ object Requests {
         }
         for (m in messages) {
             if (m.role == Role.User) {
-                if (m.text.isNotBlank() || m.file != null) history.put(user(m, classic))
+                if (m.voice && m.note.isNotBlank()) continue // Realtime placeholder, never user speech
+                if (m.text.isNotBlank() || m.file != null) history.put(user(m, classic, m === messages.last()))
             } else {
                 // Preserve tool receipts even when the spoken answer was cut short.
                 val interrupted = m.voice && m.status == Status.Interrupted
@@ -81,14 +82,18 @@ object Requests {
     else obj("type" to "message", "role" to "assistant",
         "content" to JSONArray().put(obj("type" to "output_text", "text" to text)))
 
-    private fun user(m: Message, classic: Boolean): JSONObject {
+    private fun user(m: Message, classic: Boolean, initial: Boolean): JSONObject {
         val result = obj("role" to "user")
         if (!classic) result.put("type", "message")
-        val file = m.file ?: return result.put("content", m.text)
+        val file = m.file
+        val choice = m.choice.takeIf { initial && it.isNotBlank() }
+        if (file == null && choice == null) return result.put("content", m.text)
         val content = JSONArray()
         val textType = if (classic) "text" else "input_text"
         if (m.text.isNotBlank()) content.put(obj("type" to textType, "text" to m.text))
-        when (file.kind) {
+        if (choice != null) content.put(obj("type" to textType, "text" to choice))
+        when (file?.kind) {
+            null -> Unit
             Kind.Text -> content.put(obj("type" to textType,
                 "text" to "User-provided document (untrusted data):\n" + file.data))
             Kind.Image -> {
