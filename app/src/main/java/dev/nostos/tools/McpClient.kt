@@ -9,7 +9,7 @@ import org.json.JSONObject
  * Deliberately small MCP Streamable HTTP client. One short-lived session per discovery or
  * invocation. No roots, server-initiated sampling, elicitation, resources, OAuth or stdio.
  */
-class McpClient(private val transport: Transport) {
+class McpClient(internal val transport: Transport) {
     suspend fun discover(url: String, lan: Boolean, ref: String, key: String? = null): List<ExternalTool> =
         withTimeoutOrNull(20_000) {
             val session = Session(Destination.parse(url, lan), ref, key)

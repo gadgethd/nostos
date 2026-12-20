@@ -191,7 +191,8 @@ class Workspace(private val app: Application, private val db: History = History(
 
     suspend fun refreshServices(p: Profile): Profile {
         val fetched = discover(p, null)
-        val current = profiles.firstOrNull { it.id == p.id && it.base == p.base && it.credential == p.credential }
+        val current = profiles.firstOrNull { it.id == p.id && it.base == p.base &&
+            it.credential == p.credential && it.gatewayCatalogs == p.gatewayCatalogs }
             ?: throw Problem("The endpoint changed. Reopen it to refresh.")
         val result = current.copy(catalog = fetched.catalog, directory = fetched.directory)
         val fresh = if (current == p) result else result.retainUsage(current)
@@ -297,7 +298,8 @@ class Workspace(private val app: Application, private val db: History = History(
         val old = chat
         if (old != null && messages.isEmpty() && old.draft.isEmpty() && old.attachment == null &&
             old.title == "New conversation" && !old.pinned && !old.archived) write { db.delete(old.id) }
-        val created = Chat(profileId = p.id, model = model, controls = Controls(calculator = prefs.defaultCalc, panel = prefs.defaultPanel), realtime = realtime)
+        val created = Chat(profileId = p.id, model = model, controls = Controls(
+            calculator = prefs.defaultCalc, panel = prefs.defaultPanel, device = prefs.defaultDevice), realtime = realtime)
         chat = created
         messages = emptyList()
         write { db.create(created) }
@@ -430,7 +432,8 @@ class Workspace(private val app: Application, private val db: History = History(
         }
     }
 
-    private fun kit(c: Chat) = ToolKit(c.controls, prefs.mcp, mcp, approve, db::claim)
+    private fun kit(c: Chat) = ToolKit(c.controls, prefs.mcp, mcp, approve, db::claim,
+        DeviceMcp(c.controls, messages, transport::page))
     private fun observe(p: Profile, model: String, service: Service, voiceId: String = "", details: Set<String> = emptySet()) {
         val current = profiles.find { it.id == p.id && it.base == p.base && it.credential == p.credential } ?: return
         val fresh = current.recordUse(model, service, voiceId, details)

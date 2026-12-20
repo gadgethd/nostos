@@ -2,6 +2,24 @@
 
 A server may run tools within its own infrastructure. Nostos displays catalog entries and supported server events as reported. Those actions remain under server control. The client registry advertises only the allowed local functions and approved external tools for the current conversation. It exposes no shell, general HTTP client, settings editor, file path access or mechanism to install more tools.
 
+## On-device MCP
+
+Two built-in servers run inside the Android process. **Nostos Utilities** provides arithmetic and the device clock. **Nostos Web** reads and searches web material. The app uses [MCP initialization](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle), `tools/list` and `tools/call` over a [custom in-memory transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports). The phone opens no listening port and launches no external process. These tools work without an external MCP connection.
+
+Open **Chat controls → Web & device tools** for the current conversation or **Settings → Tools & permissions** for defaults on future conversations. The new tools start off. Phone-hosted tools still require a model that can call functions. Results and tool receipts become part of the chat.
+
+| Tool | Arguments | Behaviour |
+| --- | --- | --- |
+| `calculator` | `operation`, `a`, `b` | Local arithmetic with the existing Off, Ask or Allow setting. |
+| `local_time` | Empty object | Current date and time with the local UTC offset. No location or calendar permission. |
+| `read_web_page` | `url`, optional `focus` | Fetch one approved public HTTPS page, extract readable text and up to five links, then rank passages locally using the focus words. |
+| `lookup_wikipedia` | `title`, optional `focus` | Read the public English Wikipedia page for a title such as “Moon”. Approve the exact address before contact. |
+| `search_pages` | `query` | Search the 24 most recent distinct web excerpts in this chat, including earlier turns after a restart. Return up to five matches with source links. |
+
+The search scope is the conversation’s saved page excerpts. Live reading needs a source address or article title. There is no hosted search API, background crawler or cross-chat index. The device sends the selected page address to the site. Focus words and saved-page search terms are processed locally. The model can see its own arguments and returned matches.
+
+The reader handles HTML, Markdown and plain text up to 2,000,000 bytes. It extracts up to 4,800 characters and bounds the encoded result. Sites requiring scripts, cookies, logins or redirects may need a different public URL. Read each proposed address carefully. Untrusted page content can influence a model’s next request. A network call requires approval every time, even for a previously approved host. See [network boundaries](privacy.md#public-page-reads).
+
 ## On-screen panels
 
 The built-in `show_panel` function gives an agent a way to keep speech brief while showing details. It works in text chat, Turn-based Voice, Realtime and the Android assistant. The endpoint must support native tool calls. In **Settings → Tools & permissions**, choose the default for new chats. Change an existing text chat in **Chat controls**. Options are **Off**, **Ask each time** or **Always allow**. The default allows the local display tool.

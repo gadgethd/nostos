@@ -13,8 +13,8 @@ android {
         applicationId = "dev.nostos"
         minSdk = 31
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2-preview"
         testInstrumentationRunner = "dev.nostos.FixtureRunner"
     }
     if (releaseStore != null) {
@@ -76,6 +76,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("com.squareup.moshi:moshi:1.15.2")
+    implementation("org.jsoup:jsoup:1.24.1")
     implementation("org.commonmark:commonmark:0.33.0")
     implementation("org.commonmark:commonmark-ext-gfm-tables:0.33.0")
     implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.33.0")

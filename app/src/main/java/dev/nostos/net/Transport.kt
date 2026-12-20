@@ -71,7 +71,7 @@ class Destination private constructor(val url: HttpUrl, private val lan: Boolean
             host.endsWith(".home.arpa") || ('.' !in host && ':' !in host)
     }
     fun route(path: String): HttpUrl {
-        requireSafe(path == "openapi.json" || path.matches(Regex("[a-z]+(/[a-z]+)*")), "Invalid API route.")
+        requireSafe(path == "openapi.json" || path == "media-catalog" || path.matches(Regex("[a-z]+(/[a-z]+)*")), "Invalid API route.")
         return url.newBuilder().addPathSegments(path).build().also(::verify)
     }
 
@@ -133,6 +133,29 @@ class Transport(
         .callTimeout(8, TimeUnit.MINUTES)
         .build()
 
+    // Never share a connection pool, credential, cache, or proxy with the user's API profiles.
+    private val publicPages by lazy {
+        shared.newBuilder().dns(PublicDns()).connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .connectTimeout(6, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS).build()
+    }
+
+    internal suspend fun page(url: HttpUrl): PageBody {
+        requireSafe(PublicWeb.address(url.toString()) == url, "Invalid web destination.")
+        val dest = Destination.parse(url.newBuilder().query(null).build().toString(), false)
+        val builder = request(dest, url, "", "").header("Accept", "text/html,text/plain,text/markdown")
+            .header("User-Agent", "NostosReader/${dev.nostos.BuildConfig.VERSION_NAME} (https://github.com/gadgethd/nostos)")
+        val sent = java.util.concurrent.atomic.AtomicBoolean()
+        val client = publicPages.newBuilder().addNetworkInterceptor { chain ->
+            val outbound = chain.request()
+            requireSafe(sent.compareAndSet(false, true) && outbound.url == url && outbound.method == "GET" &&
+                outbound.header("Authorization") == null && outbound.header("Cookie") == null, "Unexpected web request blocked.")
+            chain.proceed(outbound)
+        }.build()
+        return execute(client.newCall(builder.build()), Response::pageBody)
+    }
+
     private fun client(dest: Destination): OkHttpClient = shared.newBuilder()
         .addInterceptor { chain ->
             dest.verify(chain.request().url)
@@ -166,8 +189,11 @@ class Transport(
             override fun contentType() = body.contentType()
             override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
         })
-        val call = client(dest).newCall(builder.build())
-        return suspendCancellableCoroutine { continuation ->
+        return execute(client(dest).newCall(builder.build()), read)
+    }
+
+    private suspend fun <T> execute(call: Call, read: (Response) -> T): T =
+        suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
@@ -187,7 +213,6 @@ class Transport(
                 }
             })
         }
-    }
 
     suspend fun models(profile: Profile, key: String? = null): List<ModelInfo> {
         val dest = Destination.parse(profile.base, profile.trusted)

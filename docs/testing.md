@@ -17,10 +17,13 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 | [Release](../tools/test_publish.py) | Simulated draft verification, public and private repositories, changed tags, switched visibility and replaced uploads |
 | [Wire](../app/src/test/java/dev/nostos/WireTest.kt) | Prefixed addresses, destination changes, fragmented UTF-8 and multi-line SSE, overlapping tool calls, structured options, reasoning, usage and malformed responses |
 | [Discovery](../app/src/test/java/dev/nostos/DiscoveryTest.kt) | Same-base lookup, service metadata and OpenAPI, address shorthand, hidden models, credential isolation, malformed and repeated catalogs, cancellation and old profiles |
+| [Gateway](../app/src/test/java/dev/nostos/GatewayTest.kt) | Gateway opt-in, exact origin and path, anonymous catalogs, missing documentation, voice bindings, streaming candidates and rejected metadata |
 | [Engine](../app/src/test/java/dev/nostos/EngineTest.kt) | Native continuations, call IDs, cancellation, redirect refusal, denied calls, interrupted audio context and replay prevention |
 | [Tools](../app/src/test/java/dev/nostos/ToolTest.kt) | Strict arguments, local panels, MCP negotiation, schema changes, cancellation after dispatch and duplicate suppression |
-| [Voice](../app/src/test/java/dev/nostos/VoiceTest.kt) | Session negotiation, reconnection, playback truncation, noise, focus, transcript review, model-specific pre-warming, stalled and rejected wake-up requests, mute, barge-in, split services and an approved calculation |
-| [Server setup](../app/src/androidTest/java/dev/nostos/ServiceSetupTest.kt) | One address for every voice role, cached model and voice pickers, separate service refresh and unchanged saved choices |
+| [On-device MCP](../app/src/test/java/dev/nostos/DeviceMcpTest.kt) | In-memory sessions, opt-ins, clock, public DNS validation, denied and duplicate requests, inert extraction, boundary words, per-chat search, size limits and cancellation |
+| [Voice](../app/src/test/java/dev/nostos/VoiceTest.kt) | Session negotiation, reconnection, playback truncation, noise, focus, transcript review, model-specific pre-warming, stalled and rejected wake-up requests, mute, barge-in, split services, an approved calculation and a fixture page read with reply-only speech |
+| [Server setup](../app/src/androidTest/java/dev/nostos/ServiceSetupTest.kt) | One address for every voice role, cached model and voice pickers, separate service refresh, new and existing gateway profiles and unchanged saved choices |
+| [Android device tools](../app/src/androidTest/java/dev/nostos/DeviceToolsUiTest.kt) | New-chat defaults, opt-in for an existing conversation, hidden addresses, URL approval before network access, denial, time and empty local search |
 | [Android](../app/src/androidTest/java/dev/nostos) | Keystore isolation, migrations, pending message recovery, picker access, image sanitization, local-only navigation, HTTP policy, offline search, branching, separate voice service, persistence of pre-warm settings and assistant isolation |
 
 ## Exact signed APK
@@ -60,6 +63,13 @@ Run `adb reverse tcp:8765 tcp:8765` with the fixture still running. Use the exis
 2. Choose **Discover services & models** and check the five API routes. Try **Save & set up voice**. Select `Orion`. The only reported transcription model is `Listen`. Pick `Sonata` and `Cove` for speech, then check `Call` and `Wren` in Realtime. All use the same profile.
 3. Preview speech with the fixture available. Check that the synthesis model becomes **Used here** and remains available after a refresh. Stop the fixture. Open each picker offline and check that a failed refresh leaves previous choices intact.
 4. For an upgrade, install the published v0.1.0 APK on a separate test emulator. Save a conversation, a draft, voice IDs and the pre-warm toggle. Install v0.1.1 over it with `adb install -r`. Check the original settings offline before refreshing and verify the selection after a fresh lookup.
+
+### On-device tools in the preview
+
+1. Upgrade a test conversation from v0.1.1. Check that new tools start off. In **Chat controls → Web & device tools** select individual capabilities and tap **Apply to this chat**. Defaults for the next chat are independent.
+2. With a tool-capable test model, request a public page. Deny the first attempt and verify no page access. In another turn check the exact proposed URL and approve it once. Check the source and text in the expanded result. Websites receive the path and query. Use only public, non-sensitive test inputs.
+3. Restart the app and ask the model to search a distinctive word in that chat’s excerpts. Verify that the result retains the source and no website is contacted. Repeat in an unrelated empty conversation to check isolation.
+4. During turn-based voice, request a page and then search that page from the next turn. Verify both tool results and check that speech receives the final answers. Test the assistant separately with the local clock enabled for new chats. The automated fixtures in this repository need no public network access.
 
 ### Turn-based voice
 

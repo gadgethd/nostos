@@ -77,20 +77,49 @@ data class VoiceId(val id: String, val service: Service, val model: String = "",
     fun json() = obj("id" to id, "service" to service.name, "model" to model, "used" to used)
 }
 
+/** Display-only metadata. Stream aliases and a backend name are hints, never automatic request IDs. */
+data class GatewayHints(
+    val preferred: String = "",
+    val transcriptionBackend: String = "",
+    val transcriptionReady: Boolean? = null,
+    val speechAvailable: Boolean? = null,
+    val defaultSpeech: String = "",
+    val defaultVoice: String = "",
+    val streamIds: List<String> = emptyList(),
+    val catalogIds: List<String> = emptyList(),
+) {
+    fun json() = obj("preferred" to preferred, "backend" to transcriptionBackend, "ready" to transcriptionReady,
+        "available" to speechAvailable, "speech" to defaultSpeech, "voice" to defaultVoice,
+        "streamIds" to JSONArray(streamIds), "catalogIds" to JSONArray(catalogIds))
+
+    fun candidates(service: Service) = when (service) {
+        Service.Speech -> catalogIds + streamIds
+        Service.Transcription -> listOfNotNull(transcriptionBackend.takeIf { it.isNotEmpty() })
+        else -> emptyList()
+    }
+
+    companion object {
+        fun read(j: JSONObject) = GatewayHints(j.str("preferred"), j.str("backend"), j.flag("ready"),
+            j.flag("available"), j.str("speech"), j.str("voice"), j.optJSONArray("streamIds").strings(),
+            j.optJSONArray("catalogIds").strings())
+    }
+}
+
 data class Directory(
     val reported: Set<Service> = emptySet(),
     val used: Set<Service> = emptySet(),
     val voices: List<VoiceId> = emptyList(),
     val checked: Boolean = false,
+    val gateway: GatewayHints? = null,
 ) {
     val voiceCount get() = voices.distinctBy { it.id }.size
     fun json() = obj("reported" to reported.names(), "used" to used.names(),
-        "voices" to JSONArray(voices.map(VoiceId::json)), "checked" to checked)
+        "voices" to JSONArray(voices.map(VoiceId::json)), "checked" to checked, "gateway" to gateway?.json())
     companion object {
         fun read(j: JSONObject) = Directory(j.optJSONArray("reported").services(),
             j.optJSONArray("used").services(), j.optJSONArray("voices").objects().map {
                 VoiceId(it.str("id"), it.enum("service", Service.Speech), it.str("model"), it.optBoolean("used"))
-            }, j.optBoolean("checked"))
+            }, j.optBoolean("checked"), j.optJSONObject("gateway")?.let(GatewayHints::read))
     }
 }
 
@@ -153,6 +182,8 @@ fun Profile.retainUsage(previous: Profile): Profile {
 /** Suggestions only populate the editable form. Saving is always a deliberate action. */
 fun Profile.suggestion(service: Service): String {
     val used = catalog.filter { it.evidence(service) == Evidence.Used }
+    // With other documented speech choices, let the user choose before making a first request.
+    if (used.isEmpty() && service == Service.Speech && directory.gateway?.candidates(service)?.isNotEmpty() == true) return ""
     return (used.ifEmpty { catalog.filter { it.evidence(service) == Evidence.Reported } })
         .singleOrNull()?.id.orEmpty()
 }

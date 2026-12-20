@@ -24,7 +24,7 @@ fun Settings(w: Workspace) {
             Line(Icons.Rounded.Dns, "Endpoints", "${w.profiles.size} saved on this device") { w.navigate(Page.Endpoints) }
             Line(Icons.Rounded.GraphicEq, "Voice", p.voice.mode.label) { w.navigate(Page.VoiceSetup) }
             Line(Icons.Rounded.AutoAwesome, "Default assistant", "Open Nostos over another app") { w.navigate(Page.Assistant) }
-            Line(Icons.Rounded.Build, "Tools & permissions", "Calculator, on-screen panels and MCP") { w.navigate(Page.Tools) }
+            Line(Icons.Rounded.Build, "Tools & permissions", "On-device web tools, calculator, panels and MCP") { w.navigate(Page.Tools) }
         }
         Section("Appearance")
         Choices(Appearance.entries, p.appearance, { it.label }) { w.preferences(p.copy(appearance = it)) }
@@ -70,6 +70,10 @@ fun ToolSettings(w: Workspace) {
     val scope = rememberCoroutineScope()
     PageForm("Tools & permissions", w::back) {
         Hint("Nostos controls local functions and approved MCP calls. A remote agent can use its own tools independently.", icon = Icons.Rounded.VerifiedUser)
+        Section("On-device MCP for new chats")
+        DeviceToolsPanel(p.defaultDevice, compact = false) { w.preferences(p.copy(defaultDevice = it)) }
+        Text("Nostos runs these tools on this phone. For existing conversations, use Chat controls.",
+            style = fonts.bodySmall, color = colors.onSurfaceVariant)
         Section("Calculator for new chats")
         Choices(Permission.entries, p.defaultCalc, { it.label }) { w.preferences(p.copy(defaultCalc = it)) }
         Text("Runs basic arithmetic on this device. Change the permission for an existing chat in Chat controls.",
@@ -78,7 +82,7 @@ fun ToolSettings(w: Workspace) {
         Choices(Permission.entries, p.defaultPanel, { it.label }) { w.preferences(p.copy(defaultPanel = it)) }
         Text("Lets a model display Markdown, tables and interactive options. Selections stay on this device.",
             style = fonts.bodyMedium, color = colors.onSurfaceVariant)
-        Section("MCP connection")
+        Section("External MCP connection")
         if (current != null) {
             Panel {
                 Line(Icons.Rounded.Cable, "Approved server", current.url)
@@ -139,6 +143,35 @@ fun ToolSettings(w: Workspace) {
 }
 
 @Composable
+private fun DeviceToolsPanel(access: DeviceAccess, compact: Boolean, change: (DeviceAccess) -> Unit) {
+    var expanded by remember { mutableStateOf(!compact) }
+    Panel {
+        if (compact) Line(Icons.Rounded.Public, "Web & device tools",
+            if (access.count == 0) "Off for this chat" else "${access.count} enabled in this chat",
+            end = { Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null) }) {
+            expanded = !expanded
+        }
+        if (expanded) {
+            Line(Icons.Rounded.TravelExplore, "Web reader", "Approve each site before opening it. Page excerpts go back to your model.")
+            Toggle("Read web pages", access.pages, "Read text and links from a public HTTPS address.") {
+                change(access.copy(pages = it))
+            }
+            Toggle("Wikipedia", access.wikipedia, "Look up an article by title on English Wikipedia.") {
+                change(access.copy(wikipedia = it))
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
+            Line(Icons.Rounded.PhoneAndroid, "On this phone", "These lookups run offline. Results go back to your model.")
+            Toggle("Search this chat’s pages", access.search, "Find words in the 24 most recent web excerpts in this chat.") {
+                change(access.copy(search = it))
+            }
+            Toggle("Local time", access.clock, "Share the date, time and UTC offset. No location access.") {
+                change(access.copy(clock = it))
+            }
+        }
+    }
+}
+
+@Composable
 fun ControlsSheet(w: Workspace, close: () -> Unit) {
     val c = w.chat ?: return
     val p = w.profile ?: return
@@ -150,10 +183,12 @@ fun ControlsSheet(w: Workspace, close: () -> Unit) {
     var info by remember { mutableStateOf(false) }
     Sheet("Chat controls", close) {
         Panel {
-            Line(Icons.Rounded.Dns, c.model, p.base + "\n" + p.protocol.label) { info = true }
+            Line(Icons.Rounded.Dns, c.model, p.display(w.prefs.hideHosts) + "\n" + p.protocol.label) { info = true }
         }
         Field("Instructions for this chat", controls.instructions, multi = true,
             hint = "How should the model respond?") { controls = controls.copy(instructions = it.take(8000)) }
+        Section("On-device MCP")
+        DeviceToolsPanel(controls.device, compact = true) { controls = controls.copy(device = it) }
         Section("Calculator")
         Choices(Permission.entries, controls.calculator, { it.label }) { controls = controls.copy(calculator = it) }
         Section("On-screen panels")

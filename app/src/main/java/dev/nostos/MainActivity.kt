@@ -102,14 +102,27 @@ fun ApprovalDialog(w: Workspace) {
     val choice = w.consent ?: return
     val request = choice.request
     val remote = request.destination
+    val web = request.webHost
     fun finish(yes: Boolean) { choice.decision.complete(yes) }
     AlertDialog(onDismissRequest = { finish(false) },
-        title = { Text(if (remote != null) "Approve external action?" else if (request.card.name == "show_panel") "Show this panel?" else "Use calculator?") },
+        title = { Text(when {
+            web != null -> "Read this web page?"
+            remote != null -> "Approve external action?"
+            request.card.name == "show_panel" -> "Show this panel?"
+            else -> "Use calculator?"
+        }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(request.card.name, style = fonts.titleMedium)
-                if (remote != null) Hint("This will send the arguments below to $remote. This service may change data.", warning = true)
-                Text(request.card.arguments, style = fonts.bodyMedium, fontFamily = FontFamily.Monospace)
+                Text(web ?: request.card.name, style = fonts.titleMedium)
+                if (web != null && remote != null) {
+                    Text(remote, style = fonts.bodyMedium, fontFamily = FontFamily.Monospace)
+                    Hint("This site sees your IP address and the full path and query above. Check for private details. Nostos sends no cookies or server keys.",
+                        warning = true)
+                    Text("A text excerpt and links stay in this chat. Links are never opened automatically.", style = fonts.bodyMedium)
+                } else {
+                    if (remote != null) Hint("This will send the arguments below to $remote. This service may change data.", warning = true)
+                    Text(request.card.arguments, style = fonts.bodyMedium, fontFamily = FontFamily.Monospace)
+                }
                 Text("The result goes back to ${w.profile?.name} · ${w.chat?.model}.", style = fonts.bodySmall)
             }
         }, confirmButton = { Button({ finish(true) }) { Text("Allow once") } },

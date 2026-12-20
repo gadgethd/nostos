@@ -30,6 +30,20 @@ private fun Profile.report(service: Service): String {
         if (count > 0) add(if (count == 1) "1 model" else "$count models")
         if (alternate > 0) add(if (alternate == 1) "1 alternate profile" else "$alternate alternate profiles")
         if (possible > 0) add("$possible by name")
+        directory.gateway?.let { hints ->
+            if (service == Service.Transcription) {
+                if (hints.transcriptionReady == false) add("Not ready")
+                if (hints.transcriptionReady == true) add("Reports ready")
+            }
+            if (service == Service.Speech) {
+                if (hints.speechAvailable == false) add("Catalog unavailable")
+                if (hints.catalogIds.isNotEmpty()) {
+                    add(if (hints.catalogIds.size == 1) "1 catalog ID" else "${hints.catalogIds.size} catalog IDs")
+                    if (!used(service)) add("Route unconfirmed")
+                }
+                if (hints.streamIds.isNotEmpty()) add("${hints.streamIds.size} other stream IDs")
+            }
+        }
         if (other > 0 && count == 0) add(if (other == 1) "1 candidate" else "$other candidates")
     }.joinToString(" · ").ifEmpty { "Unconfirmed" }
 }
@@ -77,18 +91,32 @@ fun CatalogField(
     var browsing by remember(profile?.id, service) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val eligible = remember(profile, service, voiceFor) {
-        if (voiceFor == null) profile?.catalog?.count { it.matches(service) } ?: 0
-        else profile?.voicesFor(service, voiceFor)?.size ?: 0
+        if (voiceFor != null) profile?.voicesFor(service, voiceFor)?.size ?: 0
+        else profile?.let { p ->
+            (p.catalog.filter { it.matches(service) }.map { it.id } +
+                p.directory.gateway?.candidates(service).orEmpty()).distinct().size
+        } ?: 0
     }
     val noun = if (voiceFor == null) "models" else "voices"
     val action = "Browse ${service.label.lowercase()} $noun"
+    val hints = profile?.directory?.gateway
+    val context = when {
+        hints == null || voiceFor != null -> ""
+        service == Service.Transcription && hints.transcriptionReady == false -> "The server reports transcription is not ready."
+        service == Service.Transcription && hints.transcriptionBackend.isNotBlank() ->
+            "Backend · ${hints.transcriptionBackend}. The server may expect a different request ID."
+        service == Service.Speech && value in hints.streamIds -> "Streaming ID. Preview it here to check WAV synthesis."
+        service == Service.Speech && value in hints.catalogIds -> "Catalog ID. Preview it to check synthesis on this route."
+        service == Service.Speech && hints.speechAvailable == false -> "The server reports speech is unavailable."
+        else -> ""
+    }
     val note = when {
         profile == null -> "Choose a server first."
         eligible > 0 -> "$eligible listed · Tap the list to choose."
         profile.directory.checked -> "No matches reported. You can enter an ID."
         else -> "Tap the list to discover $noun."
     }
-    Field(label, value, hint = hint, supporting = listOf(supporting, note).filter { it.isNotBlank() }.joinToString(" "),
+    Field(label, value, hint = hint, supporting = listOf(supporting, context, note).filter { it.isNotBlank() }.joinToString(" "),
         trailing = {
             Glyph(Icons.AutoMirrored.Rounded.List, action, enabled = profile != null, tint = colors.primary) {
                 focus.clearFocus()
@@ -117,13 +145,17 @@ fun ModelList(
     val scope = rememberCoroutineScope()
     val text = service == Service.Chat || service == Service.Responses
     val voices = remember(p, service, voiceFor) { p.voicesFor(service, voiceFor.orEmpty()) }
+    val hints = p.directory.gateway
+    val candidates = if (voiceFor == null) hints?.candidates(service).orEmpty() else emptyList()
     val catalog = remember(p, service, voiceFor, current) {
-        val list = if (voiceFor == null) p.catalog.sortedBy { it.evidence(service).ordinal }
-            else voices.map { ModelInfo(it.id) }
+        val list = if (voiceFor == null) {
+            (p.catalog + candidates.map { ModelInfo(it) }).distinctBy { it.id }
+                .sortedBy { it.evidence(service).ordinal }
+        } else voices.map { ModelInfo(it.id) }
         if (current.validId() && list.none { it.id == current }) listOf(ModelInfo(current)) + list else list
     }
     val matches = remember(catalog, current, service, voiceFor) {
-        if (voiceFor != null) catalog else catalog.filter { it.id == current || it.matches(service) }
+        if (voiceFor != null) catalog else catalog.filter { it.id == current || it.id in candidates || it.matches(service) }
     }
     val title = when {
         voiceFor != null -> "Choose a voice"
@@ -167,14 +199,22 @@ fun ModelList(
                 val summary = buildList {
                     if (voiceFor != null) add(when (voices.find { it.id == m.id }?.used) {
                         true -> Evidence.Used.label
-                        false -> Evidence.Reported.label
+                        false -> if (service == Service.Speech && voiceFor == hints?.defaultSpeech &&
+                            m.id == hints?.defaultVoice) "Server default" else Evidence.Reported.label
                         null -> Evidence.Configured.label
                     })
                     else {
                         val evidence = m.evidence(service)
                         if (evidence != Evidence.Unknown) add(evidence.label)
+                        else if (m.id in candidates) add(when {
+                            service == Service.Transcription -> "Backend name · Check request ID"
+                            m.id in hints?.catalogIds.orEmpty() -> "Catalog ID · Preview first"
+                            else -> "Streaming ID · Preview first"
+                        })
                         else if (m.id == current) add(Evidence.Configured.label)
                         else if (!text || all) add(m.services.joinToString { it.label }.ifEmpty { Evidence.Unknown.label })
+                        if (service == Service.Chat && hints?.preferred == m.id) add("Server preference")
+                        if (service == Service.Speech && hints?.defaultSpeech == m.id) add("Server default")
                         if (m.loaded == true) add("Loaded")
                         if (m.loaded == false) add("Not loaded")
                         m.context?.let { add(if (it > 4000) "${it / 1024}K context" else "$it context") }
@@ -188,7 +228,9 @@ fun ModelList(
                 }) { pick(m.id) }
             }
         }
-        Text("Only “Used here” indicates a successful request. A server may ignore optional settings.",
+        Text(if (candidates.isNotEmpty() && service == Service.Speech)
+            "These IDs may include aliases. Preview to check this server’s speech endpoint."
+            else "Only “Used here” indicates a successful request. A server may ignore optional settings.",
             style = fonts.bodySmall, color = colors.onSurfaceVariant)
         TextButton(close, Modifier.align(Alignment.End)) { Text("Enter manually") }
     }

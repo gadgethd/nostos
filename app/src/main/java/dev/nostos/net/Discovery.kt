@@ -51,6 +51,7 @@ suspend fun Transport.discover(p: Profile, key: String? = null): Profile = corou
     }
     val catalog = Catalog(dest.url.encodedPath.trimEnd('/'))
     if (primary != null) catalog.common(primary)
+    gateway(p, dest, primary)?.let { return@coroutineScope catalog.finish(p, it) }
     val generalIds = catalog.models.keys.toSet()
     val slots = Semaphore(3)
     val parts = metadataPaths.map { path ->
@@ -217,10 +218,20 @@ private class Catalog(private val prefix: String) {
         }
     }
 
-    fun finish(p: Profile): Profile {
+    fun finish(p: Profile, gateway: GatewayResult? = null): Profile {
+        if (gateway != null) {
+            reported.addAll(gateway.roles)
+            for (id in gateway.chat) models[id]?.let { models[id] = it.copy(services = it.services + Service.Chat) }
+            if (Service.Speech in gateway.roles) {
+                for (id in gateway.engines) if (models.size < 2_000) add(obj("id" to id), Service.Speech)
+            }
+            val eligible = models.keys + gateway.hints.catalogIds
+            voices.addAll(gateway.voices.filter { it.model in eligible }.take(512 - voices.size))
+        }
         requireSafe(models.isNotEmpty() || voices.isNotEmpty() || reported.isNotEmpty(), NO_CATALOG)
         val result = p.copy(catalog = models.values.toList(),
-            directory = Directory(reported = reported, voices = voices.toList(), checked = true)).retainUsage(p)
+            directory = Directory(reported = reported, voices = voices.toList(), checked = true,
+                gateway = gateway?.hints)).retainUsage(p)
         requireSafe(result.catalog.size <= 2_000 && result.json().toString().toByteArray().size <= 1_100_000, TOO_LARGE)
         return result
     }

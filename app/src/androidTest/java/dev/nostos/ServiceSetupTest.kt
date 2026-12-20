@@ -109,6 +109,138 @@ class ServiceSetupTest {
         }
     }
 
+    @Test fun gatewayRootShowsBoundVoicesAndExplicitStreamingCandidates() {
+        val name = "gateway-${uid()}.db"
+        val db = History(app, name)
+        try {
+            deviceServer().use { server ->
+                val root = server.base().removeSuffix("/demo/v1")
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val body = when (request.path) {
+                            "/v1/models" -> """{"data":[{"id":"Lantern","input":["text"],
+                                "gateway":{"managed":true,"preferred":true}}]}"""
+                            "/api/media-catalog" -> """{"stt":{"available":true,"inference_ready":true,"model":"Ear"},
+                                "tts":{"available":true,"models":[{"key":"Harbor"}],"voices":[{"id":"May","model":"Harbor"}]}}"""
+                            "/api/docs/reference" -> """{"openapi":"3.1.0","endpoints":[
+                                {"method":"POST","path":"/v1/chat/completions"},
+                                {"method":"POST","path":"/v1/audio/transcriptions"},
+                                {"method":"POST","path":"/v1/audio/speech"},
+                                {"method":"POST","path":"/api/tts/stream","operation":{"requestBody":{"content":{
+                                  "application/json":{"schema":{"properties":{"model":{"enum":["Harbor","Dove"]}}}}}}}}
+                            ]}"""
+                            else -> return MockResponse().setResponseCode(404)
+                        }
+                        return MockResponse().setHeader("Content-Type","application/json").setBody(body)
+                    }
+                }
+                val w = Workspace(app, db)
+                ui.waitUntil(5_000) { w.ready }
+                ui.runOnIdle { w.editProfile() }
+                ui.setContent {
+                    NostosTheme(w.prefs) {
+                        when (w.page) {
+                            Page.Editor -> EndpointEditor(w)
+                            Page.VoiceSetup -> VoiceSetup(w)
+                            else -> ChatScreen(w)
+                        }
+                    }
+                }
+                field("Base URL").performTextReplacement("$root/")
+                text("Trust this LAN endpoint").performScrollTo().performClick()
+                text("Gateway catalogs").assertExists()
+                text("Will use $root/v1").assertExists()
+                assertEquals(0, server.requestCount)
+                text("Save & set up voice").performScrollTo().performClick()
+                await("Choose a model")
+                text("Lantern").performClick()
+                await("Voice setup")
+                val p = w.profiles.single()
+                assertTrue(p.gatewayCatalogs)
+                assertEquals("$root/v1",p.base)
+                assertEquals("Ear",p.directory.gateway?.transcriptionBackend)
+                browse("transcription models")
+                await("Search models")
+                text("Backend name · Check request ID").assertExists()
+                text("Enter manually").performClick()
+                browse("speech models")
+                await("Search models")
+                text("Harbor").performClick()
+                browse("speech voices")
+                await("Choose a voice")
+                text("May").performClick()
+                browse("speech models")
+                await("Search models")
+                text("Streaming ID · Preview first").assertExists()
+                text("Dove").performClick()
+                browse("speech voices")
+                await("Choose a voice")
+                text("May").assertDoesNotExist()
+                text("Enter manually").performClick()
+                text("Save").performClick()
+                ui.waitUntil(5_000) { db.preferences().voice.ttsModel == "Dove" }
+                assertEquals("",db.preferences().voice.ttsVoice)
+                assertEquals("",db.preferences().voice.sttModel)
+                assertEquals(p,db.profiles().single())
+                assertEquals(3,server.requestCount)
+                repeat(3) { assertEquals("GET", server.takeRequest().method) }
+            }
+        } finally {
+            db.close()
+            app.deleteDatabase(name)
+        }
+    }
+
+    @Test fun enablingGatewayOnExistingProfileRefreshesOnSaveWithoutReplacingVoice() {
+        val name = "existing-${uid()}.db"
+        val db = History(app,name)
+        try {
+            deviceServer().use { server ->
+                val p = Profile(name = "Home", base = server.base().removeSuffix("/demo/v1") + "/v1",
+                    model = "Lantern", trusted = true).recordUse("Unlisted", Service.Speech,"May")
+                val voice = VoiceSettings(stt = p.id, sttModel = "Listen", tts = p.id, ttsModel = "Unlisted", ttsVoice = "May")
+                db.save(p)
+                db.preferences(Preferences(voice = voice, selected = p.id, welcomeDone = true))
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val json = when (request.path) {
+                            "/v1/models" -> """{"data":[{"id":"Lantern","input":["text"],"gateway":{"managed":true}}]}"""
+                            "/api/media-catalog" -> """{"tts":{"available":true,"models":[{"key":"Harbor"}]}}"""
+                            "/api/docs/reference" -> """{"openapi":"3.1.0","endpoints":[{"method":"POST","path":"/v1/audio/speech"}]}"""
+                            else -> return MockResponse().setResponseCode(404)
+                        }
+                        return MockResponse().setHeader("Content-Type","application/json").setBody(json)
+                    }
+                }
+                val w = Workspace(app, db)
+                ui.waitUntil(5_000) { w.ready }
+                ui.runOnIdle { w.navigate(Page.Endpoints); w.editProfile(p) }
+                ui.setContent {
+                    NostosTheme(w.prefs) {
+                        if (w.page == Page.Editor) EndpointEditor(w) else Endpoints(w)
+                    }
+                }
+                text("Gateway catalogs").performScrollTo().performClick()
+                assertEquals(0,server.requestCount)
+                text("Save").performClick()
+                ui.waitUntil(5_000) { w.page == Page.Endpoints }
+                val updated = db.profiles().single()
+                assertTrue(updated.gatewayCatalogs)
+                assertEquals(p.id,updated.id)
+                assertEquals(p.base,updated.base)
+                assertEquals("Unlisted",updated.suggestion(Service.Speech))
+                assertEquals(Evidence.Reported,updated.info("Harbor").evidence(Service.Speech))
+                assertEquals("May",updated.voicesFor(Service.Speech,"Unlisted").single().id)
+                assertEquals(voice,w.prefs.voice)
+                assertEquals(3,server.requestCount)
+                repeat(3) { assertEquals("GET",server.takeRequest().method) }
+            }
+        } finally {
+            db.close()
+            app.deleteDatabase(name)
+        }
+    }
+
     @Test fun editingKeylessServerRetainsUnlistedSpeechAcrossRefreshAndSave() {
         val name = "keyless-${uid()}.db"
         val db = History(app, name)

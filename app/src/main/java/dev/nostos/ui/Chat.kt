@@ -31,6 +31,13 @@ import dev.nostos.*
 import dev.nostos.core.*
 import dev.nostos.core.Role
 import dev.nostos.data.Attachments
+import dev.nostos.net.parseObject
+import dev.nostos.tools.DeviceMcp
+import dev.nostos.tools.PageExcerpt
+import dev.nostos.tools.PageMatches
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import kotlinx.coroutines.*
 import java.util.Base64
 
@@ -261,17 +268,52 @@ fun ToolTile(card: ToolCard) {
     var expanded by remember { mutableStateOf(false) }
     val panel = remember(card) { dev.nostos.tools.ShowPanel.from(card) }
     if (panel != null) PanelView(panel, Modifier.padding(vertical = 6.dp))
-    val title = if (panel != null) "On-screen panel" else if (card.server) "Server · ${card.name}" else card.name.replaceFirstChar { it.uppercase() }
-    val done = card.stage.equals("Completed", true)
+    val page = remember(card) { PageExcerpt.restore(card) }
+    val title = when {
+        panel != null -> "On-screen panel"
+        card.server -> "Server · ${card.name}"
+        card.name == DeviceMcp.READ -> "Read web page"
+        card.name == DeviceMcp.WIKI -> "Wikipedia"
+        card.name == DeviceMcp.SEARCH -> "Search this chat’s pages"
+        card.name == DeviceMcp.TIME -> "Local time"
+        else -> card.name.replaceFirstChar { it.uppercase() }
+    }
+    val matches = remember(card) { PageMatches.restore(card) }
+    val summary = remember(card) {
+        when {
+            card.server || card.stage != "Completed" -> card.stage
+            page != null -> page.title
+            matches != null -> when {
+                matches.searched == 0 -> "No saved pages in this chat"
+                matches.matches.isEmpty() -> "No matches in ${matches.searched} saved " +
+                    if (matches.searched == 1) "page" else "pages"
+                matches.matches.size == 1 -> "1 match · ${matches.matches.first().title}"
+                else -> "${matches.matches.size} matches · ${matches.searched} pages searched"
+            }
+            card.name == DeviceMcp.TIME -> runCatching {
+                val time = OffsetDateTime.parse(parseObject(card.result).getString("local_time"))
+                val local = time.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT))
+                "$local · UTC" + time.offset.id.removePrefix("Z")
+            }.getOrDefault(card.stage)
+            card.name == "calculator" -> "Completed · ${card.result}"
+            else -> card.stage
+        }
+    }
     Surface(modifier = Modifier.fillMaxWidth(), shape = smallRound, color = colors.surfaceContainer,
         onClick = { expanded = !expanded }) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(if (card.name == "calculator") Icons.Rounded.Calculate else Icons.Rounded.Build, null, tint = colors.primary)
+                Icon(when (card.name) {
+                    "calculator" -> Icons.Rounded.Calculate
+                    DeviceMcp.TIME -> Icons.Rounded.Schedule
+                    DeviceMcp.WIKI, DeviceMcp.READ -> Icons.Rounded.Public
+                    DeviceMcp.SEARCH -> Icons.AutoMirrored.Rounded.ManageSearch
+                    else -> Icons.Rounded.Build
+                }, null, tint = colors.primary)
                 Column(Modifier.weight(1f)) {
                     Text(title, style = fonts.titleSmall)
-                    Text(if (done && card.name == "calculator") "Completed · ${card.result}" else card.stage,
-                        style = fonts.bodySmall, color = colors.onSurfaceVariant)
+                    Text(summary, style = fonts.bodySmall, color = colors.onSurfaceVariant, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
                 }
                 Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                     if (expanded) "Hide tool details" else "Inspect tool call")
@@ -281,7 +323,22 @@ fun ToolTile(card: ToolCard) {
                     Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Call · " + card.id, style = fonts.bodySmall)
                         if (card.server) Text("Managed by the remote server.", style = fonts.bodyMedium)
-                        else {
+                        else if (page != null) {
+                            Text(page.url, style = fonts.bodySmall, color = colors.primary)
+                            Text(page.text, style = fonts.bodyMedium)
+                            Text("Tool request", style = fonts.labelLarge)
+                            Text(card.arguments, fontFamily = FontFamily.Monospace, style = fonts.bodySmall)
+                            if (page.links.isNotEmpty()) Text("Links on this page", style = fonts.labelLarge)
+                            page.links.forEach { (label, link) -> Text("$label\n$link", style = fonts.bodySmall) }
+                        } else if (matches != null) {
+                            Text(card.arguments, fontFamily = FontFamily.Monospace, style = fonts.bodySmall)
+                            matches.matches.forEach { match ->
+                                HorizontalDivider(color = colors.outlineVariant)
+                                Text(match.title, style = fonts.titleSmall)
+                                Text(match.url, style = fonts.bodySmall, color = colors.primary)
+                                Text(match.text, style = fonts.bodyMedium)
+                            }
+                        } else {
                             Text(card.arguments, fontFamily = FontFamily.Monospace, style = fonts.bodyMedium)
                             if (card.result.isNotEmpty()) Text("Result · " + card.result, style = fonts.bodyMedium)
                         }

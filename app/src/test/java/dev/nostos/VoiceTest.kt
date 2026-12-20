@@ -444,6 +444,56 @@ class VoiceTest {
     private fun wave() = MockResponse().setHeader("Content-Type","audio/wav")
         .setChunkedBody(Buffer().write(Wave.wrap(ByteArray(23040), Pcm(48000))),731)
 
+    @Test fun approvedDeviceWebResultReturnsThroughChatAndOnlyTheAnswerIsSpoken() = runBlocking {
+        MockWebServer().use { server ->
+            val p = server.profile()
+            val settings = VoiceSettings(stt = p.id, tts = p.id, ttsModel = "Narrate")
+            val controls = Controls(device = DeviceAccess(pages = true))
+            val chat = Chat(profileId = p.id, model = p.model, controls = controls)
+            val args = obj("url" to "https://example.org/tides")
+            val action = obj("index" to 0, "type" to "function", "id" to "article",
+                "function" to obj("name" to DeviceMcp.READ, "arguments" to args.toString()))
+            server.enqueue(mockJson("""{"text":"Read about tides"}"""))
+            server.enqueue(mockStream(obj("choices" to JSONArray().put(obj("delta" to obj("tool_calls" to
+                JSONArray().put(action)), "finish_reason" to "tool_calls"))), "[DONE]"))
+            server.enqueue(mockStream("""{"choices":[{"delta":{"content":"Tides change."},"finish_reason":"stop"}]}""","[DONE]"))
+            server.enqueue(wave())
+            var allowed = false
+            val device = DeviceMcp(controls, emptyList(), { url ->
+                require(allowed && url.host == "example.org")
+                PageBody("<main>Tides can rise and fall.</main>", true)
+            })
+            val tools = ToolKit(controls, null, McpClient(transport), {
+                allowed = it.destination == "https://example.org/tides"
+                allowed
+            }, { _, _ -> true }, device)
+            val journal = Journal { text ->
+                ChatEngine(transport).generate(p, chat, listOf(Message(role = Role.User, text = text)),
+                    Message(role = Role.Assistant, voice = true), tools) {}.message.copy(status = Status.Playing)
+            }
+            val session = create(settings, p, p, p, journal, tools)
+            try {
+                session.start()
+                session.push()
+                audio.audio()
+                session.releasePush()
+                eventually { latest.phase == Phase.Ready && latest.turns == 1 }
+                val receipt = journal.entries.values.single().cards.single()
+                assertEquals("Completed", receipt.stage)
+                assertEquals("article", receipt.id)
+                assertTrue(receipt.result.contains("Tides can rise and fall"))
+                assertEquals(4,server.requestCount)
+                assertTrue(server.takeRequest().path!!.endsWith("/audio/transcriptions"))
+                assertTrue(server.takeRequest().body.readUtf8().contains(DeviceMcp.READ))
+                val output = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages").objects().last()
+                assertEquals("article", output.str("tool_call_id"))
+                assertEquals(receipt.result, output.str("content"))
+                assertEquals("Tides change.", JSONObject(server.takeRequest().body.readUtf8()).str("input"))
+                assertEquals(23040,audio.players.single().size)
+            } finally { session.end() }
+        }
+    }
+
     @Test fun separateTranscriptionChatAndSpeechTwoTurnsWithToolAndBargeIn() = runBlocking {
         MockWebServer().use { mic ->
             MockWebServer().use { model ->

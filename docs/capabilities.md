@@ -1,4 +1,4 @@
-# Compatibility in v0.1.1
+# Compatibility
 
 Nostos treats each server and model as a separate target. In the model picker, **Reported by server** lists advertised properties. **Observed in this app** is local evidence from completed calls. An accepted optional field can still be ignored. An audio-input model need not synthesize speech or handle Realtime.
 
@@ -11,6 +11,15 @@ Nostos treats each server and model as a separate target. In the model picker, *
 - **Unknown** covers untested combinations, timeouts and results that do not establish support.
 
 The gateway's documentation and OpenAPI paths under the supplied prefix returned HTTP 200 with error envelopes. Discovery returned a usable catalog. Model labels below are anonymous. Tests used selected loaded profiles. A listing on its own only established discovery.
+
+## Local preview
+
+| Check | Result |
+| --- | --- |
+| Managed gateway layout | Verified. With **Gateway catalogs** enabled, the app identified chat choices, the preferred model, transcription status, speech models and engine-specific voices from the same server. Metadata alone does not establish working inference. |
+| Speech selection | Verified. IDs from a separate streaming schema can be selected and retained for testing. Synthesis still uses the configured speech route. Transcription backend names and streaming aliases can differ from valid request IDs. |
+| Built-in MCP | Fixture model on Android with public HTTPS pages. The phone read HTML and an English Wikipedia article after approval. A later turn found a saved excerpt after relaunch. The assistant used the clock. |
+| Tool use during voice | Fixture voice services and model on Android. A two-turn call with synthetic microphone input read an approved public page and searched the excerpt locally on the next turn. Only the final answers reached speech synthesis. The fixture supplies deterministic transcripts. |
 
 ## Discovery in v0.1.1
 

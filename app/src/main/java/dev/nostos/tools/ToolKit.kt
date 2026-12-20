@@ -14,7 +14,7 @@ import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Approval(val card: ToolCard, val destination: String? = null)
+data class Approval(val card: ToolCard, val destination: String? = null, val webHost: String? = null)
 typealias Approve = suspend (Approval) -> Boolean
 
 object Validation {
@@ -117,16 +117,21 @@ object Calculator {
     }
 }
 
-class ToolKit(
+class ToolKit internal constructor(
     private val controls: Controls,
     private val connection: McpConnection?,
     private val mcp: McpClient,
     private val approve: Approve,
     private val claim: (String, String) -> Boolean,
+    private val device: DeviceMcp,
 ) {
+    constructor(controls: Controls, connection: McpConnection?, mcp: McpClient, approve: Approve,
+        claim: (String, String) -> Boolean) : this(controls, connection, mcp, approve, claim,
+        DeviceMcp(controls, emptyList(), mcp.transport::page))
+
     private val external = connection?.tools.orEmpty().filter { it.identity in controls.remoteTools }.associateBy { "mcp_" + it.name }
     val specs: List<FunctionSpec> = buildList {
-        if (controls.calculator != Permission.Off) add(Calculator.spec)
+        addAll(device.specs)
         if (controls.panel != Permission.Off) add(ShowPanel.spec)
         external.forEach { (name, tool) -> add(FunctionSpec(name, tool.description, JSONObject(tool.schema))) }
     }
@@ -142,9 +147,14 @@ class ToolKit(
             return denied("Invalid arguments")
         }
         val remote = external[card.name]
-        if (remote != null || (if (panel) controls.panel else controls.calculator) == Permission.Ask) {
+        val page = try { device.destination(card.name, args) }
+            catch (e: Problem) { return denied(e.reason) }
+        val needsConsent = remote != null || page != null || panel && controls.panel == Permission.Ask ||
+            card.name == "calculator" && controls.calculator == Permission.Ask
+        if (needsConsent) {
             val allowed = withTimeoutOrNull(90_000) {
-                approve(Approval(card.copy(arguments = args.toString(2)), if (remote != null) connection?.url else null))
+                val destination = page?.toString() ?: if (remote != null) connection?.url else null
+                approve(Approval(card.copy(arguments = args.toString(2)), destination, page?.host))
             }
             if (allowed != true) return denied(if (allowed == null) "Approval expired" else "User denied", "Denied")
         }
@@ -153,13 +163,15 @@ class ToolKit(
             if (panel) {
                 card.copy(result = obj("displayed" to true, "selection" to "local_only").toString(), stage = "Completed")
             } else if (remote == null) {
-                val result = Calculator.run(args)
+                if (page != null && !claim(turn, fingerprint("web\n$page"))) {
+                    return denied("This page was already requested for this turn.")
+                }
+                val result = withTimeoutOrNull(18_000) { device.call(spec, args, page) }
+                    ?: return denied("Device tool timed out. Nothing was retried.")
                 card.copy(result = result, stage = "Completed")
             } else {
                 val target = requireNotNull(connection)
-                val digest = MessageDigest.getInstance("SHA-256")
-                    .digest((target.url + "\n" + remote.name + "\n" + args).toByteArray())
-                    .joinToString("") { "%02x".format(it) }
+                val digest = fingerprint(target.url + "\n" + remote.name + "\n" + args)
                 if (!claim(turn, digest)) return denied("Previously attempted. Check the external service before retrying.")
                 val result = withTimeoutOrNull(20_000) { mcp.call(target, remote, args) }
                     ?: return denied("Timed out. External action may have run.", "Unconfirmed")
@@ -167,9 +179,16 @@ class ToolKit(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            if (remote == null) denied("Could not calculate. Check numbers and divisor.")
-            else denied("External tool failed. The action may have run.", "Unconfirmed")
+        } catch (e: Exception) {
+            when {
+                remote != null -> denied("External tool failed. The action may have run.", "Unconfirmed")
+                card.name == "calculator" -> denied("Could not calculate. Check numbers and divisor.")
+                e is Problem -> denied(e.reason)
+                else -> denied("Device tool unavailable. Nothing was retried.")
+            }
         }
     }
+
+    private fun fingerprint(text: String) = MessageDigest.getInstance("SHA-256")
+        .digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 }

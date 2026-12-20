@@ -18,6 +18,13 @@ Built in Kotlin with Jetpack Compose and Material 3. No Nostos account, analytic
 
 For an unencrypted private network, enter a literal private address, read the warning and enable **Trust this LAN endpoint** for that profile. HTTP and WS expose keys, prompts and audio in transit. Prefer HTTPS. On Android 17, grant local network access in the editor or Nostos settings for LAN servers. On systems with a separate app network switch, enable that permission too. [Network policy and privacy](docs/privacy.md)
 
+## Local preview
+
+The working build adds **Gateway catalogs** and **On-device MCP**. The v0.1.1 download above predates these options.
+
+- With a new private server address and no path, review the displayed `/v1` destination and **Gateway catalogs** switch. For an existing `/v1` endpoint, enable the switch in **Settings → Endpoints**, then choose **Discover services & models** and save. Managed gateways can advertise voices and other speech IDs outside the text API. Check the backend label and preview the selected speech ID. The picker keeps voices with their advertised engine.
+- Open **Chat controls → Web & device tools** to allow individual tools for one chat. Set defaults under **Settings → Tools & permissions** for new chats and the Android assistant. Try asking for the time, a summary of a public HTTPS page, or a Wikipedia article by title. Approve each page separately. **Search this chat’s pages** searches the most recent 24 source excerpts on the device. [Learn how on-device tools work](docs/tools.md#on-device-mcp).
+
 ## One server for chat and voice
 
 Upgrading from v0.1.0? Install over the existing app. Tap the model at the top of a chat and choose **Refresh models**. Open **Settings → Voice** to review the transcription and speech servers. **Use chat server** brings both onto the current server if you previously used separate endpoints.
@@ -28,7 +35,7 @@ Upgrading from v0.1.0? Install over the existing app. Tap the model at the top o
 
 Tap the list beside a model field for role-specific matches or **All models**. Only one unambiguous reported or previously used model is suggested automatically. Check the IDs and save to apply them. The voice picker lists voice names separately from speech models. Servers can omit working models from their public list. In that case, type the ID and use **Preview speech**. A successful preview adds it to that server’s local list.
 
-Nostos checks only the [catalog paths](docs/privacy.md) under your base URL. **Reported** describes metadata. **Alternate profile** and **Name only** are suggestions. **Used here** means a request succeeded on this device. Refreshing leaves your saved choices unchanged.
+Nostos checks the [documented catalog paths](docs/privacy.md#service-discovery) for the selected layout. **Reported** describes metadata. **Alternate profile** and **Name only** are suggestions. **Used here** means a request succeeded on this device. Refreshing leaves your saved choices unchanged.
 
 ## Chat and tools
 

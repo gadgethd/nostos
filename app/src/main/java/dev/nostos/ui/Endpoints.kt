@@ -53,7 +53,7 @@ fun EndpointEditor(w: Workspace) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val shorthand = p.base.isNotBlank() && "://" !in p.base
-    val base = apiBase(p.base, p.trusted)
+    val base = p.resolvedApi()
     val changed = original != null && (base.trimEnd('/') != original.base.trimEnd('/') || p.protocol != original.protocol)
     val saved = !changed && original != null && original.credential.isNotEmpty()
     var automatic by remember(changed) { mutableStateOf(original == null || changed) }
@@ -65,7 +65,7 @@ fun EndpointEditor(w: Workspace) {
     fun activeKey(): String? = if (!changed && original != null && !clearKey && key.isBlank()) null else key.trim()
     fun resetCatalog() {
         checked = false
-        val prior = original?.takeIf { activeKey() == null }
+        val prior = original?.takeIf { activeKey() == null && it.gatewayCatalogs == p.gatewayCatalogs }
         p = p.copy(catalog = prior?.catalog.orEmpty(), directory = prior?.directory ?: Directory())
         error = ""
     }
@@ -106,8 +106,8 @@ fun EndpointEditor(w: Workspace) {
             style = fonts.bodyMedium)
         Field("Endpoint name", p.name, hint = fallback, enabled = editing) { p = p.copy(name = it.take(60)) }
         Field("Base URL", p.base, hint = "IP, host:port or https://ai.example/v1", keyboard = KeyboardType.Uri, enabled = editing,
-            supporting = if (shorthand) "Will use $base" else "A bare address uses HTTPS and /v1. Full URLs keep their exact prefix.") {
-            p = p.withAddress(it)
+            supporting = if (shorthand || p.gatewayCatalogs) "Will use $base" else "A bare address uses HTTPS and /v1. Custom prefixes stay fixed.") {
+            p = p.withAddress(it).copy(gatewayCatalogs = original == null && suggestGateway(it))
             key = ""
             checked = false
             error = ""
@@ -119,12 +119,24 @@ fun EndpointEditor(w: Workspace) {
                 Toggle("Trust this LAN endpoint", p.trusted, (if (shorthand) "Use HTTP for this address. " else "") + Destination.WARNING, editing) {
                     if (shorthand) {
                         key = ""
-                        p = p.withAddress(p.base).copy(model = "")
+                        p = p.withAddress(p.base).copy(model = "", gatewayCatalogs = p.gatewayCatalogs)
                         checked = false
                     }
                     p = p.copy(trusted = it)
                     error = ""
                 }
+            }
+        }
+        if (gatewayAddress(p.base)) Panel {
+            Toggle("Gateway catalogs", p.gatewayCatalogs,
+                "Use /v1. For a managed gateway, also read /api on this host without sending your key.", editing) { selected ->
+                val next = p.copy(gatewayCatalogs = selected)
+                p = if (next.resolvedApi().trimEnd('/') == base.trimEnd('/')) next else {
+                    key = ""
+                    next.copy(model = "", credential = "")
+                }
+                resetCatalog()
+                if (selected) automatic = true
             }
         }
         LocalNetworkPermission(base, p.trusted)

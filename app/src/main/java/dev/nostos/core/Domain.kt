@@ -85,19 +85,36 @@ data class Profile(
     val stream: Boolean = true,
     val usage: Boolean = true,
     val directory: Directory = Directory(),
+    val gatewayCatalogs: Boolean = false,
 ) {
     /** Never offer a previous destination's catalog or model when editing the server. */
-    fun withAddress(address: String) = copy(base = address, trusted = false, catalog = emptyList(), directory = Directory(), credential = "",
+    fun withAddress(address: String) = copy(base = address, trusted = false, catalog = emptyList(), directory = Directory(), credential = "", gatewayCatalogs = false,
         model = if (base.trim().trimEnd('/') == address.trim().trimEnd('/')) model else "")
     fun info(id: String = model): ModelInfo = catalog.find { it.id == id } ?: ModelInfo(id)
     fun json() = obj("id" to id, "name" to name, "base" to base, "trusted" to trusted,
         "protocol" to protocol.name, "model" to model, "catalog" to JSONArray(catalog.map { it.json() }),
-        "credential" to credential, "stream" to stream, "usage" to usage, "directory" to directory.json())
+        "credential" to credential, "stream" to stream, "usage" to usage, "directory" to directory.json(),
+        "gatewayCatalogs" to gatewayCatalogs)
     companion object {
         fun read(j: JSONObject) = Profile(j.str("id"), j.str("name"), j.str("base"), j.optBoolean("trusted"),
             j.enum("protocol", Protocol.Chat), j.str("model"), j.optJSONArray("catalog").objects().map(ModelInfo::read),
             j.str("credential"), j.optBoolean("stream", true), j.optBoolean("usage", true),
-            j.optJSONObject("directory")?.let(Directory::read) ?: Directory())
+            j.optJSONObject("directory")?.let(Directory::read) ?: Directory(), j.optBoolean("gatewayCatalogs"))
+    }
+}
+
+/** Internet reads always require individual approval. Device-only lookups are separately opt-in. */
+data class DeviceAccess(
+    val pages: Boolean = false,
+    val wikipedia: Boolean = false,
+    val search: Boolean = false,
+    val clock: Boolean = false,
+) {
+    val count get() = listOf(pages, wikipedia, search, clock).count { it }
+    fun json() = obj("pages" to pages, "wikipedia" to wikipedia, "search" to search, "clock" to clock)
+    companion object {
+        fun read(j: JSONObject?) = DeviceAccess(j?.flag("pages") == true, j?.flag("wikipedia") == true,
+            j?.flag("search") == true, j?.flag("clock") == true)
     }
 }
 
@@ -112,14 +129,17 @@ data class Controls(
     val calculator: Permission = Permission.Ask,
     val remoteTools: Set<String> = emptySet(),
     val panel: Permission = Permission.Allow,
+    val device: DeviceAccess = DeviceAccess(),
 ) {
     fun json() = obj("instructions" to instructions, "temperature" to temperature, "max" to maxOutput,
         "effort" to effort, "summary" to summary, "schema" to schema, "thinking" to thinking,
-        "calculator" to calculator.name, "remote" to JSONArray(remoteTools), "panel" to panel.name)
+        "calculator" to calculator.name, "remote" to JSONArray(remoteTools), "panel" to panel.name,
+        "device" to device.json())
     companion object {
         fun read(j: JSONObject) = Controls(j.str("instructions"), (j.opt("temperature") as? Number)?.toDouble(),
             j.number("max"), j.str("effort"), j.optBoolean("summary"), j.str("schema"), j.flag("thinking"),
-            j.enum("calculator", Permission.Ask), j.optJSONArray("remote").strings().toSet(), j.enum("panel", Permission.Allow))
+            j.enum("calculator", Permission.Ask), j.optJSONArray("remote").strings().toSet(), j.enum("panel", Permission.Allow),
+            DeviceAccess.read(j.optJSONObject("device")))
     }
 }
 
@@ -254,16 +274,19 @@ data class Preferences(
     val voice: VoiceSettings = VoiceSettings(), val defaultCalc: Permission = Permission.Ask,
     val hidePreviews: Boolean = true, val enterToSend: Boolean = false,
     val mcp: McpConnection? = null, val defaultPanel: Permission = Permission.Allow, val hideHosts: Boolean = false,
+    val defaultDevice: DeviceAccess = DeviceAccess(),
 ) {
     fun json() = obj("welcome" to welcomeDone, "appearance" to appearance.name, "dynamic" to dynamic,
         "selected" to selected, "last" to lastChat, "voice" to voice.json(), "calculator" to defaultCalc.name,
-        "hide" to hidePreviews, "enter" to enterToSend, "mcp" to mcp?.json(), "panel" to defaultPanel.name, "hideHosts" to hideHosts)
+        "hide" to hidePreviews, "enter" to enterToSend, "mcp" to mcp?.json(), "panel" to defaultPanel.name, "hideHosts" to hideHosts,
+        "device" to defaultDevice.json())
     companion object {
         fun read(j: JSONObject) = Preferences(j.optBoolean("welcome"), j.enum("appearance", Appearance.System),
             j.optBoolean("dynamic"), j.str("selected"), j.str("last"),
             j.optJSONObject("voice")?.let(VoiceSettings::read) ?: VoiceSettings(),
             j.enum("calculator", Permission.Ask), j.optBoolean("hide", true), j.optBoolean("enter"),
-            j.optJSONObject("mcp")?.let(McpConnection::read), j.enum("panel", Permission.Allow), j.optBoolean("hideHosts"))
+            j.optJSONObject("mcp")?.let(McpConnection::read), j.enum("panel", Permission.Allow), j.optBoolean("hideHosts"),
+            DeviceAccess.read(j.optJSONObject("device")))
     }
 }
 
