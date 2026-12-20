@@ -192,7 +192,7 @@ class Transport(
     suspend fun <T> exchange(
         dest: Destination, credential: String, target: HttpUrl, body: RequestBody? = null,
         suppliedKey: String? = null, headers: Map<String, String> = emptyMap(),
-        read: (Response) -> T
+        dispatch: TurnDispatch? = null, read: (Response) -> T
     ): T {
         val builder = request(dest, target, credential, suppliedKey)
         headers.forEach { (k, v) -> builder.header(k, v) }
@@ -200,7 +200,10 @@ class Transport(
             override fun isOneShot() = true
             override fun contentLength() = body.contentLength()
             override fun contentType() = body.contentType()
-            override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+            override fun writeTo(sink: BufferedSink) {
+                dispatch?.begin()
+                body.writeTo(sink)
+            }
         })
         return execute(client(dest).newCall(builder.build()), read)
     }
@@ -301,4 +304,19 @@ object Events {
         }
         if (data.isNotEmpty()) throw Problem("Stream ended in the middle of an event.")
     }
+}
+
+/**
+ * The first request body is the point after which the server could have seen a turn.
+ * Cancellation can race OkHttp's writer. Claiming the unsent draft also blocks a late write.
+ */
+class TurnDispatch {
+    private enum class State { Pending, Writing, Cancelled }
+    private val state = java.util.concurrent.atomic.AtomicReference(State.Pending)
+
+    internal fun begin() {
+        requireSafe(state.compareAndSet(State.Pending, State.Writing), "The message was stopped before sending.")
+    }
+
+    fun reclaimUnsent() = state.compareAndSet(State.Pending, State.Cancelled)
 }

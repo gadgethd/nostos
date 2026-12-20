@@ -8,7 +8,7 @@ import kotlinx.coroutines.ensureActive
 data class Progress(val message: Message, val activity: String, val observed: Set<String> = emptySet())
 
 /** Every additional inference request must be justified by a completed function-call round. */
-class ChatEngine(private val transport: Transport) {
+class ChatEngine(private val transport: Transport, private val dispatch: TurnDispatch? = null) {
     suspend fun generate(
         profile: Profile,
         chat: Chat,
@@ -47,7 +47,7 @@ class ChatEngine(private val transport: Transport) {
             }
             val reply = transport.exchange(dest, credential, target, payload.postBody(),
                 headers = mapOf("Accept" to if (profile.stream) "text/event-stream, application/json" else "application/json"),
-                read = decoder::read)
+                dispatch = dispatch.takeIf { round == 0 }, read = decoder::read)
             context.ensureActive()
             current = merge(reply).copy(firstTokenMs = tokenMs)
             requireSafe(current.text.length <= 150_000 && current.summary.length <= 22_000, "Conversation safety limit reached.")

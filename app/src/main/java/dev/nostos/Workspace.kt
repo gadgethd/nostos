@@ -51,7 +51,6 @@ class Workspace(
         keys.get(base, ref, vault)
     } else transport
     private val mcp = McpClient(transport)
-    private val engine = ChatEngine(transport)
     private val dbThread = Dispatchers.IO.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
         notify(failure(error))
@@ -605,7 +604,7 @@ class Workspace(
         val pos = messages.indexOfFirst { it.id == at.id }
         if (pos < 0) return
         val user = if (at.role == Role.User) at else messages.take(pos).lastOrNull { it.role == Role.User } ?: return
-        if ((retry || edit) && user.voice && user.note.isNotBlank()) {
+        if ((retry || edit) && user.voice && user.note.isNotBlank() && user.status != Status.Failed) {
             notify("This voice turn has no transcript to resend.")
             return
         }
@@ -615,7 +614,7 @@ class Workspace(
         val sibling = c.copy(id = uid(), updated = now(), parent = c.id, title = "Branch · " + c.title.take(55),
             pinned = false, archived = false, draft = if (retry || edit) user.text else "",
             attachment = if (retry || edit) user.file else null, retryTurn = if (retry || edit) user.turnId else "",
-            panel = active?.copy(pending = false))
+            panel = active?.copy(pending = active.pending && user.status == Status.Failed && (retry || edit)))
         switchTo(sibling, initial) {
             if (retry) send()
             if (edit) wantKeyboard = true
@@ -724,12 +723,13 @@ class Workspace(
         chat = changed
         messages = history + pending
         var saved = false
+        val dispatch = TurnDispatch()
         try {
             if (!c.temporary) withContext(NonCancellable + dbThread) { db.append(changed, listOf(user, pending)) }
             saved = true
             refresh()
             val result = withContext(Dispatchers.IO) {
-                engine.generate(endpoint, c, history.dropLast(1) + user.copy(choice = choice), pending, registry) { progress ->
+                ChatEngine(transport, dispatch).generate(endpoint, c, history.dropLast(1) + user.copy(choice = choice), pending, registry) { progress ->
                     scope.launch {
                         if (activeMessage == pending.id) {
                             activity = progress.activity
@@ -743,6 +743,8 @@ class Workspace(
             observe(endpoint, c.model, endpoint.protocol.service, details = result.observed)
             return final
         } catch (e: Exception) {
+            if (chat?.id != c.id) throw e
+            val unsent = dispatch.reclaimUnsent()
             if (!saved) {
                 chat = c.copy(draft = chat?.draft?.takeIf { it.isNotBlank() } ?: c.draft)
                 messages = history.dropLast(1)
@@ -750,11 +752,29 @@ class Workspace(
             } else {
                 val latest = messages.firstOrNull { it.id == pending.id } ?: pending
                 val cancelled = e is CancellationException
+                if (unsent) {
+                    val current = requireNotNull(chat)
+                    val restoreDraft = !spoken && current.draft.isEmpty() && current.attachment == null
+                    val recovered = current.copy(
+                        draft = if (restoreDraft) c.draft else current.draft,
+                        attachment = if (restoreDraft) c.attachment else current.attachment,
+                        retryTurn = if (restoreDraft) c.retryTurn else current.retryTurn,
+                        sourceProfile = c.sourceProfile,
+                        panel = if (choice.isNotEmpty() && current.panel?.card == c.panel?.card)
+                            current.panel?.copy(pending = true) else current.panel)
+                    chat = recovered
+                    store(recovered)
+                    updateMessage(user.copy(status = Status.Failed, note = "Not sent"))
+                }
                 updateMessage(latest.copy(status = when {
-                    spoken -> Status.Interrupted
+                    spoken && !unsent -> Status.Interrupted
                     cancelled -> Status.Stopped
                     else -> Status.Failed
-                }, note = if (cancelled) "Stopped. The server may have received this turn." else failure(e),
+                }, note = when {
+                    cancelled && unsent -> "Stopped before sending."
+                    cancelled -> "Stopped. The server may have received this turn."
+                    else -> failure(e)
+                },
                     cards = latest.cards.map { if (it.result.isEmpty() && !it.server) it.copy(stage = "Interrupted") else it }))
             }
             throw e

@@ -45,7 +45,7 @@ object Requests {
         }
         for (m in messages) {
             if (m.role == Role.User) {
-                if (m.voice && m.note.isNotBlank()) continue // Realtime placeholder, never user speech
+                if (m.status != Status.Complete || m.voice && m.note.isNotBlank()) continue // Unsent or missing transcript
                 if (m.text.isNotBlank() || m.file != null) history.put(user(m, classic, m === messages.last()))
             } else {
                 // Preserve tool receipts even when the spoken answer was cut short.
