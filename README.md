@@ -113,3 +113,7 @@ Use JDK 21 and the Android SDK with platform 37.0 and build tools 36.0.0. Set `A
 ```
 
 The connected suite needs an unlocked English phone emulator. Debug APKs use `dev.nostos.debug`. The release build uses `dev.nostos` and is unsigned without the external distribution credentials. Outputs are under `app/build/outputs/apk/`. See [building and publishing](docs/release.md) for signing, verification and the tag workflow.
+
+## License
+
+Nostos is licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (SPDX `AGPL-3.0-only`).
