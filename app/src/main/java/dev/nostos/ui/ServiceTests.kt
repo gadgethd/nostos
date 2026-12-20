@@ -25,6 +25,7 @@ fun Check.shortResult() = when {
 
 fun List<Check>.lastTest(): String {
     val last = maxOfOrNull { it.at } ?: return "Not tested"
+    if (now() - last in 0..59_999) return "Last test · just now"
     val ago = DateUtils.getRelativeTimeSpanString(last, now(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE)
     return "Last test · $ago"
 }
@@ -39,7 +40,7 @@ fun StatusSummary(w: Workspace, p: Profile) {
         HorizontalDivider(color = colors.outlineVariant)
         Spacer(Modifier.height(10.dp))
         val passed = checks.filter(Check::passed)
-        if (passed.isNotEmpty()) ResultLine(true, passed.joinToString { p.roleTitle(it.service) } + " passed")
+        if (passed.isNotEmpty()) ResultLine(true, passed.joinToString { it.service.label } + " passed")
         checks.filterNot(Check::passed).forEach {
             ResultLine(false, "${it.service.label} · ${it.shortResult()}")
         }

@@ -17,7 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalInspectionMode
+import dev.nostos.tools.DeviceMcp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.nostos.ui.*
@@ -38,8 +38,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        state.endVoice()
+        if (!state.inAssistant) state.pauseAudio()
         super.onPause()
+    }
+    override fun onDestroy() {
+        if (isFinishing && !isChangingConfigurations && !state.inAssistant) state.endTemporary()
+        super.onDestroy()
     }
 }
 
@@ -54,9 +58,12 @@ fun NoticeHost(state: Workspace, modifier: Modifier = Modifier) {
 
 @Composable
 private fun Root(w: Workspace) {
+    BackHandler(w.ready && w.page == Page.Chat && w.chat?.temporary == true) {
+        if (!w.busy) w.newChat(temporary = false)
+    }
     BackHandler(w.ready && w.page != Page.Chat && w.page != Page.Welcome) { w.back() }
     Box(Modifier.fillMaxSize().background(colors.surface).safeDrawingPadding().imePadding()) {
-        if (!w.ready) CircularProgressIndicator(Modifier.align(Alignment.Center))
+        if (!w.ready) Box(Modifier.align(Alignment.Center)) { Mark(84.dp) }
         else if (w.startupError.isNotEmpty()) Hint(w.startupError, error = true)
         else key(w.page) {
             when (w.page) {
@@ -73,12 +80,22 @@ private fun Root(w: Workspace) {
             }
         }
         NoticeHost(w, Modifier.align(Alignment.BottomCenter))
-        if (!w.inAssistant) ApprovalDialog(w)
+        if (!w.inAssistant) {
+            AttachmentLauncher(w)
+            ApprovalDialog(w)
+        }
     }
 }
 
 @Composable
 fun ApprovalDialog(w: Workspace) {
+    w.confirmation?.let { prompt ->
+        AlertDialog(onDismissRequest = { w.decide(false) }, title = { Text(prompt.title) },
+            text = { Text(prompt.details, Modifier.verticalScroll(rememberScrollState())) },
+            dismissButton = { TextButton({ w.decide(false) }) { Text("Cancel") } },
+            confirmButton = { Button({ w.decide(true) }) { Text(prompt.action) } })
+        return
+    }
     val transcript = w.voice.reviewText
     if (transcript.isNotBlank()) {
         var text by remember(transcript) { mutableStateOf(transcript) }
@@ -108,7 +125,9 @@ fun ApprovalDialog(w: Workspace) {
         title = { Text(when {
             web != null -> "Read this web page?"
             remote != null -> "Approve external action?"
-            request.card.name == "show_panel" -> "Show this panel?"
+            request.card.name == DeviceMcp.TIME -> "Check local time?"
+            request.card.name == DeviceMcp.SEARCH -> "Search this chat’s pages?"
+            request.card.name != "calculator" -> "Allow this action?"
             else -> "Use calculator?"
         }) },
         text = {
@@ -123,7 +142,8 @@ fun ApprovalDialog(w: Workspace) {
                     if (remote != null) Hint("This will send the arguments below to $remote. This service may change data.", warning = true)
                     Text(request.card.arguments, style = fonts.bodyMedium, fontFamily = FontFamily.Monospace)
                 }
-                Text("The result goes back to ${w.profile?.name} · ${w.chat?.model}.", style = fonts.bodySmall)
+                Text("The result goes back to ${if (w.voice.active) voiceDestination(w) else w.profile?.name.orEmpty()}.", style = fonts.bodySmall)
+                if (w.voice.approval.isNotEmpty()) Text(w.voice.approval, color = colors.primary, style = fonts.titleSmall)
             }
         }, confirmButton = { Button({ finish(true) }) { Text("Allow once") } },
         dismissButton = { TextButton({ finish(false) }) { Text("Deny") } })

@@ -13,6 +13,10 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.Base64
 
+class PhotoProvider : androidx.core.content.FileProvider()
+
+enum class Pick { Camera, Photos, Files }
+
 object Attachments {
     val types = arrayOf("image/jpeg", "image/png", "image/webp", "text/plain", "text/markdown", "text/csv",
         "application/json", "application/pdf")

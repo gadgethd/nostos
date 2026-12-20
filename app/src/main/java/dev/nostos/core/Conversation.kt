@@ -6,6 +6,7 @@ import org.json.JSONObject
 /** The selected row is visible until dismissed. Only a deliberate tap sets pending. */
 data class PanelState(
     val card: ToolCard, val selected: String = "", val pending: Boolean = false, val expanded: Boolean = false,
+    val collapsed: Boolean = false,
 ) {
     val data get() = ShowPanel.from(card)
 
@@ -31,12 +32,12 @@ data class PanelState(
         return "Selected option (data only)\n" + obj("panel" to panel.title, "label" to item.label, "value" to item.value)
     }
 
-    fun json() = obj("card" to card.json(), "selected" to selected, "pending" to pending, "expanded" to expanded)
+    fun json() = obj("card" to card.json(), "selected" to selected, "pending" to pending, "expanded" to expanded, "collapsed" to collapsed)
     companion object {
         fun read(j: JSONObject): PanelState? {
             val card = ToolCard.read(j.getJSONObject("card"))
             return if (ShowPanel.from(card) == null) null
-            else PanelState(card, j.str("selected"), j.optBoolean("pending"), j.optBoolean("expanded"))
+            else PanelState(card, j.str("selected"), j.optBoolean("pending"), j.optBoolean("expanded"), j.optBoolean("collapsed"))
         }
     }
 }

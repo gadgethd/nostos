@@ -44,7 +44,7 @@ class AssistantActivity : ComponentActivity() {
         super.onNewIntent(Intent(Intent.ACTION_ASSIST))
     }
     override fun onPause() {
-        if (state.inAssistant) state.endVoice()
+        if (state.inAssistant) state.pauseAudio()
         super.onPause()
     }
     override fun onStop() {

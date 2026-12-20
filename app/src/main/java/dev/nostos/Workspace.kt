@@ -17,6 +17,11 @@ import kotlinx.coroutines.flow.first
 
 open class Nostos : Application() {
     open val workspace by lazy { Workspace(this) }
+    override fun onCreate() {
+        super.onCreate()
+        // A camera app can outlive this process. Never recover or attach a raw capture on restart.
+        cacheDir.resolve("camera").listFiles()?.forEach { it.delete() }
+    }
 }
 
 enum class Page { Welcome, Chat, History, Settings, Endpoints, Editor, Voice, VoiceSetup, Tools, Assistant }
@@ -92,6 +97,10 @@ class Workspace(
     var startupError by mutableStateOf("")
         private set
     var assistantFileRequest by mutableStateOf(false)
+    var pendingPick by mutableStateOf<Pick?>(null)
+    var pickerChat = ""
+    var capture: java.io.File? = null
+    var assistantTyping by mutableStateOf(false)
     var pickingAssistantFile = false
     var inAssistant by mutableStateOf(false)
         private set
@@ -140,6 +149,7 @@ class Workspace(
     var editorRole by mutableStateOf<Service?>(null)
         private set
     var section by mutableStateOf(Section.Overview)
+    var listeningRequested by mutableStateOf(false)
     var wantKeyboard by mutableStateOf(false)
     var introPlayed = false
     var recordings by mutableStateOf(emptyList<Recording>())
@@ -558,7 +568,7 @@ class Workspace(
         chat = c.copy(draft = text, updated = time)
         if (!c.temporary) write { db.draft(c.id, text, time) }
     }
-    fun attach(uri: Uri) {
+    fun attach(uri: Uri, cleanup: () -> Unit = {}) {
         val protocol = profile?.protocol ?: return
         val id = chat?.id ?: return
         if (busy || chat?.archived == true) return
@@ -572,7 +582,7 @@ class Workspace(
                     store(updated)
                 }
             } catch (e: Exception) { notify(failure(e)) }
-            finally { attachmentLoading = false }
+            finally { cleanup(); attachmentLoading = false }
         }
     }
     fun export(uri: Uri, id: String? = chat?.id) {
@@ -934,7 +944,7 @@ class Workspace(
     fun type(focus: Boolean = true) {
         endVoice()
         wantKeyboard = focus
-        if (!inAssistant) page = Page.Chat
+        if (!inAssistant) page = Page.Chat else assistantTyping = true
     }
     fun dismissFailure() { voice = voice.copy(failure = null) }
     fun checkFailure() {
@@ -985,6 +995,17 @@ class Workspace(
         write { db.save(next); vault.forgetUnused(owner, peers) }
     }
 
+    fun endTemporary() {
+        if (chat?.temporary != true) return
+        pauseAudio()
+        stop()
+        chat = null
+        messages = emptyList()
+        claims.clear()
+        confirmation = null
+        if (!sending) selected?.let { newChat(it) }
+    }
+
     fun beginAssistant(fromShortcut: Boolean = false) {
         if (inAssistant || !ready || busy || pendingEditor) return
         returnPoint = ReturnPoint(page, chat, messages, voice, claims, confirmation)
@@ -1003,6 +1024,8 @@ class Workspace(
         returnPoint = null
         pauseAudio()
         assistantFileRequest = false
+        assistantTyping = false
+        pendingPick = null
         pickingAssistantFile = false
         confirmation = null
         if (expand) {

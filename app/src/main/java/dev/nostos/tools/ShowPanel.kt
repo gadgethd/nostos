@@ -8,7 +8,9 @@ import okio.Buffer
 import org.json.JSONArray
 
 data class Option(val label: String, val value: String, val detail: String)
-data class PanelData(val title: String, val markdown: String, val choices: List<Option>, val highlight: String = "")
+data class Bar(val label: String, val value: Double, val unit: String)
+data class PanelData(val title: String, val markdown: String, val choices: List<Option>, val highlight: String = "",
+    val bars: List<Bar> = emptyList())
 
 /** Local presentation only. No executable content, deep links, images, intents or callbacks. */
 object ShowPanel {
@@ -17,13 +19,19 @@ object ShowPanel {
     private fun required(vararg fields: String) = JSONArray(fields.toList())
     val spec get() = FunctionSpec(NAME,
         "Display a rich reference panel while answering. Use for comparisons, tables, steps or interactive options. " +
-            "Use Markdown for the body and optional choices for local radio buttons with details. " +
+            "Use Markdown for the body with optional choices for local radio buttons or bars with a common unit for a comparison chart. " +
             "Only an explicit selection accompanies the next user turn. Give a brief spoken or text answer after the tool result.",
         obj("type" to "object", "additionalProperties" to false,
             "properties" to obj(
                 "title" to string(100),
                 "markdown" to string(3600),
                 "highlight" to string(60),
+                "bars" to obj("type" to "array", "maxItems" to 8, "items" to obj(
+                    "type" to "object", "additionalProperties" to false,
+                    "properties" to obj("label" to string(60), "value" to obj("type" to "number",
+                        "minimum" to 0, "maximum" to 1e12), "unit" to string(24)),
+                    "required" to required("label", "value", "unit")
+                )),
                 "choices" to obj("type" to "array", "maxItems" to 6, "items" to obj(
                     "type" to "object", "additionalProperties" to false,
                     "properties" to obj("label" to string(60), "value" to string(100), "detail" to string(280)),
@@ -46,6 +54,7 @@ object ShowPanel {
         val reader = JsonReader.of(Buffer().writeUtf8(raw))
         val seen = mutableSetOf<String>()
         val choices = mutableListOf<Option>()
+        val bars = mutableListOf<Bar>()
         var title = ""
         var content = ""
         var highlight = ""
@@ -57,6 +66,30 @@ object ShowPanel {
                 "title" -> title = reader.text(100)
                 "markdown" -> content = reader.text(3600)
                 "highlight" -> highlight = reader.text(60)
+                "bars" -> {
+                    reader.beginArray()
+                    while (reader.hasNext()) {
+                        require(bars.size < 8)
+                        reader.beginObject()
+                        var label: String? = null
+                        var unit: String? = null
+                        var value: Double? = null
+                        while (reader.hasNext()) when (reader.nextName()) {
+                            "label" -> { require(label == null); label = reader.text(60) }
+                            "unit" -> { require(unit == null); unit = reader.text(24) }
+                            "value" -> {
+                                require(value == null && reader.peek() == JsonReader.Token.NUMBER)
+                                value = reader.nextDouble()
+                            }
+                            else -> error("Unknown chart field")
+                        }
+                        reader.endObject()
+                        require(!label.isNullOrBlank() && unit != null && value != null && value in 0.0..1e12)
+                        require(bars.all { it.unit == unit && it.label != label })
+                        bars.add(Bar(label, value, unit))
+                    }
+                    reader.endArray()
+                }
                 "choices" -> {
                     reader.beginArray()
                     while (reader.hasNext()) {
@@ -86,7 +119,7 @@ object ShowPanel {
         require(reader.peek() == JsonReader.Token.END_DOCUMENT && title.isNotBlank() && content.isNotBlank())
         require(choices.distinctBy { it.label }.size == choices.size)
         require(highlight.isEmpty() || choices.any { it.label == highlight })
-        return PanelData(title, content, choices, highlight)
+        return PanelData(title, content, choices, highlight, bars)
     }
 
     fun from(card: ToolCard): PanelData? =
