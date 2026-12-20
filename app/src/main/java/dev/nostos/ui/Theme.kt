@@ -10,7 +10,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -18,45 +17,42 @@ import androidx.core.view.WindowCompat
 import dev.nostos.core.Appearance
 import dev.nostos.core.Preferences
 
-val Ink = Color(0xff183956)
-val Sun = Color(0xfff4ac70)
-val Night = Color(0xff102538)
-val Foam = Color(0xfffaf4e6)
+val Ink = Color(0xff163553)
+val Night = Color(0xff171618)
+val Foam = Color(0xfffaf5ed)
+val Sun = Color(0xffffb979)
 
 private val Light = lightColorScheme(
-    primary = Color(0xff214b70), onPrimary = Color.White,
-    primaryContainer = Color(0xffdce9f4), onPrimaryContainer = Color(0xff112f49),
-    secondary = Color(0xff49657a), onSecondary = Color.White,
-    secondaryContainer = Color(0xffe5ebef), onSecondaryContainer = Ink,
-    tertiary = Color(0xff8e4a1e), onTertiary = Color.White,
-    tertiaryContainer = Color(0xffffe6cf), onTertiaryContainer = Color(0xff643112),
-    surface = Color(0xfff8f7f3), background = Color(0xfff8f7f3),
-    onSurface = Color(0xff162c3f), onBackground = Color(0xff162c3f),
-    surfaceVariant = Color(0xffe4e7e6), onSurfaceVariant = Color(0xff526272),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xfff4f3ee),
-    surfaceContainer = Color(0xffeeeee9), surfaceContainerHigh = Color(0xffe9e9e4),
-    surfaceContainerHighest = Color(0xffe2e4e1), surfaceBright = Color.White,
-    surfaceDim = Color(0xffe1e3df), outline = Color(0xff74828a), outlineVariant = Color(0xffd7dbdc),
-    inverseSurface = Color(0xff1d3447), inverseOnSurface = Color(0xfff5f4ef)
+    primary = Color(0xff94400e), onPrimary = Color.White,
+    primaryContainer = Color(0xfff9e4d3), onPrimaryContainer = Color(0xff45230f),
+    secondary = Color(0xff795743), onSecondary = Color.White,
+    secondaryContainer = Color(0xfff1dfd2), onSecondaryContainer = Color(0xff39251c),
+    tertiary = Color(0xff27674f), tertiaryContainer = Color(0xffffe7c6), onTertiaryContainer = Color(0xff6e3203),
+    background = Color(0xfffaf7f3), onBackground = Color(0xff211d1b),
+    surface = Color(0xfffaf7f3), onSurface = Color(0xff211d1b),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color.White, surfaceContainer = Color(0xfff0ebe6),
+    surfaceContainerHigh = Color(0xffede7e1), surfaceContainerHighest = Color(0xffe6dfd9),
+    surfaceVariant = Color(0xffebe5df), onSurfaceVariant = Color(0xff625b56),
+    outline = Color(0xff90867e), outlineVariant = Color(0xffe4dfd9), surfaceTint = Color.Transparent
 )
 private val Dark = darkColorScheme(
-    primary = Color(0xffa9d0ef), onPrimary = Color(0xff0c3254),
-    primaryContainer = Color(0xff234661), onPrimaryContainer = Color(0xffe3f1fc),
-    secondary = Color(0xffbad0e2), onSecondary = Color(0xff17314a),
-    secondaryContainer = Color(0xff263b4c), onSecondaryContainer = Color(0xffd2e5f7),
-    tertiary = Sun, onTertiary = Color(0xff432509), tertiaryContainer = Color(0xff573820),
-    onTertiaryContainer = Color(0xffffe4cf),
-    surface = Color(0xff101b26), background = Color(0xff101b26),
-    onSurface = Color(0xffe6edf3), onBackground = Color(0xffe6edf3),
-    surfaceVariant = Color(0xff2b3d4d), onSurfaceVariant = Color(0xffafbdca),
-    surfaceContainerLowest = Color(0xff192a3b), surfaceContainerLow = Color(0xff152331),
-    surfaceContainer = Color(0xff1d2e3e), surfaceContainerHigh = Color(0xff26384a),
-    surfaceContainerHighest = Color(0xff324557), surfaceBright = Color(0xff384b5f),
-    surfaceDim = Color(0xff0c1620), outline = Color(0xff8495a4), outlineVariant = Color(0xff354757)
+    primary = Sun, onPrimary = Color(0xff291506),
+    primaryContainer = Color(0xff422b1e), onPrimaryContainer = Color(0xfffff5eb),
+    secondary = Color(0xffffcb99), onSecondary = Color(0xff2b1608),
+    secondaryContainer = Color(0xff463024), onSecondaryContainer = Color(0xfffff4ed),
+    tertiary = Color(0xff86dbb1), tertiaryContainer = Color(0xff3c2a1b), onTertiaryContainer = Color(0xffffcd9d),
+    background = Color(0xff030303), onBackground = Color(0xfffafafa),
+    surface = Color(0xff030303), onSurface = Color(0xfffafafa),
+    surfaceContainerLowest = Color(0xff1f1f21), surfaceContainerLow = Color(0xff19191b), surfaceContainer = Color(0xff222225),
+    surfaceContainerHigh = Color(0xff29292b), surfaceContainerHighest = Color(0xff373739),
+    surfaceVariant = Color(0xff303033), onSurfaceVariant = Color(0xffb3b3bb),
+    outline = Color(0xff8f8f98), outlineVariant = Color(0xff39393b), surfaceTint = Color.Transparent,
+    error = Color(0xffffab91), errorContainer = Color(0xff462521), onErrorContainer = Color(0xffffd8ce)
 )
+
 private val type = Typography(
-    headlineLarge = TextStyle(fontFamily = FontFamily.Serif, fontSize = 36.sp, lineHeight = 44.sp, letterSpacing = (-.7).sp),
-    headlineMedium = TextStyle(fontFamily = FontFamily.Serif, fontSize = 29.sp, lineHeight = 36.sp, letterSpacing = (-.4).sp),
+    headlineLarge = TextStyle(fontSize = 32.sp, fontWeight = FontWeight.SemiBold, lineHeight = 39.sp, letterSpacing = (-.7).sp),
+    headlineMedium = TextStyle(fontSize = 27.sp, fontWeight = FontWeight.SemiBold, lineHeight = 34.sp, letterSpacing = (-.4).sp),
     titleLarge = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Medium, lineHeight = 28.sp),
     titleMedium = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Medium, lineHeight = 24.sp),
     titleSmall = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = 21.sp),
@@ -86,7 +82,7 @@ fun NostosTheme(prefs: Preferences, overlay: Boolean = false, content: @Composab
         val window = (context as? Activity)?.window
         if (window != null) WindowCompat.getInsetsController(window, view).apply {
             isAppearanceLightStatusBars = !dark && !overlay
-            isAppearanceLightNavigationBars = !dark && !overlay
+            isAppearanceLightNavigationBars = !dark
         }
     }
     CompositionLocalProvider(LocalDark provides dark, LocalContentColor provides scheme.onSurface) {

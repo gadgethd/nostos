@@ -30,7 +30,7 @@ class KeyEdits private constructor(private val edits: Map<Service?, Edit>) {
     fun prepare(input: Profile, previous: Profile?): Profile {
         val dest = Destination.parse(input.base, input.trusted)
         val prior = previous?.takeIf { it.id == input.id }
-        val saved = prior?.takeIf { it.base == dest.base && it.protocol == input.protocol }?.credential.orEmpty()
+        val saved = prior?.takeIf { it.base == dest.base && (it.protocol == input.protocol || edits.containsKey(null)) }?.credential.orEmpty()
         val profile = input.copy(base = dest.base, trusted = dest.plain,
             credential = reference(null, dest.base, saved))
         val routes = profile.settings.overrides.mapValues { (role, override) ->

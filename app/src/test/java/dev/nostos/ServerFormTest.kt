@@ -1,0 +1,88 @@
+package dev.nostos
+
+import dev.nostos.core.*
+import dev.nostos.data.KeyEdits
+import dev.nostos.net.*
+import dev.nostos.voice.*
+import kotlinx.coroutines.*
+import okhttp3.mockwebserver.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.concurrent.TimeUnit
+
+class ServerFormTest {
+    private val base = Profile(name = "Example", base = "https://one.example/ai/v1", credential = "base",
+        model = "Orion", settings = ProfileSettings(overrides = mapOf(
+            Service.Models to RouteOverride("/list", credential = "index"))))
+
+    @Test fun temporaryKeysAreScopedAndNeverSerialized() {
+        val pair = KeyEdits().change(base, null, "example-main-value").change(base, Service.Models, "example-catalog-value")
+        val preview = pair.prepare(base, base)
+        assertFalse(preview.json().toString().contains("example-"))
+        assertNotEquals(preview.credential, preview.resolve(Service.Models).credential)
+        assertNotEquals("base", preview.credential)
+        assertEquals(preview.credential, preview.resolve(Service.Speech).credential)
+        val changed = base.copy(base = "https://two.example/v1")
+        assertThrows(Problem::class.java) { pair.prepare(changed, base) }
+        val safe = KeyEdits().prepare(changed, base)
+        assertEquals("", safe.resolve(Service.Models).credential)
+        assertEquals("", safe.credential)
+        val index = base.copy(settings = ProfileSettings(overrides = mapOf(Service.Models to RouteOverride("/new"))))
+        assertThrows(Problem::class.java) { pair.prepare(index, base) }
+        assertEquals("", KeyEdits().prepare(index, base).resolve(Service.Models).credential)
+        val removed = KeyEdits().change(base, Service.Models, "").prepare(base, base)
+        assertEquals("base", removed.credential)
+        assertEquals("", removed.resolve(Service.Models).credential)
+    }
+
+    @Test fun oneAddressPreservesProxyAndDoesNotInventRoles() {
+        val entry = ServerForm(null, null, "Home", false)
+        for (address in listOf("one.example", "one.example/", "https://one.example", "https://one.example/")) {
+            entry.editAddress(address)
+            assertEquals("https://one.example/v1", entry.effectiveBase)
+        }
+        entry.editAddress("https://one.example/gateway/v1/")
+        assertEquals("https://one.example/gateway/v1/", entry.effectiveBase)
+        entry.discovered(entry.profile.copy(catalog = listOf(ModelInfo("Orion"))), true)
+        assertEquals("", entry.profile.model)
+        assertEquals(listOf(Service.Models), entry.profile.checkRoles())
+        val suggested = listOf(ModelInfo("Alt", services = setOf(Service.Chat)),
+            ModelInfo("Text", preferred = true, services = setOf(Service.Chat, Service.Realtime)),
+            ModelInfo("Dictate", services = setOf(Service.Transcription)))
+        entry.discovered(entry.profile.copy(catalog = suggested), true)
+        assertEquals("Text", entry.profile.model)
+        assertEquals("Text", entry.profile.settings.voice.realtimeModel)
+        assertEquals("Dictate", entry.profile.settings.voice.sttModel)
+        assertTrue(entry.profile.settings.voice.tts.isBlank())
+        entry.discovered(entry.profile.copy(model = "Manual").withVoice(VoiceSettings()), false)
+        assertEquals("Manual", entry.profile.model)
+        assertTrue(entry.profile.settings.voice.stt.isEmpty())
+    }
+
+    @Test fun cancellationClosesSingleTestWithoutRecordingALateResult() = runBlocking {
+        MockWebServer().use { peer ->
+            peer.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val p = peer.profile()
+            var late: Check? = null
+            val test = launch(Dispatchers.IO) { late = ServiceChecks(Transport()).check(p, listOf(p), Service.Models) }
+            assertNotNull(peer.takeRequest(5, TimeUnit.SECONDS))
+            withTimeout(3_000) { test.cancelAndJoin() }
+            assertNull(late)
+            assertEquals(1, peer.requestCount)
+        }
+    }
+
+    @Test fun handoffExcludesMissingSpeechAndInterruptedContent() {
+        val turns = listOf(Message(role = Role.User, text = "Voice message", note = "Missing", voice = true),
+            Message(role = Role.Assistant, text = "Unheard", status = Status.Interrupted, voice = true),
+            Message(role = Role.User, text = "Which one?"),
+            Message(role = Role.Assistant, text = "The second"))
+        val restored = Realtime.dialogue(turns)
+        assertEquals(2, restored.size)
+        assertEquals("user", restored[0].getJSONObject("item").str("role"))
+        assertTrue(restored[1].toString().contains("The second"))
+        val chat = Chat(profileId = base.id, model = base.model)
+        val request = Requests.build(base, chat, turns, emptyList()).toString()
+        assertFalse(request.contains("Voice message") || request.contains("Unheard"))
+    }
+}

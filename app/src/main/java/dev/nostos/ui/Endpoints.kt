@@ -1,239 +1,390 @@
 package dev.nostos.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ManageSearch
 import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.nostos.*
 import dev.nostos.core.*
+import dev.nostos.data.KeyEdits
 import dev.nostos.net.*
 import kotlinx.coroutines.*
 
+fun Workspace.switchProfile(p: Profile) {
+    val services = p.mainRoles().joinToString("\n") { role ->
+        val provider = p.provider(role, profiles)
+        val split = if (provider != null && provider.id != p.id) " · ${provider.name}" else ""
+        "${p.roleTitle(role)} · ${p.selection(role).ifEmpty { "Off" }}$split"
+    }
+    val tools = if (p.settings.tools.yolo) "YOLO on" else "Ask before actions"
+    confirm("Use ${p.name} by default?", "New chats and the assistant will use this profile’s routes, credentials and tool permissions. Existing conversations keep their server.\n\n$services\n$tools",
+        "Set as default") { setDefault(p) }
+}
+
 @Composable
 fun Endpoints(w: Workspace) {
-    PageForm("Endpoints", w::back, extra = {
-        Glyph(Icons.Rounded.Add, "Add endpoint", !w.busy) { w.editProfile() }
-    }) {
-        Text("Each conversation stays with the model and server you chose.", style = fonts.bodyMedium, color = colors.onSurfaceVariant)
-        w.profiles.forEach { p ->
-            Panel {
-                Line(if (p.trusted) Icons.Rounded.LockOpen else Icons.Rounded.Lock, p.name,
-                    p.base + "\n" + if (p.model.isEmpty()) "Voice service" else "${p.protocol.label} · ${p.model}",
-                    enabled = !w.busy) { w.editProfile(p) }
+    PageForm("Servers & models", w::back) {
+        if (w.profiles.isEmpty()) {
+            Text("Add your first server", style = fonts.headlineMedium)
+            Caption("Use one address for everything, or configure separate voice services.")
+        }
+        for (split in listOf(false, true)) {
+            val group = w.profiles.filter { it.model.isEmpty() == split }
+            if (group.isEmpty()) continue
+            Section(if (split) "Separate services" else "Saved servers")
+            group.sortedByDescending { it.id == w.prefs.selected }.forEach { p ->
+                val active = p.id == w.prefs.selected
+                val results = p.currentChecks(w.profiles)
+                val refused = results.lastOrNull { !it.passed }
+                Panel {
+                    Line(title = p.name, detail = buildList {
+                        if (p.model.isNotEmpty()) add(p.model)
+                        if (p.catalog.isNotEmpty()) add("${p.catalog.size} models")
+                        if (p.model.isEmpty()) add("Voice service")
+                        if (!w.prefs.hideHosts) add(p.host())
+                    }.joinToString(" · "), end = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (active) Text("Default", Modifier.background(colors.primaryContainer, smallRound)
+                                .padding(horizontal = 10.dp, vertical = 4.dp), color = colors.primary, style = fonts.bodySmall)
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
+                        }
+                    }) { w.editProfile(p) }
+                    Caption(if (refused == null) results.lastTest()
+                        else "${refused.service.label} · ${refused.shortResult()}",
+                        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                        if (refused != null) colors.error else colors.onSurfaceVariant)
+                    if (!active && (!split || p.settings.voice.realtimeModel.isNotBlank())) {
+                        Rule()
+                        TextButton({ w.switchProfile(p) }, Modifier.padding(horizontal = 8.dp)) { Text("Set as default") }
+                    }
+                }
             }
         }
-        Primary("Add endpoint", Icons.Rounded.Add, !w.busy) { w.editProfile() }
+        Caption("Switching the default keeps existing chats on their original server.")
+        Spacer(Modifier.height(8.dp))
+        Primary("Add server", Icons.Rounded.Add, !w.busy) { w.editProfile() }
     }
 }
 
 @Composable
 fun EndpointEditor(w: Workspace) {
-    val original = w.editing
-    var p by remember { mutableStateOf(original ?: Profile()) }
-    var key by remember { mutableStateOf("") }
-    var clearKey by remember { mutableStateOf(false) }
-    var service by remember { mutableStateOf(w.addingService || original != null && original.model.isEmpty()) }
-    var error by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf<Job?>(null) }
-    var models by remember { mutableStateOf(false) }
-    var report by remember { mutableStateOf(false) }
-    var saveAfterPick by remember { mutableStateOf(false) }
-    var voiceAfterSave by remember { mutableStateOf(false) }
-    var remove by remember { mutableStateOf(false) }
-    var advanced by remember { mutableStateOf(false) }
-    var checked by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val f = remember(w, w.editing) { w.editor() }
+    val welcome = w.page == Page.Welcome
+    val p = f.profile
     val focus = LocalFocusManager.current
-    val shorthand = p.base.isNotBlank() && "://" !in p.base
-    val base = p.resolvedApi()
-    val changed = original != null && (base.trimEnd('/') != original.base.trimEnd('/') || p.protocol != original.protocol)
-    val saved = !changed && original != null && original.credential.isNotEmpty()
-    var automatic by remember(changed) { mutableStateOf(original == null || changed) }
-    val editing = !w.pendingEditor && loading == null
-    val fallback = remember { generateSequence(1) { it + 1 }.map { "Server $it" }.first { name ->
-        w.profiles.none { it.name.equals(name, true) }
-    } }
-    val input = p.copy(base = base, name = p.name.ifBlank { fallback })
-    fun activeKey(): String? = if (!changed && original != null && !clearKey && key.isBlank()) null else key.trim()
-    fun resetCatalog() {
-        checked = false
-        val prior = original?.takeIf { activeKey() == null && it.gatewayCatalogs == p.gatewayCatalogs }
-        p = p.copy(catalog = prior?.catalog.orEmpty(), directory = prior?.directory ?: Directory())
-        error = ""
+    val scope = rememberCoroutineScope()
+    var job by remember { mutableStateOf<Job?>(null) }
+    var deleting by remember { mutableStateOf(false) }
+    var discard by remember { mutableStateOf(false) }
+    var override by remember { mutableStateOf<Service?>(null) }
+    var serviceReport by remember { mutableStateOf(false) }
+    val busy = job != null || w.pendingEditor
+    fun cancel() { job?.cancel(); job = null }
+    fun exit() {
+        if (f.dirty) discard = true
+        else if (welcome) w.startOffline() else w.back()
     }
-    fun finish(endpoint: Profile, voice: Boolean) {
-        if (!service && endpoint.model.isBlank() && endpoint.catalog.isNotEmpty()) {
-            saveAfterPick = true
-            voiceAfterSave = voice
-            models = true
-            return
-        }
-        w.saveProfile(endpoint, activeKey()?.let { dev.nostos.data.KeyEdits().change(endpoint, null, it) } ?: dev.nostos.data.KeyEdits(), service) { error = it }
-    }
-    fun check(save: Boolean, voice: Boolean = false) {
+    fun back() {
+        if (w.pendingEditor) return
         focus.clearFocus()
-        error = ""
-        if (save && (!automatic || checked)) {
-            finish(input, voice)
-            return
+        if (job != null) { cancel(); return }
+        f.error = ""
+        when (f.screen) {
+            FormPage.Connect -> exit()
+            FormPage.Review -> if (f.isNew) f.screen = FormPage.Connect else exit()
+            FormPage.Routes -> f.screen = f.routedFrom
+            FormPage.Service, FormPage.Address, FormPage.Tests -> f.screen = FormPage.Review
+            FormPage.Options -> f.screen = if (f.isNew) FormPage.Connect else FormPage.Address
         }
-        loading = scope.launch(start = CoroutineStart.LAZY) {
+    }
+    BackHandler(!welcome || f.screen != FormPage.Connect || f.dirty) { back() }
+    fun checked(next: (Profile) -> Unit) {
+        f.error = ""
+        focus.clearFocus()
+        try { next(f.prepare(w)) }
+        catch (e: Exception) { f.error = failure(e) }
+    }
+    fun routesFrom() = checked {
+        f.routedFrom = f.screen
+        f.go(FormPage.Routes)
+    }
+    fun discover() = checked { input ->
+        val suggest = f.isNew && f.screen == FormPage.Connect && input.catalog.isEmpty()
+        val work = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val fetched = w.discover(input, activeKey()?.let { dev.nostos.data.KeyEdits().change(input, null, it) } ?: dev.nostos.data.KeyEdits())
-                p = p.copy(catalog = fetched.catalog, directory = fetched.directory)
-                checked = true
-                if (save) finish(fetched, voice) else report = true
+                val result = w.discover(input, f.keys)
+                ensureActive()
+                f.discovered(result, suggest)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                error = failure(e)
-            } finally { loading = null }
+                f.discovery = failure(e)
+                f.profile = input
+            } finally {
+                if (job === coroutineContext[Job]) {
+                    job = null
+                    if (isActive) f.go(FormPage.Review)
+                }
+            }
         }
-        loading?.start()
+        job = work
+        work.start()
     }
-    PageForm(if (original == null) "Connect an endpoint" else "Edit endpoint", { if (!w.pendingEditor) w.back() }, extra = {
-        if (loading != null) TextButton({ loading?.cancel() }) { Text("Cancel") }
-        else TextButton({ check(true) }, enabled = editing) { Text("Save") }
-    }) {
-        if (original == null) Text("One server can handle chat, transcription, speech and Realtime.", color = colors.onSurfaceVariant,
-            style = fonts.bodyMedium)
-        Field("Endpoint name", p.name, hint = fallback, enabled = editing) { p = p.copy(name = it.take(60)) }
-        Field("Base URL", p.base, hint = "IP, host:port or https://ai.example/v1", keyboard = KeyboardType.Uri, enabled = editing,
-            supporting = if (shorthand || p.gatewayCatalogs) "Will use $base" else "A bare address uses HTTPS and /v1. Custom prefixes stay fixed.") {
-            p = p.withAddress(it).copy(gatewayCatalogs = false)
-            key = ""
-            checked = false
-            error = ""
+    fun save() = checked { value ->
+        w.saveProfile(value, f.keys, f.separate) { f.error = it }
+    }
+    val title = when (f.screen) {
+        FormPage.Connect -> if (welcome) "Nostos" else "Add server"
+        FormPage.Address -> "Connection"
+        FormPage.Options -> "Advanced"
+        FormPage.Review -> if (f.isNew) "Set up models" else p.name
+        FormPage.Service -> p.roleTitle(f.service)
+        FormPage.Routes -> "Advanced routes"
+        FormPage.Tests -> "Test services"
+    }
+    val intro = remember { welcome && !w.introPlayed }
+    if (intro) SideEffect { w.introPlayed = true }
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (welcome && f.screen == FormPage.Connect) {
+            Row(Modifier.readingWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(::exit, enabled = !busy) { Text("Use offline") }
+            }
+        } else Top(title, ::back) {
+            if (!f.isNew && f.screen == FormPage.Review) Glyph(Icons.Rounded.DeleteOutline, "Remove server", !busy) { deleting = true }
         }
-        if (base.startsWith("http:", true) || p.trusted || shorthand && runCatching {
-                Destination.privateAddress(Destination.parse(base, false).url.host)
-            }.getOrDefault(false)) {
-            Panel(color = colors.tertiaryContainer) {
-                Toggle("Trust this LAN endpoint", p.trusted, (if (shorthand) "Use HTTP for this address. " else "") + Destination.WARNING, editing) {
-                    if (shorthand) {
-                        key = ""
-                        p = p.withAddress(p.base).copy(model = "", gatewayCatalogs = p.gatewayCatalogs)
-                        checked = false
+        key(f.screen) {
+            Column(Modifier.readingWidth().weight(1f).verticalScroll(rememberScrollState())
+                .padding(start = 17.dp, end = 17.dp, top = 8.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                when (f.screen) {
+                    FormPage.Connect, FormPage.Address -> {
+                        if (welcome) {
+                            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Beacon(Modifier.size(130.dp), launch = intro)
+                                Text("Nostos", style = fonts.headlineLarge)
+                                Spacer(Modifier.height(10.dp))
+                                Caption("Chat and talk with your own server.")
+                            }
+                            Spacer(Modifier.height(4.dp))
+                        }
+                        AddressFields(f, !busy)
+                        if (busy) {
+                            if (job != null) OutlinedButton(::cancel, Modifier.fillMaxWidth()) { Text("Cancel discovery") }
+                        } else {
+                            Panel {
+                                Setting("Advanced", if (p.settings.overrides.isEmpty()) "" else "Custom") { f.go(FormPage.Options) }
+                            }
+                            if (f.screen == FormPage.Connect) {
+                                Primary("Find models", working = job != null) { discover() }
+                                TextButton({ checked { f.profile = it; f.go(FormPage.Review) } }, Modifier.align(Alignment.CenterHorizontally)) {
+                                    Text("Enter models manually")
+                                }
+                            } else Primary("Done") { checked { f.profile = it; back() } }
+                        }
                     }
-                    p = p.copy(trusted = it)
-                    error = ""
-                }
-            }
-        }
-        if (gatewayAddress(p.base)) Panel {
-            Toggle("Gateway catalogs", p.gatewayCatalogs,
-                "Use /v1. For a managed gateway, also read /api on this host without sending your key.", editing) { selected ->
-                val next = p.copy(gatewayCatalogs = selected)
-                p = if (next.resolvedApi().trimEnd('/') == base.trimEnd('/')) next else {
-                    key = ""
-                    next.copy(model = "", credential = "")
-                }
-                resetCatalog()
-                if (selected) automatic = true
-            }
-        }
-        LocalNetworkPermission(base, p.trusted)
-        if (changed) Hint("A different address or protocol creates a separate profile. Check the model and enter a new key if needed.", warning = true)
-        Field(if (saved) "Replace saved API key" else "API key (optional)", key, secret = true,
-            enabled = editing && !clearKey, supporting = if (saved) "Leave blank to keep the saved key." else "Protected by Android Keystore.") {
-            key = it
-            resetCatalog()
-        }
-        if (saved) Panel { Toggle("Remove saved key", clearKey, enabled = editing) { clearKey = it; key = ""; resetCatalog() } }
-        Panel {
-            if (!checked) Toggle("Discover on save", automatic, "Read service and model lists from this address only.", editing) { automatic = it }
-            Line(Icons.AutoMirrored.Rounded.ManageSearch, when {
-                loading != null -> "Checking services…"
-                p.directory.checked -> "Services & models"
-                else -> "Discover services & models"
-            }, if (p.directory.checked) "${p.catalog.size} models · ${p.directory.voiceCount} voice IDs"
-                else "No prompts or recordings", editing, end = {
-                if (loading != null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Rounded.ChevronRight, null)
-            }) { if (p.directory.checked) report = true else check(false) }
-        }
-        if (error.isNotEmpty()) {
-            RevealResult(error) {
-                Column {
-                    Hint(error, error = true)
-                    if (automatic && !checked && (service || p.model.isNotBlank()))
-                        TextButton({ automatic = false; check(true) }, enabled = editing) { Text("Save without discovery") }
-                }
-            }
-        }
-        if (!service) {
-            Section("Text protocol")
-            Choices(Protocol.entries, p.protocol, { it.label }) { protocol ->
-                if (editing && protocol != p.protocol) {
-                    p = p.copy(protocol = protocol)
-                    if (original?.credential?.isNotEmpty() == true) {
-                        checked = false
-                        p = p.copy(catalog = emptyList(), directory = Directory())
+                    FormPage.Options -> {
+                        Field("Server name", p.name) { f.profile = p.copy(name = it.take(60)) }
+                        Panel {
+                            Setting("Advanced routes", "${p.settings.overrides.size} custom") { routesFrom() }
+                            Rule()
+                            Toggle("Separate voice service", f.separate, "Add this server for speech, transcription or Realtime only.") {
+                                f.separate = it
+                            }
+                            Rule()
+                            Toggle("Legacy gateway catalogs", p.gatewayCatalogs,
+                                "Also read compatible /api metadata on this host without a key. Only for a gateway at /v1.",
+                                enabled = p.gatewayCatalogs || gatewayAddress(p.base)) {
+                                f.profile = p.copy(gatewayCatalogs = it, catalog = emptyList(), directory = Directory())
+                            }
+                            if (p.base.substringAfter("://").substringAfter('/', "").isEmpty()) {
+                                Rule()
+                                Toggle("Use root paths", f.bareRoot, "Keep the root address without adding /v1.") {
+                                    f.bareRoot = it
+                                    f.editedKey("")
+                                }
+                            }
+                        }
+                        Primary("Done") { back() }
+                    }
+                    FormPage.Review -> {
+                        if (f.isNew) {
+                            Caption(p.name)
+                            Text(when (p.catalog.size) {
+                                0 -> "Choose your models"
+                                1 -> "1 model found"
+                                else -> "${p.catalog.size} models found"
+                            }, style = fonts.headlineMedium)
+                            Caption(when {
+                                p.catalog.isEmpty() -> "Enter a model ID for the services you want to use."
+                                p.catalog.none { it.services.isNotEmpty() } -> "Your server lists names only. Model roles are unknown."
+                                else -> "Review the roles your server reported. You can change every choice."
+                            })
+                        } else {
+                            Section("Connection")
+                            Panel {
+                                Setting("Server address", if (w.prefs.hideHosts) "Hidden" else p.host()) { f.go(FormPage.Address) }
+                                Rule()
+                                Setting("API key", when {
+                                    f.clearKey -> "Removed"
+                                    f.addressKey.isNotEmpty() -> "Edited"
+                                    p.credential.isNotEmpty() -> "Saved"
+                                    else -> "Optional"
+                                }) { f.go(FormPage.Address) }
+                                Rule()
+                                Setting("Advanced routes", if (p.settings.overrides.isEmpty()) "All defaults" else "${p.settings.overrides.size} custom") { routesFrom() }
+                            }
+                            Section("Models")
+                        }
+                        if (f.discovery.isNotEmpty()) Hint("${f.discovery} You can enter model IDs manually.", warning = true)
+                        if (!busy) {
+                            ModelSummary(w, p, f.separate, f::role)
+                            if (f.isNew && !f.separate) Caption("Voice is optional. You can set it up later.")
+                            val checks = p.currentChecks(w.profiles)
+                            if (checks.isNotEmpty()) Panel {
+                                Column(Modifier.padding(16.dp)) { StatusSummary(w, p) }
+                            }
+                            Secondary("Test services") { checked { f.profile = it; f.go(FormPage.Tests) } }
+                            Primary(if (f.isNew) "Continue" else "Save changes") { save() }
+                            if (f.isNew) {
+                                TextButton({ routesFrom() }, Modifier.align(Alignment.CenterHorizontally)) { Text("Advanced routes") }
+                            } else if (!f.dirty && w.selected?.id != p.id && !f.separate) {
+                                Secondary("Set as default") { w.switchProfile(p) }
+                            }
+                            Panel {
+                                Line(Icons.Rounded.Refresh, "Refresh services & models", "Check the model list. Keep existing choices.") { discover() }
+                                if (p.catalog.isNotEmpty()) {
+                                    Rule(52)
+                                    Line(Icons.Rounded.Info, "Reported capabilities") { serviceReport = true }
+                                }
+                            }
+                        }
+                    }
+                    FormPage.Service -> {
+                        if (f.service in listOf(Service.Chat, Service.Responses)) ChatFields(w, f)
+                        else ServiceFields(w, p, p.settings.voice, f.service, false) { next ->
+                            f.profile = p.withVoice(next)
+                        }
+                        val key = if (f.service == Service.ChatAudio) Service.Chat else f.service
+                        val server = p.provider(f.service, w.profiles)
+                        if (server == null || server.id == p.id) {
+                            Panel { Setting("Request route", if (key in p.settings.overrides) "Custom" else "Default") { override = key } }
+                        }
+                        Primary("Done") { back() }
+                        Caption("Use ${if (f.isNew) "Continue" else "Save changes"} on the model review to apply these choices.")
+                    }
+                    FormPage.Routes -> {
+                        Caption("Each override has its own path, network trust and optional key. Changing one leaves the others alone.")
+                        Panel {
+                            routes.forEachIndexed { index, role ->
+                                if (index > 0) Rule()
+                                Setting(role.label, if (role in p.settings.overrides) "Custom" else "Default") { override = role }
+                            }
+                        }
+                        Caption("Routes change the destination only. The server still needs to accept the selected protocol.")
+                        Primary("Done") { back() }
+                    }
+                    FormPage.Tests -> {
+                        TestControls(w, p, f.keys) { f.profile = w.addCheck(f.profile, it) }
+                        Secondary("Done", action = ::back)
                     }
                 }
-            }
-            Field("Model or agent ID", p.model, enabled = editing, hint = "Choose on save or enter an ID",
-                trailing = {
-                    Glyph(Icons.AutoMirrored.Rounded.List, "Browse chat models", editing, colors.primary) {
-                        if (p.catalog.isEmpty()) check(false) else { saveAfterPick = false; models = true }
+                if (busy) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(if (job != null) "Finding models…" else "Saving…", Modifier.padding(start = 12.dp))
                     }
-                }) { p = p.copy(model = it.take(384)) }
-            Panel {
-                Line(Icons.Rounded.Tune, "Request options", enabled = editing, end = {
-                    Icon(if (advanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
-                }) { advanced = !advanced }
-                if (advanced) {
-                    Toggle("Stream replies", p.stream, "Turn off for JSON-only servers.", editing) { p = p.copy(stream = it) }
-                    if (p.stream && p.protocol == Protocol.Chat)
-                        Toggle("Request usage", p.usage, "Adds stream_options.include_usage.", editing) { p = p.copy(usage = it) }
+                    if (f.screen == FormPage.Review && job != null) Secondary("Cancel discovery", action = ::cancel)
                 }
+                if (f.error.isNotEmpty()) RevealResult(f.error) { Hint(f.error, error = true) }
             }
-        }
-        Panel { Toggle("Voice service only", service, "For a separate transcription, speech or Realtime server.", editing) { service = it } }
-        Primary(if (service) "Save service" else if (original == null || changed) "Save & start chat" else "Save endpoint",
-            Icons.Rounded.Check, editing, w.pendingEditor) { check(true) }
-        if (!service && !w.addingService) OutlinedButton({ check(true, true) }, enabled = editing,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Save & set up voice") }
-        if (original != null) {
-            TextButton({ remove = true }, enabled = editing, modifier = Modifier.fillMaxWidth()) { Text("Remove endpoint", color = colors.error) }
         }
     }
-    if (report) Sheet("Services & models", { report = false }) {
-        Text(input.display(w.prefs.hideHosts) + " · ${p.catalog.size} models", style = fonts.bodyMedium, color = colors.onSurfaceVariant)
-        if (!service && p.catalog.isNotEmpty()) {
-            Primary("Choose a chat model", Icons.AutoMirrored.Rounded.List) {
-                report = false
-                saveAfterPick = false
-                models = true
-            }
-        }
+    override?.let { role -> OverrideSheet(w, f, role) { override = null } }
+    if (serviceReport) Sheet("Capabilities", { serviceReport = false }) {
         ServiceReport(p)
-        if (!service && !w.addingService) OutlinedButton({ report = false; check(true, true) },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text("Save & set up voice") }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton({ report = false; check(false) }) { Text("Refresh") }
-            TextButton({ report = false }) { Text("Done") }
-        }
+        Caption("Reported roles are suggestions. Use Test services to check actual requests.")
     }
-    if (models) ModelList(input, close = { models = false }, hideHost = w.prefs.hideHosts) {
-        p = p.copy(model = it)
-        models = false
-        if (saveAfterPick) finish(input.copy(model = it), voiceAfterSave)
-    }
-    if (remove && original != null) Confirm("Remove endpoint?", "The saved API key will be deleted. Remove its conversations first.",
-        "Remove", { remove = false }, danger = true) {
-        w.removeProfile(original)
-        w.back()
-    }
+    if (discard) Confirm("Discard these changes?", "Unsaved choices and edited keys will be lost.", "Discard",
+        { discard = false }, true) { if (welcome) w.startOffline() else w.back() }
+    if (deleting) Confirm("Remove server?", "This removes unused credentials. Chats and other profiles that depend on this server must be handled first.",
+        "Remove", { deleting = false }, true) { w.removeProfile(p); w.back() }
 }
 
+@Composable
+private fun AddressFields(f: ServerForm, enabled: Boolean) {
+    val p = f.profile
+    val base = f.effectiveBase
+    val original = f.original
+    val saved = original != null && original.base == base && original.protocol == p.protocol && original.credential.isNotEmpty()
+    if (!f.isNew) Field("Server name", p.name, enabled = enabled) { f.profile = p.copy(name = it.take(60)) }
+    Field("Server address", p.base, Modifier.testTag("server-address"), "https://ai.example/v1", KeyboardType.Uri,
+        enabled = enabled, change = { f.editAddress(it.take(2048)) })
+    val parsed = remember(base, p.trusted) { runCatching { Destination.parse(base, p.trusted) }.getOrNull() }
+    val discovery = remember(p) { runCatching { p.copy(base = base).resolve(Service.Models).url.toString() }.getOrNull() }
+    if (discovery != null) Caption("Model list · GET $discovery")
+    else if (p.base.isBlank()) Caption("Paste one address. Include any reverse proxy path.")
+    val local = runCatching { Destination.parse(base, true) }.getOrNull()?.let { Destination.privateAddress(it.url.host) } == true
+    if (local || base.startsWith("http://", true) || p.trusted) {
+        Panel {
+            Toggle("Trust unencrypted LAN", p.trusted, Destination.WARNING, enabled) {
+                f.profile = p.copy(trusted = it)
+                f.editedKey("")
+            }
+        }
+    }
+    if (parsed != null) LocalNetworkPermission(parsed.base, p.trusted)
+    Field(if (saved) "Replace saved API key" else "API key (optional)", f.addressKey, secret = true,
+        enabled = enabled && !f.clearKey,
+        supporting = if (saved) "Leave blank to keep this key." else "Stored with Android Keystore.") {
+        f.editedKey(it.take(8192))
+    }
+    if (saved) Panel { Toggle("Remove saved key", f.clearKey, enabled = enabled) { f.editedKey("", it) } }
+    if (!f.isNew && base != original?.base)
+        Hint("A new destination creates a separate profile. Existing chats and the old credentials stay on the original server.", warning = true)
+}
+
+@Composable
+private fun ModelSummary(w: Workspace, p: Profile, split: Boolean, select: (Service) -> Unit) {
+    val checks = p.currentChecks(w.profiles)
+    val roles = p.mainRoles().drop(if (split) 1 else 0)
+    Panel {
+        roles.forEachIndexed { index, role ->
+            if (index > 0) Rule()
+            val model = p.selection(role)
+            val check = checks.find { it.service == role }
+            val supplier = p.provider(role, w.profiles)
+            val status = when {
+                check != null -> check.shortResult()
+                model.isEmpty() -> ""
+                supplier?.info(model)?.evidence(role) == Evidence.Reported -> "Reported · Not tested"
+                else -> "Selected · Not tested"
+            }
+            Row(Modifier.fillMaxWidth().clickable { select(role) }.heightIn(min = 64.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(p.roleTitle(role) + if (supplier != null && supplier.id != p.id) " · ${supplier.name}" else "",
+                        style = fonts.bodySmall, color = colors.onSurfaceVariant)
+                    Text(model.ifBlank { if (role in listOf(Service.Chat, Service.Responses)) "Choose model" else "Off · Choose model" },
+                        style = fonts.bodyLarge, color = if (model.isBlank()) colors.primary else colors.onSurface)
+                    if (status.isNotEmpty()) Text(status, style = fonts.bodySmall,
+                        color = if (check?.passed == false) colors.error else colors.onSurfaceVariant)
+                }
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
+            }
+        }
+    }
+}
 @Composable
 fun ModelDetails(info: ModelInfo, close: () -> Unit) {
     fun flag(value: Boolean?) = when (value) { true -> "Yes"; false -> "No"; null -> "Unknown" }

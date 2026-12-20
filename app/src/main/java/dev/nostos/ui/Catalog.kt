@@ -86,7 +86,7 @@ fun ServiceReport(profile: Profile) {
 @Composable
 fun CatalogField(
     w: Workspace, profile: Profile?, service: Service, label: String, value: String,
-    hint: String = "", supporting: String = "", voiceFor: String? = null, change: (String) -> Unit,
+    hint: String = "", supporting: String = "", voiceFor: String? = null, refresh: Boolean = true, change: (String) -> Unit,
 ) {
     var browsing by remember(profile?.id, service) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -114,7 +114,7 @@ fun CatalogField(
         profile == null -> "Choose a server first."
         eligible > 0 -> "$eligible listed · Tap the list to choose."
         profile.directory.checked -> "No matches reported. You can enter an ID."
-        else -> "Tap the list to discover $noun."
+        else -> if (refresh) "Open the list to discover $noun." else "Enter an ID or choose from the list."
     }
     Field(label, value, hint = hint, supporting = listOf(supporting, context, note).filter { it.isNotBlank() }.joinToString(" "),
         trailing = {
@@ -124,7 +124,7 @@ fun CatalogField(
             }
         }, change = change)
     if (browsing && profile != null) ModelList(profile, close = { browsing = false }, service = service,
-        current = value, voiceFor = voiceFor, workspace = w, hideHost = w.prefs.hideHosts) {
+        current = value, voiceFor = voiceFor, workspace = w.takeIf { refresh }, hideHost = w.prefs.hideHosts) {
         change(it)
         browsing = false
     }
@@ -213,7 +213,7 @@ fun ModelList(
                         })
                         else if (m.id == current) add(Evidence.Configured.label)
                         else if (!text || all) add(m.services.joinToString { it.label }.ifEmpty { Evidence.Unknown.label })
-                        if (service == Service.Chat && hints?.preferred == m.id) add("Server preference")
+                        if (m.preferred || service == Service.Chat && hints?.preferred == m.id) add("Server preference")
                         if (service == Service.Speech && hints?.defaultSpeech == m.id) add("Server default")
                         if (m.loaded == true) add("Loaded")
                         if (m.loaded == false) add("Not loaded")

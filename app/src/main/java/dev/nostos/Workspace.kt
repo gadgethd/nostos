@@ -119,6 +119,13 @@ class Workspace(
     val voiceSettings get() = (profile ?: selected)?.settings?.voice ?: VoiceSettings()
     fun initialVoiceForm() = beforeAddingService ?: voiceDefault?.settings?.voice ?: VoiceSettings()
     private var activeEditorId = ""
+    private var draftServer: ServerForm? = null
+    fun editor(): ServerForm {
+        draftServer?.let { return it }
+        val name = if (profiles.isEmpty()) "Home server" else generateSequence(1) { it+1 }
+            .map { "Server $it" }.first { candidate -> profiles.none { it.name.equals(candidate, true) } }
+        return ServerForm(editing, editorRole, name, addingService).also { draftServer = it }
+    }
     val profile get() = profiles.find { it.id == chat?.profileId }
     val selected get() = profiles.find { it.id == prefs.selected }
     val policy get() = profile?.settings?.tools ?: ToolPolicy()
@@ -202,6 +209,7 @@ class Workspace(
         if (!inAssistant) preferences(prefs.copy(lastChat = chat?.takeUnless { it.temporary }?.id.orEmpty()))
     }
     fun startOffline() {
+        draftServer = null
         preferences(prefs.copy(welcomeDone = true))
         page = Page.Chat
     }
@@ -248,7 +256,7 @@ class Workspace(
         stopPlayback()
         when (page) {
             Page.Welcome, Page.Chat -> Unit
-            Page.Editor -> { activeEditorId = ""; page = returnFromEditor }
+            Page.Editor -> { draftServer = null; activeEditorId = ""; page = returnFromEditor }
             Page.Endpoints -> page = returnFromProfiles
             Page.Voice -> type(false)
             Page.VoiceSetup -> { beforeAddingService = null; page = returnFromVoiceSetup }
@@ -260,6 +268,7 @@ class Workspace(
     }
     fun editProfile(p: Profile? = null, role: Service? = null) {
         returnFromEditor = page
+        draftServer = null
         editing = p
         editorRole = role
         activeEditorId = uid()
@@ -321,6 +330,7 @@ class Workspace(
                 val use = (selected == null && !addingService) || selected?.let { it.model.isBlank() && !asService } == true
                 preferences(prefs.copy(welcomeDone = true, selected = if (use) saved.id else prefs.selected))
                 if (activeEditorId == editorId) {
+                    draftServer = null
                     if (use && (chat == null || isBlankChat())) newChat(saved)
                     page = when {
                         first -> { setupOffer = true; Page.Assistant }

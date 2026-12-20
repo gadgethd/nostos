@@ -36,7 +36,7 @@ fun Profile.host(): String {
 fun Profile.display(hideHost: Boolean = false): String = (if (trusted) "HTTP · " else "") + name +
     if (hideHost) "" else " · " + host()
 val smallRound = RoundedCornerShape(16.dp)
-val panelRound = RoundedCornerShape(24.dp)
+val panelRound = RoundedCornerShape(20.dp)
 
 @Composable
 fun Glyph(icon: ImageVector, label: String, enabled: Boolean = true, tint: Color = colors.onSurface, click: () -> Unit) {
@@ -50,8 +50,9 @@ fun Top(title: String, back: () -> Unit, extra: @Composable RowScope.() -> Unit 
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Glyph(Icons.AutoMirrored.Rounded.ArrowBack, "Back", click = back)
-        Text(title, Modifier.weight(1f).padding(horizontal = 6.dp).semantics { heading() }, style = fonts.titleLarge)
-        extra()
+        Text(title, Modifier.weight(1f).padding(horizontal = 6.dp).semantics { heading() }, style = fonts.titleMedium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.widthIn(min = 48.dp)) { Row(verticalAlignment = Alignment.CenterVertically, content = extra) }
     }
 }
 @Composable
@@ -62,13 +63,13 @@ fun PageForm(
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxSize()) {
         Top(title, back, extra)
         Column(Modifier.readingWidth().weight(1f).verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 40.dp),
+            .padding(start = 17.dp, end = 17.dp, top = 10.dp, bottom = 40.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
     }
 }
 @Composable
 fun Section(label: String) {
-    Text(label, style = fonts.labelLarge, color = colors.primary,
+    Text(label, style = fonts.bodyMedium, color = colors.onSurfaceVariant,
         modifier = Modifier.padding(start = 4.dp, top = 10.dp).semantics { heading() })
 }
 @Composable
@@ -94,7 +95,7 @@ fun Line(
             Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = fonts.bodyLarge, fontWeight = FontWeight.Medium,
+            Text(title, style = fonts.bodyLarge, fontWeight = FontWeight.Normal,
                 color = (if (danger) colors.error else colors.onSurface).copy(alpha = alpha))
             if (detail.isNotEmpty()) Text(detail, style = fonts.bodySmall, color = colors.onSurfaceVariant.copy(alpha = alpha))
         }
@@ -110,7 +111,7 @@ fun Toggle(title: String, value: Boolean, detail: String = "", enabled: Boolean 
         .then(Modifier.toggleSwitch(value, enabled, change)).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = fonts.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(title, style = fonts.bodyLarge)
             if (detail.isNotEmpty()) Text(detail, style = fonts.bodySmall, color = colors.onSurfaceVariant)
         }
         Switch(checked = value, onCheckedChange = null, enabled = enabled)
@@ -173,7 +174,7 @@ fun Primary(
     Button(click, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = enabled && !working,
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)) {
         if (working) {
-            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            CircularProgressIndicator(Modifier.size(20.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
             Spacer(Modifier.width(10.dp))
         } else if (icon != null) {
             Icon(icon, null, Modifier.size(21.dp)); Spacer(Modifier.width(10.dp))
@@ -188,8 +189,8 @@ fun <T> Choices(options: List<T>, value: T, name: (T) -> String, onChange: (T) -
         verticalAlignment = Alignment.CenterVertically) {
         options.forEach { option ->
             val selected = option == value
-            val tint = if (selected) colors.primary else colors.onSurfaceVariant
-            Box(Modifier.weight(1f).clip(smallRound).background(if (selected) colors.surfaceContainerLowest else Color.Transparent)
+            val tint = if (selected) colors.onPrimary else colors.onSurfaceVariant
+            Box(Modifier.weight(1f).clip(smallRound).background(if (selected) colors.primary else Color.Transparent)
                 .semantics { this.selected = selected }
                 .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onChange(option) }
                 .heightIn(min = 48.dp).padding(horizontal = 5.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
@@ -203,7 +204,7 @@ fun <T> Choices(options: List<T>, value: T, name: (T) -> String, onChange: (T) -
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Sheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onDismissRequest = close, containerColor = colors.surface,
+    ModalBottomSheet(onDismissRequest = close, containerColor = colors.surfaceContainerLow,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.readingWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
             .padding(bottom = 28.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -219,4 +220,46 @@ fun Confirm(title: String, text: String, yes: String, close: () -> Unit, danger:
         text = { Text(text, modifier = Modifier.verticalScroll(rememberScrollState())) },
         confirmButton = { TextButton({ close(); action() }) { Text(yes, color = if (danger) colors.error else colors.primary) } },
         dismissButton = { TextButton(close) { Text("Cancel") } })
+}
+
+@Composable
+fun Rule(inset: Int = 16) {
+    HorizontalDivider(Modifier.padding(start = inset.dp, end = 16.dp), thickness = .75.dp, color = colors.outlineVariant)
+}
+
+@Composable
+fun Caption(text: String, modifier: Modifier = Modifier, tint: Color = colors.onSurfaceVariant) {
+    Text(text, modifier, style = fonts.bodyMedium, color = tint)
+}
+
+@Composable
+fun Setting(label: String, value: String = "", selected: Boolean = false, enabled: Boolean = true,
+            onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled, role = RoleButton, onClick = onClick).heightIn(min = 54.dp)
+        .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, Modifier.weight(1f), style = fonts.bodyLarge,
+            color = if (!enabled) colors.onSurfaceVariant else if (selected) colors.primary else colors.onSurface)
+        if (value.isNotEmpty()) {
+            Box(Modifier.weight(1.1f), contentAlignment = Alignment.CenterEnd) {
+                Text(value, style = fonts.bodyMedium, color = colors.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun BubbleAction(icon: ImageVector, name: String, enabled: Boolean = true, selected: Boolean = false, action: () -> Unit) {
+    Box(Modifier.background(if (selected) colors.primary else colors.surfaceContainerHigh, CircleShape)) {
+        Glyph(icon, name, enabled, if (selected) colors.onPrimary else colors.onSurface, action)
+    }
+}
+
+@Composable
+fun Secondary(label: String, enabled: Boolean = true, action: () -> Unit) {
+    FilledTonalButton(action, Modifier.fillMaxWidth().heightIn(min = 50.dp),
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.surfaceContainer, contentColor = colors.primary),
+        enabled = enabled) { Text(label, style = fonts.titleSmall) }
 }
