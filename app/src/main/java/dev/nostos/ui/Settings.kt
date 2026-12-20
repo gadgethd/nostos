@@ -49,7 +49,7 @@ fun Settings(w: Workspace) {
             Line(Icons.Rounded.CloudOff, "No Nostos account or analytics",
                 "Sending shares this chat with its server. Voice uses the services you select. Each provider decides what it keeps.")
         }
-        Text("Nostos   ·   0.1.0", style = fonts.labelLarge, color = colors.onSurfaceVariant,
+        Text("Nostos   ·   ${dev.nostos.BuildConfig.VERSION_NAME}", style = fonts.labelLarge, color = colors.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp))
     }
 }

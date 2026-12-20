@@ -5,7 +5,7 @@
 | Action | Data leaving the app |
 | --- | --- |
 | Open Nostos, search local history, choose an existing chat or read a saved catalog | None. There is no automatic refresh, sync, analytics or crash upload. |
-| Discover or refresh models | A request to the chosen base path with `models` appended and that destination’s bearer credential if configured. |
+| Save a new server with **Discover on save**, discover manually or refresh | Read-only catalog requests under the chosen base path. Each uses that destination’s bearer credential if configured. No messages, recordings or model wake-up requests. |
 | Send or regenerate | The selected model ID, chat history, included files, instructions, controls, tool definitions and relevant tool results go to that chat's server. Responses requests set `store` to false. Server retention and remote actions remain under the operator's control. |
 | Turn-based voice | Captured WAV to the selected transcription service. The resulting text goes to the current conversation. Speakable reply text goes to the selected synthesis service. If enabled, review happens after recognition and before sending to chat. |
 | Pre-warm chat model | Optional once per turn-based call, after microphone permission and audio focus. Sends “Hi” and the chosen model ID to the chat server with that profile’s credential and a one-token output limit. No audio, history, instructions, attachments or tool definitions are included. |
@@ -14,6 +14,20 @@
 | Calculator or panel | The function acknowledgment or result goes to the current model. Panel choices stay local. |
 | Approved MCP | Review contacts the configured service. After approval the external tool receives validated arguments. Its text result is supplied to the conversation as untrusted tool data. |
 | Copy, attach or export | Android’s clipboard or a document provider receives the chosen data. A provider may be cloud-backed. Select a local destination for offline export. |
+
+### Service discovery
+
+A new server defaults to discovery on save. You can switch it off before saving. Typing an address, opening a saved picker and selecting a cached model send nothing. A manual lookup in the same editor is reused on save until the destination or key changes.
+
+Discovery starts with `GET models`. A missing index can still lead to a voice-only catalog. A denied key, redirect, network failure or timeout on that initial request stops discovery. Up to nine additional read-only metadata requests can run, at most three at a time.
+
+| Purpose | Paths relative to the exact API base |
+| --- | --- |
+| API descriptions and audio model index | `openapi.json`, `audio/models` |
+| Service model lists | `audio/transcriptions/models`, `audio/speech/models`, `realtime/models` |
+| Voice names | `audio/voices`, `audio/speech/voices`, `realtime/voices`, `voices` |
+
+Nostos never scans a subnet or other ports, follows catalog URLs, or fetches external schema references. A missing list leaves manual configuration available. Successful voice requests can add a model or voice ID to that profile’s local catalog. The app stores the ID and role without retaining the audio or response body as discovery evidence.
 
 There is no model download or on-device inference engine in the app. Network requests require a reachable service. A foreground text request can finish after switching apps. Nostos does not schedule retries, start a recording service, or automatically resume an interrupted call. Cancelling a request cannot recall content already received by another server.
 

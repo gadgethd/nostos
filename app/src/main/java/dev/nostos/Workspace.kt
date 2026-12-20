@@ -96,7 +96,8 @@ class Workspace(private val app: Application, private val db: History = History(
     private var beforeAddingService: VoiceSettings? = null
     val addingService get() = returnFromEditor == Page.VoiceSetup && editing == null
     fun rememberVoiceForm(value: VoiceSettings) { beforeAddingService = value }
-    fun initialVoiceForm(): VoiceSettings = beforeAddingService ?: prefs.voice
+    val voiceDefault get() = profile?.takeUnless { chat?.realtime == true } ?: selected ?: profiles.singleOrNull()
+    fun initialVoiceForm(): VoiceSettings = beforeAddingService ?: voiceDefault?.let { prefs.voice.suggest(it) } ?: prefs.voice
     private var activeEditorId = ""
     val profile get() = profiles.find { it.id == chat?.profileId }
     val selected get() = profiles.find { it.id == prefs.selected && it.model.isNotBlank() }
@@ -177,13 +178,27 @@ class Workspace(private val app: Application, private val db: History = History(
         page = Page.Editor
     }
 
-    suspend fun discover(p: Profile, newKey: String?): List<ModelInfo> = withContext(Dispatchers.IO) {
+    suspend fun discover(p: Profile, newKey: String?): Profile {
         val dest = Destination.parse(p.base, p.trusted)
-        val saved = profiles.firstOrNull { it.id == p.id && it.base == dest.base }
-        val clean = p.copy(base = dest.base, credential = saved?.credential.orEmpty(), catalog = saved?.catalog.orEmpty())
-        transport.models(clean, newKey)
+        val saved = profiles.firstOrNull {
+            it.id == p.id && it.base == dest.base && it.protocol == p.protocol &&
+                (newKey == null || it.credential.isEmpty() && newKey.isEmpty())
+        }
+        val input = p.copy(base = dest.base, credential = saved?.credential.orEmpty(),
+            catalog = saved?.catalog.orEmpty(), directory = saved?.directory ?: Directory())
+        return withContext(Dispatchers.IO) { transport.discover(input, newKey) }
     }
-    fun saveProfile(input: Profile, newKey: String?, asService: Boolean, error: (String) -> Unit) {
+
+    suspend fun refreshServices(p: Profile): Profile {
+        val fetched = discover(p, null)
+        val current = profiles.firstOrNull { it.id == p.id && it.base == p.base && it.credential == p.credential }
+            ?: throw Problem("The endpoint changed. Reopen it to refresh.")
+        val result = current.copy(catalog = fetched.catalog, directory = fetched.directory)
+        val fresh = if (current == p) result else result.retainUsage(current)
+        updateCatalog(fresh)
+        return fresh
+    }
+    fun saveProfile(input: Profile, newKey: String?, asService: Boolean, setupVoice: Boolean = false, error: (String) -> Unit) {
         if (pendingEditor || busy) return
         val old = profiles.find { it.id == input.id }
         val editorId = activeEditorId
@@ -223,6 +238,10 @@ class Workspace(private val app: Application, private val db: History = History(
                     } else if (returnFromEditor == Page.Endpoints && old != null && !fork) {
                         page = Page.Endpoints
                     } else newChat(saved)
+                    if (setupVoice) {
+                        navigate(Page.VoiceSetup)
+                        rememberVoiceForm(prefs.voice.suggest(saved, replace = true))
+                    }
                 }
                 if (fork) notify("Saved separately. Earlier conversations stay on their original endpoint.")
             } catch (e: Exception) {
@@ -257,7 +276,7 @@ class Workspace(private val app: Application, private val db: History = History(
 
     fun choose(p: Profile, model: String) {
         if (busy || model.isBlank() || model.length > 384 || model.any(Char::isISOControl)) return
-        val updated = p.copy(model = model.trim())
+        val updated = profiles.find { it.id == p.id }?.copy(model = model.trim()) ?: return
         profiles = profiles.map { if (it.id == p.id) updated else it }
         write { db.save(updated) }
         preferences(prefs.copy(selected = p.id))
@@ -265,9 +284,8 @@ class Workspace(private val app: Application, private val db: History = History(
             newChat(updated)
         else page = Page.Chat
     }
-    fun refreshModels(p: Profile, catalog: List<ModelInfo>) {
-        val fresh = profiles.find { it.id == p.id }?.copy(catalog = catalog) ?: return
-        profiles = profiles.map { if (it.id == p.id) fresh else it }
+    private fun updateCatalog(fresh: Profile) {
+        profiles = profiles.map { if (it.id == fresh.id) fresh else it }
         write { db.save(fresh) }
     }
     fun newChat(p: Profile? = selected, model: String = p?.model.orEmpty(), realtime: Boolean = false) {
@@ -413,12 +431,10 @@ class Workspace(private val app: Application, private val db: History = History(
     }
 
     private fun kit(c: Chat) = ToolKit(c.controls, prefs.mcp, mcp, approve, db::claim)
-    private fun observe(p: Profile, model: String, result: Set<String>) {
-        val old = p.info(model)
-        val info = old.copy(observed = old.observed + result)
-        val catalog = if (p.catalog.any { it.id == model }) p.catalog.map { if (it.id == model) info else it }
-            else p.catalog + info
-        refreshModels(p, catalog)
+    private fun observe(p: Profile, model: String, service: Service, voiceId: String = "", details: Set<String> = emptySet()) {
+        val current = profiles.find { it.id == p.id && it.base == p.base && it.credential == p.credential } ?: return
+        val fresh = current.recordUse(model, service, voiceId, details)
+        if (fresh != current) updateCatalog(fresh)
     }
 
     private fun updateMessage(m: Message, force: Boolean = true) {
@@ -482,7 +498,7 @@ class Workspace(private val app: Application, private val db: History = History(
             }
             val final = if (spoken) result.message.copy(status = Status.Playing) else result.message
             updateMessage(final)
-            observe(endpoint, c.model, result.observed)
+            observe(endpoint, c.model, endpoint.protocol.service, details = result.observed)
             return final
         } catch (e: Exception) {
             if (!saved) {
@@ -546,6 +562,7 @@ class Workspace(private val app: Application, private val db: History = History(
             }
             true
         } ?: throw Problem("Speech preview timed out.")
+        observe(server, v.ttsModel.trim(), Service.Speech, v.ttsVoice.trim())
     }
 
     fun voicePermissionDenied() {
@@ -563,6 +580,8 @@ class Workspace(private val app: Application, private val db: History = History(
         val cfg = VoiceConfig(v, c, requireNotNull(profile), profiles.find { it.id == v.stt }, profiles.find { it.id == v.tts })
         session = VoiceSession(scope, cfg, AudioDevice(app), transport, kit(c), object : VoiceJournal {
             override fun write(message: Message) = voiceWrite(message)
+            override fun used(server: Profile, service: Service, model: String, voice: String) =
+                observe(server, model, service, voice)
             override suspend fun generate(text: String) = generate(text, true)
         }, { voice = it }).also { it.start() }
     }

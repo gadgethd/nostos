@@ -38,16 +38,17 @@ data class ModelInfo(
     val serverTools: List<String> = emptyList(),
     val alternate: List<String> = emptyList(),
     val observed: Set<String> = emptySet(),
+    val services: Set<Service> = emptySet(),
 ) {
     fun json() = obj("id" to id, "context" to context, "image" to image, "audio" to audio,
         "reasoning" to reasoning, "tools" to tools, "loaded" to loaded,
         "server" to JSONArray(serverTools), "alternate" to JSONArray(alternate),
-        "observed" to JSONArray(observed))
+        "observed" to JSONArray(observed), "services" to services.names())
     companion object {
         fun read(j: JSONObject) = ModelInfo(j.str("id"), j.number("context"), j.flag("image"),
             j.flag("audio"), j.flag("reasoning"), j.flag("tools"), j.flag("loaded"),
             j.optJSONArray("server").strings(), j.optJSONArray("alternate").strings(),
-            j.optJSONArray("observed").strings().toSet())
+            j.optJSONArray("observed").strings().toSet(), j.optJSONArray("services").services())
 
         fun discover(j: JSONObject): ModelInfo {
             val capabilities = j.optJSONObject("capabilities") ?: JSONObject()
@@ -55,7 +56,7 @@ data class ModelInfo(
             val advertised = j.optJSONArray("tools")
             val serverTools = (advertised.strings() + advertised.objects().map {
                 it.str("name", it.str("type"))
-            }).filter { it.isNotBlank() }.take(32)
+            }).filter { it.validId(120) }.take(32)
             return ModelInfo(
                 id = j.str("id"),
                 context = j.number("context_window") ?: j.number("context_length") ?: j.number("context_tokens"),
@@ -65,7 +66,8 @@ data class ModelInfo(
                 tools = capabilities.flag("tools") ?: capabilities.flag("function_calling"),
                 loaded = j.optJSONObject("gateway")?.flag("loaded"),
                 serverTools = serverTools,
-                alternate = j.optJSONArray("fast_input_modalities").strings().filterNot { it in input.strings() }
+                alternate = j.optJSONArray("fast_input_modalities").strings().filter { it in listOf("text", "audio", "image") && it !in input.strings() }.distinct(),
+                services = Service.advertised(j)
             )
         }
     }
@@ -82,18 +84,20 @@ data class Profile(
     val credential: String = "",
     val stream: Boolean = true,
     val usage: Boolean = true,
+    val directory: Directory = Directory(),
 ) {
     /** Never offer a previous destination's catalog or model when editing the server. */
-    fun withAddress(address: String) = copy(base = address, trusted = false, catalog = emptyList(),
+    fun withAddress(address: String) = copy(base = address, trusted = false, catalog = emptyList(), directory = Directory(), credential = "",
         model = if (base.trim().trimEnd('/') == address.trim().trimEnd('/')) model else "")
     fun info(id: String = model): ModelInfo = catalog.find { it.id == id } ?: ModelInfo(id)
     fun json() = obj("id" to id, "name" to name, "base" to base, "trusted" to trusted,
         "protocol" to protocol.name, "model" to model, "catalog" to JSONArray(catalog.map { it.json() }),
-        "credential" to credential, "stream" to stream, "usage" to usage)
+        "credential" to credential, "stream" to stream, "usage" to usage, "directory" to directory.json())
     companion object {
         fun read(j: JSONObject) = Profile(j.str("id"), j.str("name"), j.str("base"), j.optBoolean("trusted"),
             j.enum("protocol", Protocol.Chat), j.str("model"), j.optJSONArray("catalog").objects().map(ModelInfo::read),
-            j.str("credential"), j.optBoolean("stream", true), j.optBoolean("usage", true))
+            j.str("credential"), j.optBoolean("stream", true), j.optBoolean("usage", true),
+            j.optJSONObject("directory")?.let(Directory::read) ?: Directory())
     }
 }
 

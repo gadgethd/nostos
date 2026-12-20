@@ -1,4 +1,4 @@
-# Compatibility in v0.1.0
+# Compatibility in v0.1.1
 
 Nostos treats each server and model as a separate target. In the model picker, **Reported by server** lists advertised properties. **Observed in this app** is local evidence from completed calls. An accepted optional field can still be ignored. An audio-input model need not synthesize speech or handle Realtime.
 
@@ -11,6 +11,18 @@ Nostos treats each server and model as a separate target. In the model picker, *
 - **Unknown** covers untested combinations, timeouts and results that do not establish support.
 
 The gateway's documentation and OpenAPI paths under the supplied prefix returned HTTP 200 with error envelopes. Discovery returned a usable catalog. Model labels below are anonymous. Tests used selected loaded profiles. A listing on its own only established discovery.
+
+## Discovery in v0.1.1
+
+| Check | Result |
+| --- | --- |
+| Shared address and model list | Verified on the gateway. A single prefixed address supplied text candidates and alternate audio-input profiles. The picker also exposes unclassified IDs. |
+| Dedicated speech, transcription or Realtime catalogs | Fixture. The gateway returned error envelopes on the additional metadata paths. Working APIs can have no listing. |
+| Remember an unlisted speech model | Verified on the gateway. Playing a valid sample added the chosen ID to the local speech list. Refreshing the text catalog retained that ID. |
+| Structured model roles and separate voice names | Fixture. The client reads typed models, service-specific lists, and recognized OpenAPI 3 operations and enums. External references are ignored. |
+| No advertised model or route | Unknown. Name matches and alternate profiles stay labelled. Use a manual ID and verify the result. No generation, synthesis or WebSocket call is made by discovery. |
+
+The following protocol checks include results from the v0.1.0 release. They record capabilities observed during testing, which may differ after a server configuration change.
 
 ## Model-level checks on the gateway
 

@@ -62,6 +62,10 @@ private class AudioProbe : VoiceDevice {
 
 private class Journal(private val ask: suspend (String) -> Message = { error("Unexpected generation") }) : VoiceJournal {
     val entries = linkedMapOf<String,Message>()
+    val used = mutableListOf<Triple<String, Service, String>>()
+    override fun used(server: Profile, service: Service, model: String, voice: String) {
+        used.add(Triple(server.id, service, model))
+    }
     override fun write(message: Message) { entries[message.id] = message }
     override suspend fun generate(text: String) = ask(text)
 }
@@ -177,6 +181,7 @@ class VoiceTest {
                 assertEquals(latest.turnId,journal.entries.values.first().turnId)
                 assertEquals(latest.turnId,journal.entries.values.last().turnId)
                 assertTrue(latest.turnId.isNotBlank())
+                assertEquals(listOf(Triple(p.id, Service.Realtime, v.realtimeModel)), journal.used)
                 assertEquals("Forty two",journal.entries.values.last().text)
                 assertEquals(Status.Complete,journal.entries.values.last().status)
                 audio.autoDrain = false
@@ -473,6 +478,8 @@ class VoiceTest {
                         audio.audio()
                         call.releasePush()
                         eventually { latest.phase == Phase.Ready && latest.turns == 1 }
+                        assertEquals(listOf(Triple(stt.id, Service.Transcription, "Listen"),
+                            Triple(tts.id, Service.Speech, "Synth")), journal.used)
                         val complete = journal.entries.values.single()
                         assertEquals("42",complete.cards.single().result)
                         assertEquals(Status.Complete, complete.status)
@@ -489,6 +496,7 @@ class VoiceTest {
                         assertEquals(Phase.Capturing,latest.phase)
                         assertEquals(Status.Interrupted,journal.entries.values.last().status)
                         call.cancelPush()
+                        assertEquals(1, journal.used.count { it.second == Service.Speech })
                         assertEquals(2,mic.requestCount)
                         assertEquals(3,model.requestCount)
                         assertEquals(2,speech.requestCount)

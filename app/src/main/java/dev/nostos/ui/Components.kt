@@ -2,6 +2,8 @@ package dev.nostos.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -119,6 +121,20 @@ private fun Modifier.toggleSwitch(value: Boolean, enabled: Boolean, change: (Boo
         .clickable(enabled, role = androidx.compose.ui.semantics.Role.Switch) { change(!value) }
 
 @Composable
+fun RevealResult(message: String, content: @Composable () -> Unit) {
+    val target = remember { BringIntoViewRequester() }
+    Box(Modifier.fillMaxWidth().bringIntoViewRequester(target).semantics { liveRegion = LiveRegionMode.Polite }) {
+        content()
+    }
+    LaunchedEffect(message) {
+        if (message.isNotEmpty()) {
+            withFrameNanos { }
+            target.bringIntoView()
+        }
+    }
+}
+
+@Composable
 fun Hint(text: String, warning: Boolean = false, error: Boolean = false, icon: ImageVector? = null) {
     val fg = when { error -> colors.onErrorContainer; warning -> colors.onTertiaryContainer; else -> colors.onSurfaceVariant }
     val bg = when { error -> colors.errorContainer; warning -> colors.tertiaryContainer; else -> colors.surfaceContainer }
@@ -137,10 +153,11 @@ fun Field(
     label: String, value: String, modifier: Modifier = Modifier,
     hint: String = "", keyboard: KeyboardType = KeyboardType.Text, secret: Boolean = false,
     multi: Boolean = false, enabled: Boolean = true, supporting: String = "",
+    trailing: (@Composable () -> Unit)? = null,
     change: (String) -> Unit
 ) {
     OutlinedTextField(value, change, modifier = modifier.fillMaxWidth(), label = { Text(label) },
-        enabled = enabled, shape = smallRound, singleLine = !multi, minLines = if (multi) 3 else 1,
+        enabled = enabled, shape = smallRound, trailingIcon = trailing, singleLine = !multi, minLines = if (multi) 3 else 1,
         maxLines = if (multi) 8 else 1,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else keyboard, autoCorrectEnabled = false),

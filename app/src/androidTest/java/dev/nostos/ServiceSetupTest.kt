@@ -1,0 +1,189 @@
+package dev.nostos
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.nostos.core.*
+import dev.nostos.data.History
+import dev.nostos.ui.*
+import okhttp3.mockwebserver.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ServiceSetupTest {
+    @get:Rule val ui = createComposeRule()
+    private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Nostos
+
+    private fun await(label: String) = ui.waitUntil(timeoutMillis = 10_000) {
+        ui.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty()
+    }
+    private fun text(label: String) = ui.onNodeWithText(label)
+    private fun field(label: String) = ui.onNode(hasSetTextAction() and hasText(label))
+    private fun browse(label: String) = ui.onNodeWithContentDescription("Browse $label").performScrollTo().performClick()
+
+    @Test fun oneServerSaveDiscoversAndReusesVoiceChoicesOffline() {
+        val name = "discovery-${uid()}.db"
+        val db = History(app, name)
+        try {
+            deviceServer().use { server ->
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val body = when (request.path) {
+                            "/demo/v1/models" -> """{"data":[{"id":"Orion","mode":"chat"},{"id":"Cirrus"}]}"""
+                            "/demo/v1/audio/transcriptions/models" -> """["Listen"]"""
+                            "/demo/v1/audio/speech/models" -> """{"models":["Synth","Sonata"]}"""
+                            "/demo/v1/audio/voices" -> """{"voices":["Cove","Bay"]}"""
+                            "/demo/v1/realtime/models" -> """{"data":[{"id":"Call","voices":["Lark","Wren"]}]}"""
+                            else -> return MockResponse().setResponseCode(404)
+                        }
+                        return MockResponse().setHeader("Content-Type","application/json").setBody(body)
+                    }
+                }
+                val w = Workspace(app, db)
+                ui.waitUntil(5_000) { w.ready }
+                ui.runOnIdle { w.editProfile() }
+                ui.setContent {
+                    NostosTheme(w.prefs) {
+                        when (w.page) {
+                            Page.Editor -> EndpointEditor(w)
+                            Page.VoiceSetup -> VoiceSetup(w)
+                            else -> ChatScreen(w)
+                        }
+                    }
+                }
+                field("Base URL").performTextReplacement(server.base().substringAfter("://"))
+                text("Trust this LAN endpoint").performScrollTo().performClick()
+                assertEquals(0, server.requestCount)
+                text("Save & set up voice").performScrollTo().performClick()
+                await("Choose a model")
+                text("Synth").assertDoesNotExist()
+                field("Search models").performTextInput("ori")
+                text("Orion").performClick()
+                await("Voice setup")
+                val profile = w.profiles.single()
+                assertEquals(server.base(), profile.base)
+                assertEquals("Orion", w.chat?.model)
+                assertEquals(6, profile.catalog.size)
+                assertTrue(profile.directory.checked)
+                val total = server.requestCount
+                assertTrue(total in 5..12)
+                repeat(total) {
+                    val request = server.takeRequest()
+                    assertEquals("GET", request.method)
+                    assertTrue(request.path!!.startsWith("/demo/v1/"))
+                }
+                field("Transcription model").assert(hasText("Listen"))
+                browse("speech models")
+                await("Search models")
+                text("Sonata").performClick()
+                field("Speech model").assert(hasText("Sonata"))
+                browse("speech voices")
+                await("Choose a voice")
+                text("Cove").performClick()
+                text("Realtime").performScrollTo().performClick()
+                field("Realtime model ID").assert(hasText("Call"))
+                browse("realtime voices")
+                await("Choose a voice")
+                text("Lark").performClick()
+                text("Turn-based").performScrollTo().performClick()
+                text("Save").assertIsEnabled().performClick()
+                ui.waitUntil(5_000) { db.preferences().voice.ttsModel == "Sonata" }
+                val v = db.preferences().voice
+                assertEquals(listOf(profile.id, profile.id, profile.id), listOf(v.stt, v.tts, v.realtime))
+                assertEquals(listOf("Listen", "Sonata", "Cove", "Call", "Lark"),
+                    listOf(v.sttModel, v.ttsModel, v.ttsVoice, v.realtimeModel, v.realtimeVoice))
+                assertEquals(profile, db.profiles().single())
+                ui.runOnIdle { w.navigate(Page.VoiceSetup) }
+                field("Speech model").assert(hasText("Sonata"))
+                browse("transcription models")
+                ui.onNode(hasText("Listen") and !hasSetTextAction()).assertExists()
+                assertEquals(total, server.requestCount)
+            }
+        } finally {
+            db.close()
+            app.deleteDatabase(name)
+        }
+    }
+
+    @Test fun editingKeylessServerRetainsUnlistedSpeechAcrossRefreshAndSave() {
+        val name = "keyless-${uid()}.db"
+        val db = History(app, name)
+        try {
+            deviceServer().use { server ->
+                val p = Profile(name = "Library", base = server.base(), trusted = true, model = "Orion")
+                    .recordUse("Unlisted", Service.Speech, "Sea")
+                db.save(p)
+                db.preferences(Preferences(selected = p.id, welcomeDone = true))
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest) =
+                        if (request.path == "/demo/v1/models") MockResponse().setBody("""{"data":[{"id":"Orion"}]}""")
+                        else MockResponse().setResponseCode(404)
+                }
+                val w = Workspace(app, db)
+                ui.waitUntil(5_000) { w.ready }
+                ui.runOnIdle { w.navigate(Page.Endpoints); w.editProfile(p) }
+                ui.setContent {
+                    NostosTheme(w.prefs) {
+                        if (w.page == Page.Editor) EndpointEditor(w) else Endpoints(w)
+                    }
+                }
+                text("Discover services & models").performScrollTo().performClick()
+                await("Choose a chat model")
+                text("Done").performScrollTo().performClick()
+                text("Save").performClick()
+                ui.waitUntil(5_000) { w.page == Page.Endpoints }
+                val updated = db.profiles().single()
+                assertEquals("Orion", updated.model)
+                assertEquals("Unlisted", updated.suggestion(Service.Speech))
+                assertEquals("Sea", updated.voicesFor(Service.Speech, "Unlisted").single().id)
+                assertTrue(updated.directory.checked)
+                repeat(server.requestCount) { assertNull(server.takeRequest().getHeader("Authorization")) }
+            }
+        } finally {
+            db.close()
+            app.deleteDatabase(name)
+        }
+    }
+
+    @Test fun voiceOnlyProfileRefreshLeavesExistingSpeechAndOtherServersAlone() {
+        val name = "services-${uid()}.db"
+        val db = History(app, name)
+        try {
+            deviceServer().use { server ->
+                val speech = Profile(name = "Studio", base = server.base(), trusted = true)
+                val chat = Profile(name = "Library", base = "https://ai.example/v1", model = "Orion")
+                val v = VoiceSettings(stt = chat.id, sttModel = "Listen", tts = speech.id, ttsModel = "Former")
+                db.save(chat)
+                db.save(speech)
+                db.preferences(Preferences(voice = v, selected = chat.id, welcomeDone = true))
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse =
+                        if (request.path == "/demo/v1/audio/speech/models") MockResponse().setBody("""{"models":["Synth"]}""")
+                        else MockResponse().setResponseCode(404)
+                }
+                val w = Workspace(app, db)
+                ui.waitUntil(5_000) { w.ready }
+                ui.runOnIdle { w.navigate(Page.VoiceSetup) }
+                ui.setContent { NostosTheme(w.prefs) { VoiceSetup(w) } }
+                browse("speech models")
+                ui.onNode(hasText("Former") and !hasSetTextAction()).assertExists()
+                assertEquals(0, server.requestCount)
+                text("Refresh services & models").performClick()
+                await("Synth")
+                assertEquals(v, w.prefs.voice)
+                assertTrue(w.profiles.first { it.id == chat.id }.catalog.isEmpty())
+                text("Synth").performClick()
+                field("Speech model").assert(hasText("Synth"))
+                assertEquals("Former", db.preferences().voice.ttsModel)
+                ui.waitUntil(5_000) { db.profiles().first { it.id == speech.id }.directory.checked }
+            }
+        } finally {
+            db.close()
+            app.deleteDatabase(name)
+        }
+    }
+}

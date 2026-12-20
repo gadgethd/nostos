@@ -22,7 +22,7 @@ import okio.BufferedSource
 import org.json.JSONException
 import org.json.JSONObject
 
-class Problem(val reason: String) : IOException(reason)
+class Problem(val reason: String, val missingRoute: Boolean = false) : IOException(reason)
 fun requireSafe(condition: Boolean, reason: String) {
     if (!condition) throw Problem(reason)
 }
@@ -41,12 +41,14 @@ fun failure(e: Throwable): String = when (e) {
 
 fun apiError(status: Int, json: JSONObject? = null): Problem {
     val error = json?.opt("error")?.toString().orEmpty().lowercase()
+    val missing = status == 404 || status == 405 || status == 200 &&
+        ("unexpected endpoint" in error || "not implemented" in error)
     return Problem(when {
         status in 300..399 -> "Redirect refused. Enter the final server address directly."
         status == 401 || status == 403 -> "Access denied ($status). Check your key and server permissions."
         status == 413 || ("context" in error && ("length" in error || "limit" in error || "window" in error)) ->
             "Context limit reached. Start a new chat or edit a branch. History is intact."
-        status == 404 || status == 405 || "unexpected endpoint" in error || "not implemented" in error ->
+        missing ->
             "This route is unavailable. Check the base path and protocol."
         status == 429 -> "Server rate limit reached. Wait before trying again."
         "out of memory" in error -> "The server ran out of memory. Try again later."
@@ -56,7 +58,7 @@ fun apiError(status: Int, json: JSONObject? = null): Problem {
         status >= 500 -> "Server error ($status). Check service availability."
         status >= 400 -> "Request rejected ($status). Check the model, protocol and optional controls."
         else -> "The server reported an error instead of a reply. Check the route and controls."
-    })
+    }, missingRoute = missing)
 }
 
 class Destination private constructor(val url: HttpUrl, private val lan: Boolean) {
@@ -69,7 +71,7 @@ class Destination private constructor(val url: HttpUrl, private val lan: Boolean
             host.endsWith(".home.arpa") || ('.' !in host && ':' !in host)
     }
     fun route(path: String): HttpUrl {
-        requireSafe(path.matches(Regex("[a-z]+(/[a-z]+)*")), "Invalid API route.")
+        requireSafe(path == "openapi.json" || path.matches(Regex("[a-z]+(/[a-z]+)*")), "Invalid API route.")
         return url.newBuilder().addPathSegments(path).build().also(::verify)
     }
 
@@ -190,17 +192,7 @@ class Transport(
     suspend fun models(profile: Profile, key: String? = null): List<ModelInfo> {
         val dest = Destination.parse(profile.base, profile.trusted)
         return exchange(dest, profile.credential, dest.route("models"), suppliedKey = key) { response ->
-            val json = response.json(2_000_000)
-            val old = profile.catalog.associateBy { it.id }
-            val models = json.optJSONArray("data").objects()
-                .map(ModelInfo::discover)
-                .filter { it.id.isNotBlank() && it.id.length <= 384 && it.id.none(Char::isISOControl) }
-                .distinctBy { it.id }
-                .map { it.copy(observed = old[it.id]?.observed.orEmpty()) }
-            requireSafe(models.isNotEmpty(), "No model IDs returned. Enter an ID manually.")
-            requireSafe(models.size <= 2000 && models.sumOf { it.json().toString().toByteArray().size } < 1_100_000,
-                "Model catalog too large. Enter an ID manually.")
-            models
+            readModels(response.json(2_000_000), profile)
         }
     }
 

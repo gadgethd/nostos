@@ -41,8 +41,9 @@ def verify(tag, directory):
     check("package: name='dev.nostos'" in badging and f"versionName='{tag[1:]}'" in badging,
           "Incorrect package or version")
     check("sdkVersion:'31'" in badging and "targetSdkVersion:'37'" in badging, "Unexpected Android API range")
-    if tag == "v0.1.0":
-        check("versionCode='1'" in badging, "Unexpected initial version code")
+    codes = {"v0.1.0": 1, "v0.1.1": 2}
+    if tag in codes:
+        check(f"versionCode='{codes[tag]}'" in badging, "Unexpected version code")
     check("application-debuggable" not in badging, "A debug package cannot be released")
     check(set(re.findall(r"^uses-permission[^:]*: name='([^']+)'", badging, flags=re.M)) == PERMISSIONS,
           "Permission list changed. Review before shipping.")

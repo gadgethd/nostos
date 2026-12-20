@@ -42,17 +42,17 @@ import dev.nostos.voice.speakable
 import kotlin.math.*
 
 @Composable
-private fun ServicePicker(label: String, providers: List<Profile>, selected: String, change: (String) -> Unit) {
+private fun ServicePicker(label: String, providers: List<Profile>, selected: String, hideHost: Boolean, change: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val chosen = providers.find { it.id == selected }
     Panel {
-        Line(Icons.Rounded.Dns, label, chosen?.let { "${it.name} · ${it.base}" } ?: "Choose an endpoint") { open = true }
+        Line(Icons.Rounded.Dns, label, chosen?.let { if (hideHost) it.name else "${it.name} · ${it.base}" } ?: "Choose an endpoint") { open = true }
     }
     if (open) Sheet(label, { open = false }) {
         Panel {
             providers.forEach { p ->
                 Line(if (p.id == selected) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
-                    p.name, p.base, end = {}) { change(p.id); open = false }
+                    p.name, if (hideHost) "" else p.base, end = {}) { change(p.id); open = false }
             }
         }
     }
@@ -63,6 +63,12 @@ fun VoiceSetup(w: Workspace) {
     var v by remember { mutableStateOf(w.initialVoiceForm()) }
     val profiles = w.profiles
     val rt = v.mode == VoiceMode.Realtime
+    val primary = w.voiceDefault
+    val realtime = profiles.find { it.id == v.realtime }
+    val transcription = profiles.find { it.id == v.stt }
+    val speech = profiles.find { it.id == v.tts }
+    val input = if (v.chatAudio) Service.ChatAudio else Service.Transcription
+    val hideHost = w.prefs.hideHosts
     val valid = if (rt) profiles.any { it.id == v.realtime } && v.realtimeModel.isNotBlank()
         else v.hasSpeechModel && profiles.any { it.id == v.stt } && profiles.any { it.id == v.tts } && (!v.chatAudio || v.sttModel.isNotBlank())
     fun save() {
@@ -76,25 +82,43 @@ fun VoiceSetup(w: Workspace) {
         Hint(if (rt) "A compatible Realtime WebSocket server handles the whole call. Each session starts fresh. The mic opens only after the server confirms PCM audio."
             else "Audio goes to transcription. Text goes to your selected chat model and its enabled tools. The reply goes to speech synthesis.",
             icon = Icons.Rounded.GraphicEq)
+        if (primary != null && (if (rt) v.realtime != primary.id else v.stt != primary.id || v.tts != primary.id)) {
+            Panel {
+                Line(Icons.Rounded.Dns, "Use chat server", primary.display(hideHost)) {
+                    v = v.suggest(primary, replace = true)
+                }
+            }
+        }
         if (profiles.isEmpty()) {
             Text("Add a server before setting up voice.")
         } else if (rt) {
-            ServicePicker("Realtime server", profiles, v.realtime) { v = v.selectRealtime(it) }
-            Field("Realtime model ID", v.realtimeModel) { v = v.copy(realtimeModel = it.take(384)) }
-            Field("Voice (optional)", v.realtimeVoice) { v = v.copy(realtimeVoice = it.take(120)) }
-            Field("Input transcription model (optional)", v.transcription, supporting = "Leave blank to skip requesting input transcripts.") {
+            ServicePicker("Realtime server", profiles, v.realtime, hideHost) { id ->
+                if (v.realtime != id) v = v.selectRealtime(id).copy(realtimeModel = profiles.first { it.id == id }.suggestion(Service.Realtime))
+            }
+            CatalogField(w, realtime, Service.Realtime, "Realtime model ID", v.realtimeModel) {
+                if (it != v.realtimeModel) v = v.copy(realtimeModel = it.take(384), realtimeVoice = "")
+            }
+            CatalogField(w, realtime, Service.Realtime, "Voice (optional)", v.realtimeVoice, voiceFor = v.realtimeModel) {
+                v = v.copy(realtimeVoice = it.take(120))
+            }
+            CatalogField(w, realtime, Service.Transcription, "Input transcription model (optional)", v.transcription,
+                supporting = "Leave blank to skip requesting input transcripts.") {
                 v = v.copy(transcription = it.take(384))
             }
             Text("Uses the server’s /realtime route over WSS, or WS for an approved LAN endpoint. Requires 24 kHz mono PCM16.",
                 color = colors.onSurfaceVariant, style = fonts.bodyMedium)
         } else {
             Section("1   Transcribe your voice")
-            ServicePicker("Transcription server", profiles, v.stt) { v = v.selectTranscription(it) }
+            ServicePicker("Transcription server", profiles, v.stt, hideHost) { id ->
+                if (v.stt != id) v = v.selectTranscription(id).copy(sttModel = profiles.first { it.id == id }.suggestion(input))
+            }
             Choices(listOf(false, true), v.chatAudio, { if (it) "Chat audio" else "Transcriptions" }) {
-                if (v.chatAudio != it) v = v.copy(chatAudio = it, sttModel = "", reviewTranscript = it)
+                if (v.chatAudio != it) v = v.copy(chatAudio = it, reviewTranscript = it,
+                    sttModel = transcription?.suggestion(if (it) Service.ChatAudio else Service.Transcription).orEmpty())
             }
             if (v.chatAudio) Hint("Sends a WAV to an audio-capable Chat Completions model for transcription. Its text goes to your chat as a user message. Check important requests before approving tools.")
-            Field("Transcription model", v.sttModel, hint = if (v.chatAudio) "Audio model ID" else "Server default",
+            CatalogField(w, transcription, input, "Transcription model", v.sttModel,
+                hint = if (v.chatAudio) "Audio model ID" else "Server default",
                 supporting = if (v.chatAudio) "Required. Use a model verified with input_audio." else "Optional if your server supplies a default.") {
                 v = v.copy(sttModel = it.take(384))
             }
@@ -108,7 +132,7 @@ fun VoiceSetup(w: Workspace) {
             Panel {
                 val target = w.chat?.takeUnless { it.realtime }
                 Line(Icons.Rounded.Forum, target?.model ?: "Select a text chat before calling",
-                    w.profile?.base.orEmpty())
+                    w.profile?.let { if (hideHost) it.name else it.base }.orEmpty())
                 if (target != null) {
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
                     Toggle("Pre-warm chat model", v.prewarms(target),
@@ -118,18 +142,19 @@ fun VoiceSetup(w: Workspace) {
                 }
             }
             Section("3   Speak the reply")
-            ServicePicker("Speech server", profiles, v.tts) {
-                v = v.selectSpeech(it)
+            ServicePicker("Speech server", profiles, v.tts, hideHost) { id ->
+                if (v.tts != id) v = v.selectSpeech(id).copy(ttsModel = profiles.first { it.id == id }.suggestion(Service.Speech))
             }
-            Field("Speech model", v.ttsModel, hint = "Synthesis model ID", supporting = "Sent as model on every speech request.") {
-                v = v.copy(ttsModel = it.take(384), defaultSpeech = false)
+            CatalogField(w, speech, Service.Speech, "Speech model", v.ttsModel, hint = "Synthesis model ID") {
+                if (v.ttsModel != it) v = v.copy(ttsModel = it.take(384), ttsVoice = "", defaultSpeech = false)
             }
             if (v.ttsModel.isBlank()) Panel {
                 Toggle("Use server default", v.defaultSpeech, "The server will choose the speech model.") {
                     v = v.copy(defaultSpeech = it)
                 }
             }
-            Field("Voice (optional)", v.ttsVoice, hint = "Server default") { v = v.copy(ttsVoice = it.take(120)) }
+            CatalogField(w, speech, Service.Speech, "Voice (optional)", v.ttsVoice, hint = "Server default",
+                voiceFor = v.ttsModel) { v = v.copy(ttsVoice = it.take(120)) }
             Choices(listOf(false, true), v.rawPcm, { if (it) "PCM · 24 kHz" else "WAV" }) { v = v.copy(rawPcm = it) }
             SpeechPreview(w, v)
         }
@@ -182,8 +207,10 @@ private fun SpeechPreview(w: Workspace, settings: VoiceSettings) {
         Spacer(Modifier.width(8.dp))
         Text(if (preview == null) "Preview speech" else "Stop preview")
     }
-    Text(message.ifEmpty { "Preview sends “Your voice is ready.” to the speech server. The microphone stays off." },
-        color = colors.onSurfaceVariant, style = fonts.bodySmall)
+    RevealResult(message) {
+        Text(message.ifEmpty { "Preview sends “Your voice is ready.” to the speech server. The microphone stays off." },
+            color = colors.onSurfaceVariant, style = fonts.bodySmall)
+    }
 }
 
 @Composable

@@ -48,6 +48,7 @@ class ConversationTest {
             set("Endpoint name","Harbour")
             set("Base URL",server.base())
             set("Model or agent ID","Orion")
+            text("Discover on save").performScrollTo().performClick()
             text("Save").performClick()
             await(hasText("Trusted LAN is off",substring = true))
             assertEquals(0,server.requestCount)

@@ -2,23 +2,15 @@ package dev.nostos.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ManageSearch
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nostos.*
 import dev.nostos.core.*
@@ -50,96 +42,178 @@ fun EndpointEditor(w: Workspace) {
     var clearKey by remember { mutableStateOf(false) }
     var service by remember { mutableStateOf(w.addingService || original != null && original.model.isEmpty()) }
     var error by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf<Job?>(null) }
     var models by remember { mutableStateOf(false) }
+    var report by remember { mutableStateOf(false) }
+    var saveAfterPick by remember { mutableStateOf(false) }
+    var voiceAfterSave by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf(false) }
     var advanced by remember { mutableStateOf(false) }
+    var checked by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
-    val changed = original != null && (p.base.trimEnd('/') != original.base.trimEnd('/') || p.protocol != original.protocol)
+    val shorthand = p.base.isNotBlank() && "://" !in p.base
+    val base = apiBase(p.base, p.trusted)
+    val changed = original != null && (base.trimEnd('/') != original.base.trimEnd('/') || p.protocol != original.protocol)
     val saved = !changed && original != null && original.credential.isNotEmpty()
-    val editing = !w.pendingEditor && !loading
-    fun activeKey(): String? = if (saved && !clearKey && key.isEmpty()) null else key.trim()
-    fun save() {
-        focus.clearFocus()
+    var automatic by remember(changed) { mutableStateOf(original == null || changed) }
+    val editing = !w.pendingEditor && loading == null
+    val fallback = remember { generateSequence(1) { it + 1 }.map { "Server $it" }.first { name ->
+        w.profiles.none { it.name.equals(name, true) }
+    } }
+    val input = p.copy(base = base, name = p.name.ifBlank { fallback })
+    fun activeKey(): String? = if (!changed && original != null && !clearKey && key.isBlank()) null else key.trim()
+    fun resetCatalog() {
+        checked = false
+        val prior = original?.takeIf { activeKey() == null }
+        p = p.copy(catalog = prior?.catalog.orEmpty(), directory = prior?.directory ?: Directory())
         error = ""
-        w.saveProfile(p, activeKey(), service) { error = it }
     }
-    fun discover() {
+    fun finish(endpoint: Profile, voice: Boolean) {
+        if (!service && endpoint.model.isBlank() && endpoint.catalog.isNotEmpty()) {
+            saveAfterPick = true
+            voiceAfterSave = voice
+            models = true
+            return
+        }
+        w.saveProfile(endpoint, activeKey(), service, voice) { error = it }
+    }
+    fun check(save: Boolean, voice: Boolean = false) {
         focus.clearFocus()
         error = ""
-        loading = true
-        scope.launch {
-            try {
-                val fetched = w.discover(p, activeKey())
-                p = p.copy(catalog = fetched)
-                models = true
-            } catch (e: Exception) { error = failure(e) }
-            finally { loading = false }
+        if (save && (!automatic || checked)) {
+            finish(input, voice)
+            return
         }
+        loading = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val fetched = w.discover(input, activeKey())
+                p = p.copy(catalog = fetched.catalog, directory = fetched.directory)
+                checked = true
+                if (save) finish(fetched, voice) else report = true
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                error = failure(e)
+            } finally { loading = null }
+        }
+        loading?.start()
     }
     PageForm(if (original == null) "Connect an endpoint" else "Edit endpoint", { if (!w.pendingEditor) w.back() }, extra = {
-        TextButton({ save() }, enabled = editing) { Text("Save") }
+        if (loading != null) TextButton({ loading?.cancel() }) { Text("Cancel") }
+        else TextButton({ check(true) }, enabled = editing) { Text("Save") }
     }) {
-        if (original == null) Text("Use an OpenAI-compatible server. You can add more later.", color = colors.onSurfaceVariant,
+        if (original == null) Text("One server can handle chat, transcription, speech and Realtime.", color = colors.onSurfaceVariant,
             style = fonts.bodyMedium)
-        Field("Endpoint name", p.name, hint = "Home server", enabled = editing) { p = p.copy(name = it.take(60)) }
-        Field("Base URL", p.base, hint = "https://ai.example/v1", keyboard = KeyboardType.Uri, enabled = editing,
-            supporting = "Include the API prefix. Routes are appended to this path.") {
+        Field("Endpoint name", p.name, hint = fallback, enabled = editing) { p = p.copy(name = it.take(60)) }
+        Field("Base URL", p.base, hint = "IP, host:port or https://ai.example/v1", keyboard = KeyboardType.Uri, enabled = editing,
+            supporting = if (shorthand) "Will use $base" else "A bare address uses HTTPS and /v1. Full URLs keep their exact prefix.") {
             p = p.withAddress(it)
-            if (key.isNotEmpty()) key = ""
+            key = ""
+            checked = false
             error = ""
         }
-        if (p.base.trim().startsWith("http:", true) || p.trusted) {
+        if (base.startsWith("http:", true) || p.trusted || shorthand && runCatching {
+                Destination.privateAddress(Destination.parse(base, false).url.host)
+            }.getOrDefault(false)) {
             Panel(color = colors.tertiaryContainer) {
-                Toggle("Trust this LAN endpoint", p.trusted, Destination.WARNING, editing) {
+                Toggle("Trust this LAN endpoint", p.trusted, (if (shorthand) "Use HTTP for this address. " else "") + Destination.WARNING, editing) {
+                    if (shorthand) {
+                        key = ""
+                        p = p.withAddress(p.base).copy(model = "")
+                        checked = false
+                    }
                     p = p.copy(trusted = it)
                     error = ""
                 }
             }
         }
-        LocalNetworkPermission(p.base, p.trusted)
+        LocalNetworkPermission(base, p.trusted)
         if (changed) Hint("A different address or protocol creates a separate profile. Check the model and enter a new key if needed.", warning = true)
         Field(if (saved) "Replace saved API key" else "API key (optional)", key, secret = true,
             enabled = editing && !clearKey, supporting = if (saved) "Leave blank to keep the saved key." else "Protected by Android Keystore.") {
             key = it
+            resetCatalog()
         }
-        if (saved) Panel { Toggle("Remove saved key", clearKey) { clearKey = it; key = "" } }
-        Panel { Toggle("Voice service only", service, "For a separate transcription, speech or Realtime server.", editing) { service = it } }
-        if (!service) {
-            Section("Text protocol")
-            Choices(Protocol.entries, p.protocol, { it.label }) { if (editing) p = p.copy(protocol = it) }
-            Field("Model or agent ID", p.model, enabled = editing, hint = "Enter manually or discover") { p = p.copy(model = it) }
-            OutlinedButton({ discover() }, enabled = editing, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Icon(Icons.AutoMirrored.Rounded.ManageSearch, null)
-                Spacer(Modifier.width(10.dp))
-                Text(if (loading) "Looking for models…" else "Discover models")
-            }
-            if (p.catalog.isNotEmpty()) {
-                Panel { Line(Icons.Rounded.GppGood, "Model information", "${p.catalog.size} saved · last discovery") { models = true } }
-            }
-            Panel {
-                Line(Icons.Rounded.Tune, "Request options", end = {
-                    Icon(if (advanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
-                }) { advanced = !advanced }
-                if (advanced) {
-                    Toggle("Stream replies", p.stream, "Turn off for JSON-only servers.") { p = p.copy(stream = it) }
-                    if (p.stream && p.protocol == Protocol.Chat)
-                        Toggle("Request usage", p.usage, "Adds stream_options.include_usage.") { p = p.copy(usage = it) }
+        if (saved) Panel { Toggle("Remove saved key", clearKey, enabled = editing) { clearKey = it; key = ""; resetCatalog() } }
+        Panel {
+            if (!checked) Toggle("Discover on save", automatic, "Read service and model lists from this address only.", editing) { automatic = it }
+            Line(Icons.AutoMirrored.Rounded.ManageSearch, when {
+                loading != null -> "Checking services…"
+                p.directory.checked -> "Services & models"
+                else -> "Discover services & models"
+            }, if (p.directory.checked) "${p.catalog.size} models · ${p.directory.voiceCount} voice IDs"
+                else "No prompts or recordings", editing, end = {
+                if (loading != null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Rounded.ChevronRight, null)
+            }) { if (p.directory.checked) report = true else check(false) }
+        }
+        if (error.isNotEmpty()) {
+            RevealResult(error) {
+                Column {
+                    Hint(error, error = true)
+                    if (automatic && !checked && (service || p.model.isNotBlank()))
+                        TextButton({ automatic = false; check(true) }, enabled = editing) { Text("Save without discovery") }
                 }
             }
         }
-        if (error.isNotEmpty()) Hint(error, error = true)
+        if (!service) {
+            Section("Text protocol")
+            Choices(Protocol.entries, p.protocol, { it.label }) { protocol ->
+                if (editing && protocol != p.protocol) {
+                    p = p.copy(protocol = protocol)
+                    if (original?.credential?.isNotEmpty() == true) {
+                        checked = false
+                        p = p.copy(catalog = emptyList(), directory = Directory())
+                    }
+                }
+            }
+            Field("Model or agent ID", p.model, enabled = editing, hint = "Choose on save or enter an ID",
+                trailing = {
+                    Glyph(Icons.AutoMirrored.Rounded.List, "Browse chat models", editing, colors.primary) {
+                        if (p.catalog.isEmpty()) check(false) else { saveAfterPick = false; models = true }
+                    }
+                }) { p = p.copy(model = it.take(384)) }
+            Panel {
+                Line(Icons.Rounded.Tune, "Request options", enabled = editing, end = {
+                    Icon(if (advanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                }) { advanced = !advanced }
+                if (advanced) {
+                    Toggle("Stream replies", p.stream, "Turn off for JSON-only servers.", editing) { p = p.copy(stream = it) }
+                    if (p.stream && p.protocol == Protocol.Chat)
+                        Toggle("Request usage", p.usage, "Adds stream_options.include_usage.", editing) { p = p.copy(usage = it) }
+                }
+            }
+        }
+        Panel { Toggle("Voice service only", service, "For a separate transcription, speech or Realtime server.", editing) { service = it } }
         Primary(if (service) "Save service" else if (original == null || changed) "Save & start chat" else "Save endpoint",
-            Icons.Rounded.Check, editing, w.pendingEditor) { save() }
+            Icons.Rounded.Check, editing, w.pendingEditor) { check(true) }
+        if (!service && !w.addingService) OutlinedButton({ check(true, true) }, enabled = editing,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Save & set up voice") }
         if (original != null) {
-            TextButton({ remove = true }, modifier = Modifier.fillMaxWidth()) { Text("Remove endpoint", color = colors.error) }
+            TextButton({ remove = true }, enabled = editing, modifier = Modifier.fillMaxWidth()) { Text("Remove endpoint", color = colors.error) }
         }
     }
-    if (models) ModelList(p, close = { models = false }) {
+    if (report) Sheet("Services & models", { report = false }) {
+        Text(input.display(w.prefs.hideHosts) + " · ${p.catalog.size} models", style = fonts.bodyMedium, color = colors.onSurfaceVariant)
+        if (!service && p.catalog.isNotEmpty()) {
+            Primary("Choose a chat model", Icons.AutoMirrored.Rounded.List) {
+                report = false
+                saveAfterPick = false
+                models = true
+            }
+        }
+        ServiceReport(p)
+        if (!service && !w.addingService) OutlinedButton({ report = false; check(true, true) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text("Save & set up voice") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton({ report = false; check(false) }) { Text("Refresh") }
+            TextButton({ report = false }) { Text("Done") }
+        }
+    }
+    if (models) ModelList(input, close = { models = false }, hideHost = w.prefs.hideHosts) {
         p = p.copy(model = it)
         models = false
+        if (saveAfterPick) finish(input.copy(model = it), voiceAfterSave)
     }
     if (remove && original != null) Confirm("Remove endpoint?", "The saved API key will be deleted. Remove its conversations first.",
         "Remove", { remove = false }, danger = true) {
@@ -149,42 +223,13 @@ fun EndpointEditor(w: Workspace) {
 }
 
 @Composable
-fun ModelList(p: Profile, close: () -> Unit, pick: (String) -> Unit) {
-    var filter by remember { mutableStateOf("") }
-    var detail by remember { mutableStateOf<ModelInfo?>(null) }
-    Sheet("Choose a model", close) {
-        Text(p.display(), color = colors.onSurfaceVariant, style = fonts.bodyMedium)
-        Field("Search models", filter) { filter = it }
-        val found = remember(filter, p.catalog) { p.catalog.filter { it.id.contains(filter.trim(), ignoreCase = true) } }
-        if (found.isEmpty()) Text("No matching models", style = fonts.bodyMedium)
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp).background(colors.surfaceContainerLowest, panelRound)) {
-            items(found, key = { it.id }) { m ->
-                val summary = buildList {
-                    if (m.loaded == true) add("Loaded")
-                    if (m.loaded == false) add("Not loaded")
-                    m.context?.let { add(if (it > 4000) "${it / 1024}K context" else "$it context") }
-                    if (m.image == true) add("Vision")
-                    if (m.audio == true) add("Audio input")
-                    if (m.reasoning == true) add("Reasoning")
-                }
-                Line(if (m.id == p.model) Icons.Rounded.CheckCircle else null, m.id, summary.joinToString(" · "), end = {
-                    Glyph(Icons.Rounded.Info, "Details for ${m.id}", tint = colors.onSurfaceVariant) { detail = m }
-                }) { pick(m.id) }
-            }
-        }
-        Text("The server reports these capabilities. A model listing alone doesn’t verify them.",
-            style = fonts.bodySmall, color = colors.onSurfaceVariant)
-    }
-    detail?.let { ModelDetails(it) { detail = null } }
-}
-
-@Composable
 fun ModelDetails(info: ModelInfo, close: () -> Unit) {
     fun flag(value: Boolean?) = when (value) { true -> "Yes"; false -> "No"; null -> "Unknown" }
     AlertDialog(onDismissRequest = close, title = { Text("Model details") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Text(info.id, style = fonts.titleMedium)
             Section("Reported by server")
+            if (info.services.isNotEmpty()) Text(info.services.joinToString(" · ") { it.label })
             listOf("Vision" to info.image, "Audio input" to info.audio, "Reasoning" to info.reasoning,
                 "Function calling" to info.tools, "Loaded" to info.loaded).forEach { (label, value) ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -211,7 +256,7 @@ fun ModelPicker(w: Workspace, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val current = chosen
     if (list && current != null) {
-        ModelList(current.copy(model = manual), { list = false }) { manual = it; list = false }
+        ModelList(current, { list = false }, current = manual, hideHost = w.prefs.hideHosts) { manual = it; list = false }
         return
     }
     Sheet("Model & endpoint", close) {
@@ -233,11 +278,10 @@ fun ModelPicker(w: Workspace, close: () -> Unit) {
                     error = ""
                     scope.launch {
                         try {
-                            val items = w.discover(current, null)
-                            w.refreshModels(current, items)
-                            chosen = current.copy(catalog = items)
+                            chosen = w.refreshServices(current)
                             list = true
-                        } catch (e: Exception) { error = failure(e) }
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { error = failure(e) }
                         finally { loading = false }
                     }
                 }

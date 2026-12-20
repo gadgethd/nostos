@@ -55,9 +55,24 @@ async def models(_):
     event("catalog")
     return web.json_response({"data": [
         {"id": "Orion", "context_window": 32768, "reasoning": True,
+         "supported_endpoints": ["/v1/chat/completions", "/v1/responses"],
          "capabilities": {"vision": True, "tools": True, "audio": False}, "gateway": {"loaded": True}},
-        {"id": "Cirrus", "context_window": 65536, "capabilities": {"vision": False, "tools": True}},
+        {"id": "Cirrus", "mode": "chat", "context_window": 65536, "capabilities": {"vision": False, "tools": True}},
     ]})
+
+
+DIRECTORY = {
+    "/audio/transcriptions/models": {"data": [{"id": "Listen"}]},
+    "/audio/speech/models": {"models": ["Synth", "Sonata"]},
+    "/audio/voices": {"voices": ["Cove", "Bay"]},
+    "/realtime/models": {"data": [{"id": "Call", "voices": ["Lark", "Wren"]}]},
+}
+
+
+async def metadata(request):
+    key = request.path[len(PREFIX):]
+    event("directory" + key)
+    return web.json_response(DIRECTORY[key])
 
 
 async def inference(request):
@@ -301,6 +316,8 @@ async def realtime(request):
 def application():
     app = web.Application(client_max_size=24_000_000)
     app.router.add_get(PREFIX + "/models", models)
+    for path in DIRECTORY:
+        app.router.add_get(PREFIX + path, metadata)
     app.router.add_post(PREFIX + "/chat/completions", inference)
     app.router.add_post(PREFIX + "/responses", inference)
     app.router.add_post(PREFIX + "/audio/transcriptions", stt)

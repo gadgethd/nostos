@@ -38,7 +38,7 @@ class McpClient(private val transport: Transport) {
 
         suspend fun start() {
             val result = rpc("initialize", obj("protocolVersion" to "2025-06-18",
-                "capabilities" to obj(), "clientInfo" to obj("name" to "Nostos", "version" to "0.1.0")))
+                "capabilities" to obj(), "clientInfo" to obj("name" to "Nostos", "version" to dev.nostos.BuildConfig.VERSION_NAME)))
             version = result.str("protocolVersion")
             requireSafe(version in listOf("2025-03-26", "2025-06-18", "2025-11-25") &&
                 result.optJSONObject("capabilities")?.has("tools") == true, "Incompatible MCP service or no tools capability.")

@@ -16,9 +16,11 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 | --- | --- |
 | [Release](../tools/test_publish.py) | Simulated draft verification, public and private repositories, changed tags, switched visibility and replaced uploads |
 | [Wire](../app/src/test/java/dev/nostos/WireTest.kt) | Prefixed addresses, destination changes, fragmented UTF-8 and multi-line SSE, overlapping tool calls, structured options, reasoning, usage and malformed responses |
+| [Discovery](../app/src/test/java/dev/nostos/DiscoveryTest.kt) | Same-base lookup, service metadata and OpenAPI, address shorthand, hidden models, credential isolation, malformed and repeated catalogs, cancellation and old profiles |
 | [Engine](../app/src/test/java/dev/nostos/EngineTest.kt) | Native continuations, call IDs, cancellation, redirect refusal, denied calls, interrupted audio context and replay prevention |
 | [Tools](../app/src/test/java/dev/nostos/ToolTest.kt) | Strict arguments, local panels, MCP negotiation, schema changes, cancellation after dispatch and duplicate suppression |
 | [Voice](../app/src/test/java/dev/nostos/VoiceTest.kt) | Session negotiation, reconnection, playback truncation, noise, focus, transcript review, model-specific pre-warming, stalled and rejected wake-up requests, mute, barge-in, split services and an approved calculation |
+| [Server setup](../app/src/androidTest/java/dev/nostos/ServiceSetupTest.kt) | One address for every voice role, cached model and voice pickers, separate service refresh and unchanged saved choices |
 | [Android](../app/src/androidTest/java/dev/nostos) | Keystore isolation, migrations, pending message recovery, picker access, image sanitization, local-only navigation, HTTP policy, offline search, branching, separate voice service, persistence of pre-warm settings and assistant isolation |
 
 ## Exact signed APK
@@ -37,11 +39,11 @@ python3 -u tools/fixture.py
 In another terminal, verify the artifact and run the [black-box check](../tools/device_smoke.py).
 
 ```sh
-python3 tools/verify_apk.py v0.1.0
-python3 tools/device_smoke.py dist/Nostos-v0.1.0.apk
+python3 tools/verify_apk.py v0.1.1
+python3 tools/device_smoke.py dist/Nostos-v0.1.1.apk
 ```
 
-This installs the APK, verifies a rejected HTTP profile, approves that exact destination, checks a streamed reply and usage, approves the calculator, opens an assistant panel and verifies draft isolation. It removes its port mapping, force-stops the app, relaunches offline and reopens the saved conversation. It refuses to overwrite an installation or operate on a physical device. The test app and its synthetic history remain available for inspection.
+This installs the APK, verifies a rejected HTTP profile, approves that exact destination and chooses chat, transcription and speech settings from a single server. It checks a streamed reply and usage, approves the calculator, opens an assistant panel and verifies draft isolation. It removes its port mapping, force-stops the app, relaunches offline, reopens the saved conversation and verifies cached Realtime and speech choices. It refuses to overwrite an installation or operate on a physical device. The test app and its synthetic history remain available for inspection.
 
 ## Interactive checks
 
@@ -51,6 +53,13 @@ Run `adb reverse tcp:8765 tcp:8765` with the fixture still running. Use the exis
 - Send `malformed`, `empty`, `auth` and `context-limit` individually. Inspect the error and retained history. Interrupt a stream by stopping the fixture. Restart it and send a fresh turn. There should be no automatic replay.
 - Test the system assistant picker, launch gesture, **+** menu and dismiss button. Try typing with a large font and the keyboard visible. An existing draft should survive a separate assistant invocation.
 - Check a wide layout, dark theme, a larger font scale and the order of accessible labels. Verify the destination is still visible before sending.
+
+### Service discovery and upgrades
+
+1. In the editor, enter a host and optional port with no scheme. Check the expanded HTTPS URL. A bare address adds `/v1`, while the example fixture needs its explicit `/demo/v1` prefix. No requests should appear while typing.
+2. Choose **Discover services & models** and check the five API routes. Try **Save & set up voice**. Select `Orion`. The only reported transcription model is `Listen`. Pick `Sonata` and `Cove` for speech, then check `Call` and `Wren` in Realtime. All use the same profile.
+3. Preview speech with the fixture available. Check that the synthesis model becomes **Used here** and remains available after a refresh. Stop the fixture. Open each picker offline and check that a failed refresh leaves previous choices intact.
+4. For an upgrade, install the published v0.1.0 APK on a separate test emulator. Save a conversation, a draft, voice IDs and the pre-warm toggle. Install v0.1.1 over it with `adb install -r`. Check the original settings offline before refreshing and verify the selection after a fresh lookup.
 
 ### Turn-based voice
 
@@ -70,6 +79,6 @@ Remove the test mapping with `adb reverse --remove tcp:8765` and stop the fixtur
 
 ## Release coverage
 
-The v0.1.0 checks include six release tests, 40 JVM tests and seven instrumentation tests on each of API 31, 35 and 37. The signed package was also installed separately for the black-box checks. The network permission on API 37 was tested on a LAN in addition to the loopback tests. See [gateway and fixture results](capabilities.md) for the distinction between actual inference and scripted peer events.
+The v0.1.1 checks include six release tests, 54 JVM tests and ten instrumentation tests on each of API 31, 35 and 37. The signed package was also installed separately for the black-box checks. The network permission on API 37 was tested on a LAN in addition to the loopback tests. See [gateway and fixture results](capabilities.md) for the distinction between actual inference and scripted peer events.
 
 A test emulator cannot establish physical microphone quality, echo cancellation, Bluetooth routing, hardware shortcuts, GrapheneOS behavior or accessibility with a real screen reader. Those remain handset checks. Fixture response times measure the harness and client, including any manual approval.

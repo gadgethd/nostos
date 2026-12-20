@@ -33,6 +33,7 @@ data class VoiceConfig(
 interface VoiceJournal {
     fun write(message: Message)
     suspend fun generate(text: String): Message
+    fun used(server: Profile, service: Service, model: String, voice: String = "") {}
 }
 
 /** Public entry points and message reduction run on the caller's main dispatcher. */
@@ -313,6 +314,7 @@ class VoiceSession(
                     withContext(Dispatchers.IO) { speech.transcribe(requireNotNull(config.stt), settings.sttModel, samples, settings.chatAudio) }
                 } finally { samples.fill(0) }
                 ensureActive()
+                journal.used(requireNotNull(config.stt), if (settings.chatAudio) Service.ChatAudio else Service.Transcription, settings.sttModel)
                 val confirmed = reviewed(text)
                 ensureActive()
                 stopPrewarm()
@@ -346,6 +348,8 @@ class VoiceSession(
     }.also { playback = it }
 
     private fun complete() {
+        if (rtMode) journal.used(config.profile, Service.Realtime, settings.realtimeModel, settings.realtimeVoice)
+        else journal.used(requireNotNull(config.tts), Service.Speech, settings.ttsModel, settings.ttsVoice)
         output?.let { m -> journal.write(m.copy(status = Status.Complete,
             note = if (m.text.isBlank()) "Spoken reply · no transcript provided" else "")) }
         output = null
