@@ -30,7 +30,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             NostosTheme(state.prefs) {
                 SideEffect {
-                    if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!state.prefs.hidePreviews)
+                    val privacy = state.prefs.hidePreviews || state.chat?.temporary == true
+                    if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!privacy)
+                    else {
+                        val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+                        if (privacy) window.addFlags(flag) else window.clearFlags(flag)
+                    }
                 }
                 Root(state)
             }
@@ -67,7 +72,7 @@ private fun Root(w: Workspace) {
         else if (w.startupError.isNotEmpty()) Hint(w.startupError, error = true)
         else key(w.page) {
             when (w.page) {
-                Page.Welcome -> Welcome(w)
+                Page.Welcome -> EndpointEditor(w)
                 Page.Editor -> EndpointEditor(w)
                 Page.Endpoints -> Endpoints(w)
                 Page.Settings -> Settings(w)
@@ -140,7 +145,9 @@ fun ApprovalDialog(w: Workspace) {
                     Text("A text excerpt and links stay in this chat. Links are never opened automatically.", style = fonts.bodyMedium)
                 } else {
                     if (remote != null) Hint("This will send the arguments below to $remote. This service may change data.", warning = true)
-                    Text(request.card.arguments, style = fonts.bodyMedium, fontFamily = FontFamily.Monospace)
+                    val summary = remember(request) { request.actionSummary() }
+                    Text(summary ?: request.card.arguments, style = fonts.bodyMedium,
+                        fontFamily = if (summary == null) FontFamily.Monospace else FontFamily.Default)
                 }
                 Text("The result goes back to ${if (w.voice.active) voiceDestination(w) else w.profile?.name.orEmpty()}.", style = fonts.bodySmall)
                 if (w.voice.approval.isNotEmpty()) Text(w.voice.approval, color = colors.primary, style = fonts.titleSmall)
@@ -148,3 +155,18 @@ fun ApprovalDialog(w: Workspace) {
         }, confirmButton = { Button({ finish(true) }) { Text("Allow once") } },
         dismissButton = { TextButton({ finish(false) }) { Text("Deny") } })
 }
+
+/** Local requests have already passed their typed validators. Keep external arguments verbatim. */
+private fun dev.nostos.tools.Approval.actionSummary(): String? = runCatching {
+    val args = org.json.JSONObject(card.arguments)
+    when (card.name) {
+        "calculator" -> {
+            val sign = mapOf("add" to "+", "subtract" to "−", "multiply" to "×", "divide" to "÷")
+                .getValue(args.getString("operation"))
+            "${args.get("a")} $sign ${args.get("b")}"
+        }
+        DeviceMcp.TIME -> "Share the current date, time and UTC offset from this phone."
+        DeviceMcp.SEARCH -> "Look for “${args.getString("query")}” in this chat’s saved excerpts."
+        else -> null
+    }
+}.getOrNull()

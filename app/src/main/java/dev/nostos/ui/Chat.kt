@@ -153,7 +153,7 @@ fun Thread(w: Workspace, compact: Boolean = false) {
     val scope = rememberCoroutineScope()
     var following by remember { mutableStateOf(true) }
     val last = messages.lastOrNull()
-    val newPanel = !compact && w.chat?.panel?.card?.let { it in last?.cards.orEmpty() } == true
+    val newPanel = w.chat?.panel?.card?.let { it in last?.cards.orEmpty() } == true
     LaunchedEffect(list) {
         snapshotFlow { list.isScrollInProgress to list.canScrollForward }.collect { (scrolling, ahead) ->
             if (scrolling || !ahead) following = !ahead
@@ -264,7 +264,7 @@ fun MessageView(w: Workspace, m: Message, compact: Boolean) {
                         textAlign = TextAlign.End, color = colors.onSurfaceVariant)
                 }
             }
-            if (!compact && w.chat?.panel?.card?.let { it in m.cards } == true) ActivePanel(w, inline = true)
+            if ((!compact || w.assistantTyping) && w.chat?.panel?.card?.let { it in m.cards } == true) ActivePanel(w, inline = true)
         }
     }
     if (menu) Sheet(if (mine) "Your message" else "Reply details", { menu = false }) {

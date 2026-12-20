@@ -395,11 +395,11 @@ class Workspace(
         profiles = profiles.map { if (it.id == fresh.id) fresh else it }
         write { db.save(fresh) }
     }
-    fun saveVoice(p: Profile, voice: VoiceSettings) {
+    fun saveVoice(p: Profile, voice: VoiceSettings, model: String = p.model) {
         val owner = profiles.find { it.id == p.id } ?: return
-        val result = owner.withVoice(voice)
+        val result = owner.copy(model = model).withVoice(voice)
         updateCatalog(result.copy(settings = result.settings.copy(checks = result.currentChecks(profiles))))
-        if (profile?.id == p.id) this.voice = VoiceUi(handsFree = voice.handsFree)
+        if (profile?.id == p.id && !this.voice.active) this.voice = VoiceUi(handsFree = voice.handsFree)
     }
     fun tools(p: Profile, policy: ToolPolicy) {
         val owner = profiles.find { it.id == p.id } ?: return
@@ -962,6 +962,10 @@ class Workspace(
     fun reviewTranscript(text: String?) { session?.reviewTranscript(text) }
     fun route(id: Int) { session?.selectRoute(id) }
     fun interruption() { session?.interrupt() }
+    fun toggleCaptions() {
+        val p = profile ?: return
+        updateCatalog(p.withVoice(voiceSettings.copy(showTranscript = !voiceSettings.showTranscript)))
+    }
     fun toggleHands() {
         if (voice.active) return
         val p = profile ?: return
@@ -1017,6 +1021,18 @@ class Workspace(
         selected?.let { newChat(it) }
         voice = VoiceUi(handsFree = voiceSettings.handsFree)
         listenOnEntry = fromShortcut && voiceSettings.handsFree && voiceReady()
+    }
+
+    fun expandAssistant(open: () -> Unit) {
+        val previous = returnPoint
+        val old = previous?.chat
+        if (old?.temporary == true && (old.attachment != null || old.panel != null ||
+                old.draft.isNotEmpty() || previous.messages.isNotEmpty())) {
+            pauseAudio()
+            confirm("End the previous temporary chat?",
+                "Opening this conversation in Nostos will discard the temporary chat you left in the app. Cancel to keep it.",
+                "End and open", open)
+        } else open()
     }
 
     fun closeAssistant(expand: Boolean) {

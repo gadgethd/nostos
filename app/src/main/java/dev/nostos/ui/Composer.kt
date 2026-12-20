@@ -127,10 +127,10 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
     BackHandler(quick) { quick = false }
     LaunchedEffect(w.wantKeyboard, picker, dictation.active) {
         if (w.wantKeyboard && !picker && !dictation.active) {
-            w.wantKeyboard = false
             withFrameNanos {}
             focus.requestFocus()
             keyboard?.show()
+            w.wantKeyboard = false
         }
     }
     LaunchedEffect(ime) {

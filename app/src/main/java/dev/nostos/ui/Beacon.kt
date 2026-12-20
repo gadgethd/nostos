@@ -48,14 +48,6 @@ fun Mark(size: Dp = 36.dp) {
 }
 
 @Composable
-fun Wordmark() {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Mark(35.dp)
-        Text("Nostos", style = fonts.headlineMedium, fontSize = 27.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
 private fun motionAllowed(): Boolean {
     val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(PowerManager::class.java) }

@@ -35,7 +35,7 @@ class AssistantActivity : ComponentActivity() {
                     if (state.ready && state.startupError.isEmpty()) state.beginAssistant(fromShortcut)
                 }
                 BackHandler { close(false) }
-                AssistantOverlay(state, onClose = { close(false) }, expand = { close(true, it) })
+                AssistantOverlay(state, onClose = { close(false) }, expand = { settings -> state.expandAssistant { close(true, settings) } })
             }
         }
     }
@@ -56,7 +56,8 @@ class AssistantActivity : ComponentActivity() {
         closed = true
         state.closeAssistant(full)
         if (full) {
-            if (setupVoice) state.navigate(Page.VoiceSetup)
+            if (setupVoice && state.voice.failure != null) state.checkFailure()
+            else if (setupVoice) state.navigate(Page.VoiceSetup)
             startActivity(Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }
