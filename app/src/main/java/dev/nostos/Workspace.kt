@@ -1,6 +1,7 @@
 package dev.nostos
 
 import android.app.Application
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.compose.runtime.*
 import dev.nostos.core.*
@@ -8,6 +9,7 @@ import dev.nostos.data.*
 import dev.nostos.net.*
 import dev.nostos.tools.*
 import dev.nostos.voice.*
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -18,21 +20,31 @@ open class Nostos : Application() {
 }
 
 enum class Page { Welcome, Chat, History, Settings, Endpoints, Editor, Voice, VoiceSetup, Tools, Assistant }
+enum class Section { Overview, Appearance, Chat, Privacy, About }
 data class Consent(val request: Approval, val decision: CompletableDeferred<Boolean>)
+class Confirmation(val title: String, val details: String, val action: String, val accept: () -> Unit)
 
 /** One foreground conversation at a time. All durable state goes through one ordered writer. */
 @Stable
-class Workspace(private val app: Application, private val db: History = History(app)) {
+class Workspace(
+    private val app: Application,
+    private val db: History = History(app),
+    private val deviceFactory: () -> VoiceDevice = { AudioDevice(app) },
+) {
     private val vault = Vault(app)
-    private val transport = Transport(access = { destination ->
-        val granted = android.content.pm.PackageManager.PERMISSION_GRANTED
+    private fun checkAccess(destination: Destination) {
+        val granted = PackageManager.PERMISSION_GRANTED
         requireSafe(app.checkSelfPermission(android.Manifest.permission.INTERNET) == granted,
             "Network access is off. Check this app’s Android permissions.")
         if (android.os.Build.VERSION.SDK_INT >= 37 && destination.localNetwork) {
             requireSafe(app.checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK) == granted,
-                "Local network access is off. Enable it in Nostos settings or the endpoint editor.")
+                "Local network access is off. Enable it in Nostos settings or the server editor.")
         }
-    }, vault = vault::get)
+    }
+    private val transport = Transport(::checkAccess, vault::get)
+    private fun previewTransport(keys: KeyEdits) = if (keys.dirty) Transport(::checkAccess) { base, ref ->
+        keys.get(base, ref, vault)
+    } else transport
     private val mcp = McpClient(transport)
     private val engine = ChatEngine(transport)
     private val dbThread = Dispatchers.IO.limitedParallelism(1)
@@ -92,18 +104,51 @@ class Workspace(private val app: Application, private val db: History = History(
     private var returnFromEditor = Page.Chat
     private var returnFromProfiles = Page.Settings
     private var returnFromVoiceSetup = Page.Settings
-    private data class ReturnPoint(val page: Page, val chat: Chat?, val messages: List<Message>, val voice: VoiceUi)
+    private var returnFromTools = Page.Settings
+    private data class ReturnPoint(
+        val page: Page, val chat: Chat?, val messages: List<Message>, val voice: VoiceUi,
+        val claims: MutableSet<String>, val prompt: Confirmation?
+    )
     private var returnPoint: ReturnPoint? = null
     private var beforeAddingService: VoiceSettings? = null
     val addingService get() = returnFromEditor == Page.VoiceSetup && editing == null
     fun rememberVoiceForm(value: VoiceSettings) { beforeAddingService = value }
-    val voiceDefault get() = profile?.takeUnless { chat?.realtime == true } ?: selected ?: profiles.singleOrNull()
-    fun initialVoiceForm(): VoiceSettings = beforeAddingService ?: voiceDefault?.let { prefs.voice.suggest(it) } ?: prefs.voice
+    private var targetId by mutableStateOf("")
+    val target get() = profiles.find { it.id == targetId } ?: selected ?: profile ?: profiles.singleOrNull()
+    val voiceDefault get() = target
+    val voiceSettings get() = (profile ?: selected)?.settings?.voice ?: VoiceSettings()
+    fun initialVoiceForm() = beforeAddingService ?: voiceDefault?.settings?.voice ?: VoiceSettings()
     private var activeEditorId = ""
     val profile get() = profiles.find { it.id == chat?.profileId }
-    val selected get() = profiles.find { it.id == prefs.selected && it.model.isNotBlank() }
-    val busy get() = sending || voice.active || switching || attachmentLoading
-    val canSend get() = !busy && chat?.let { !it.archived && !it.realtime && (it.draft.isNotBlank() || it.attachment != null) } == true
+    val selected get() = profiles.find { it.id == prefs.selected }
+    val policy get() = profile?.settings?.tools ?: ToolPolicy()
+    val busy get() = sending || voice.active || switching || attachmentLoading || dictation.active || playing.isNotBlank()
+    val canSend get() = !busy && profile != null && chat?.let {
+        !it.archived && it.model.isNotBlank() && (it.draft.isNotBlank() || it.attachment != null)
+    } == true
+    var confirmation by mutableStateOf<Confirmation?>(null)
+        private set
+    var setupOffer by mutableStateOf(false)
+        private set
+    var editorRole by mutableStateOf<Service?>(null)
+        private set
+    var section by mutableStateOf(Section.Overview)
+    var wantKeyboard by mutableStateOf(false)
+    var introPlayed = false
+    var recordings by mutableStateOf(emptyList<Recording>())
+        private set
+    val audioBytes get() = recordings.sumOf { it.bytes }
+    val audioLimit get() = prefs.audioLimitMiB.toLong() * 1024 * 1024
+    var playing by mutableStateOf("")
+        private set
+    private var playback: Job? = null
+    private var claims: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    val dictation = Dictation(app, scope, transport, deviceFactory) { id, text ->
+        chat?.takeIf { it.id == id }?.let {
+            draft(if (it.draft.isBlank()) text else it.draft.trimEnd() + " " + text)
+            wantKeyboard = true
+        }
+    }
 
     init {
         scope.launch {
@@ -112,15 +157,18 @@ class Workspace(private val app: Application, private val db: History = History(
                     db.recover()
                     val preferences = db.preferences()
                     val endpoints = db.profiles()
+                    db.audio.recover(preferences.audioLimitMiB.toLong() * 1024 * 1024)
+                    val clips = db.audio.entries()
                     val last = db.chat(preferences.lastChat)?.takeIf { c -> !c.archived && endpoints.any { it.id == c.profileId } }
                     val history = last?.let { db.messages(it.id) }.orEmpty()
                     val all = db.list()
                     withContext(Dispatchers.Main.immediate) {
                         prefs = preferences
                         profiles = endpoints
-                        chat = last
+                        chat = last?.writable()
                         messages = history
                         chats = all
+                        recordings = clips
                         page = if (prefs.welcomeDone || profiles.isNotEmpty()) Page.Chat else Page.Welcome
                         if (chat == null) selected?.let { newChat(it) }
                     }
@@ -132,196 +180,303 @@ class Workspace(private val app: Application, private val db: History = History(
         }
     }
 
+    /** v2 Realtime threads had no text model. Keep their owner and require confirmation on handoff. */
+    private fun Chat.writable(): Chat {
+        if (!realtime) return this
+        val old = profiles.find { it.id == profileId }
+        return copy(model = old?.model.orEmpty(), realtime = false, sourceProfile = "legacy-voice")
+    }
+
     private fun write(action: () -> Unit) {
         scope.launch(dbThread) {
             try { action() }
             catch (_: Exception) { withContext(Dispatchers.Main) { notify("Local save failed. Check available storage.") } }
         }
     }
+    private fun store(c: Chat) { if (!c.temporary) write { db.change(c) } }
     fun preferences(p: Preferences) {
         prefs = p
         write { db.preferences(p) }
     }
     private fun rememberChat() {
-        if (!inAssistant) preferences(prefs.copy(lastChat = chat?.id.orEmpty()))
+        if (!inAssistant) preferences(prefs.copy(lastChat = chat?.takeUnless { it.temporary }?.id.orEmpty()))
     }
     fun startOffline() {
         preferences(prefs.copy(welcomeDone = true))
         page = Page.Chat
     }
 
-    fun navigate(next: Page) {
-        if (voice.active && next != Page.Voice) endVoice()
-        if (next == Page.Endpoints) returnFromProfiles = page
-        if (next == Page.VoiceSetup) {
-            beforeAddingService = null
-            returnFromVoiceSetup = page
+    fun confirm(title: String, details: String, action: String, next: () -> Unit) {
+        confirmation = Confirmation(title, details, action, next)
+    }
+    fun decide(accept: Boolean) {
+        val prompt = confirmation ?: return
+        confirmation = null
+        if (accept) prompt.accept()
+    }
+
+    fun navigate(next: Page, owner: Profile? = null) {
+        if (next != Page.Voice) endVoice()
+        stopPlayback()
+        dictation.cancel()
+        dictation.dismissError()
+        wantKeyboard = false
+        when (next) {
+            Page.Settings -> { section = Section.Overview; targetId = owner?.id ?: selected?.id.orEmpty() }
+            Page.Endpoints -> returnFromProfiles = page
+            Page.Tools, Page.VoiceSetup -> {
+                targetId = (owner ?: if (page == Page.Settings) selected else profile ?: selected)?.id.orEmpty()
+                if (next == Page.Tools) returnFromTools = page
+                else {
+                    beforeAddingService = null
+                    returnFromVoiceSetup = page
+                }
+            }
+            Page.History -> search("", false)
+            Page.Voice -> {
+                if (chat == null && selected != null) newChat()
+                listenOnEntry = voiceSettings.handsFree && voiceReady() && !busy
+                voice = VoiceUi(handsFree = voiceSettings.handsFree)
+            }
+            else -> Unit
         }
-        if (next == Page.History) search("", false)
-        listenOnEntry = next == Page.Voice && prefs.voice.handsFree && voiceReady() && !busy
-        if (next == Page.Voice) voice = VoiceUi(handsFree = prefs.voice.handsFree)
         page = next
     }
     fun back() {
+        if (pendingEditor) return
+        dictation.cancel()
+        stopPlayback()
         when (page) {
             Page.Welcome, Page.Chat -> Unit
             Page.Editor -> { activeEditorId = ""; page = returnFromEditor }
             Page.Endpoints -> page = returnFromProfiles
-            Page.Voice -> { endVoice(); page = Page.Chat }
-            Page.VoiceSetup -> page = returnFromVoiceSetup
-            Page.Assistant, Page.Tools -> page = Page.Settings
-            Page.History, Page.Settings -> page = Page.Chat
+            Page.Voice -> type(false)
+            Page.VoiceSetup -> { beforeAddingService = null; page = returnFromVoiceSetup }
+            Page.Assistant -> { page = if (setupOffer) Page.Chat else Page.Settings; setupOffer = false }
+            Page.Tools -> page = returnFromTools
+            Page.Settings -> if (section == Section.Overview) page = Page.Chat else section = Section.Overview
+            Page.History -> page = Page.Chat
         }
     }
-    fun editProfile(p: Profile? = null) {
+    fun editProfile(p: Profile? = null, role: Service? = null) {
         returnFromEditor = page
         editing = p
+        editorRole = role
         activeEditorId = uid()
         page = Page.Editor
     }
 
-    suspend fun discover(p: Profile, newKey: String?): Profile {
-        val dest = Destination.parse(p.base, p.trusted)
-        val saved = profiles.firstOrNull {
-            it.id == p.id && it.base == dest.base && it.protocol == p.protocol &&
-                (newKey == null || it.credential.isEmpty() && newKey.isEmpty())
-        }
-        val input = p.copy(base = dest.base, credential = saved?.credential.orEmpty(),
-            catalog = saved?.catalog.orEmpty(), directory = saved?.directory ?: Directory())
-        return withContext(Dispatchers.IO) { transport.discover(input, newKey) }
+    fun prepare(input: Profile, keys: KeyEdits) = keys.prepare(input, profiles.find { it.id == input.id })
+
+    suspend fun discover(input: Profile, keys: KeyEdits = KeyEdits()): Profile {
+        val p = prepare(input, keys)
+        return withContext(Dispatchers.IO) { previewTransport(keys).discover(p) }
     }
 
-    suspend fun refreshServices(p: Profile): Profile {
-        val fetched = discover(p, null)
-        val current = profiles.firstOrNull { it.id == p.id && it.base == p.base &&
-            it.credential == p.credential && it.gatewayCatalogs == p.gatewayCatalogs }
-            ?: throw Problem("The endpoint changed. Reopen it to refresh.")
-        val result = current.copy(catalog = fetched.catalog, directory = fetched.directory)
-        val fresh = if (current == p) result else result.retainUsage(current)
-        updateCatalog(fresh)
-        return fresh
+    suspend fun checkService(input: Profile, role: Service, keys: KeyEdits = KeyEdits()): Check {
+        val p = prepare(input, keys)
+        return ServiceChecks(previewTransport(keys)).check(p, profiles, role)
     }
-    fun saveProfile(input: Profile, newKey: String?, asService: Boolean, setupVoice: Boolean = false, error: (String) -> Unit) {
+
+    fun addCheck(p: Profile, check: Check): Profile {
+        val recent = (p.settings.checks.filterNot { it.service == check.service } + check)
+        return p.copy(settings = p.settings.copy(checks = recent))
+    }
+    fun recordCheck(id: String, check: Check) {
+        val p = profiles.find { it.id == id } ?: return
+        val fresh = addCheck(p, check)
+        if (check in fresh.currentChecks(profiles)) updateCatalog(fresh)
+    }
+    suspend fun refreshServices(p: Profile): Profile {
+        val fetched = discover(p)
+        val current = profiles.firstOrNull { it.id == p.id && it.binding(Service.Models) == p.binding(Service.Models) }
+            ?: throw Problem("The server changed. Reopen it to refresh.")
+        val result = current.copy(catalog = fetched.catalog, directory = fetched.directory).retainUsage(current)
+        updateCatalog(result)
+        return result
+    }
+
+    fun saveProfile(input: Profile, keys: KeyEdits, asService: Boolean, error: (String) -> Unit) {
         if (pendingEditor || busy) return
         val old = profiles.find { it.id == input.id }
         val editorId = activeEditorId
         pendingEditor = true
         scope.launch {
             try {
-                val dest = Destination.parse(input.base, input.trusted)
-                requireSafe(input.name.isNotBlank() && input.name.length <= 60 && input.name.none(Char::isISOControl), "Give this endpoint a short name.")
-                requireSafe(asService || input.model.isNotBlank(), "Select a model or enter a model ID.")
-                requireSafe(input.model.length <= 384 && input.model.none(Char::isISOControl), "Check the model ID.")
-                val fork = old != null && (old.base != dest.base || old.protocol != input.protocol)
-                val id = if (fork) uid() else input.id
-                requireSafe(!prefs.hideHosts || profiles.none { it.id != id && it.name.equals(input.name.trim(), ignoreCase = true) },
-                    "Use a unique endpoint name when addresses are hidden.")
-                val prior = if (fork) null else old
-                val saved = withContext(dbThread) {
-                    val ref = if (newKey == null) prior?.credential.orEmpty()
-                        else if (newKey.isBlank()) "" else vault.put(dest.base, newKey.trim())
-                    val value = input.copy(id = id, name = input.name.trim(), base = dest.base, trusted = dest.plain,
-                        model = if (asService) "" else input.model.trim(), credential = ref)
-                    try { db.save(value) } catch (e: Exception) {
-                        if (newKey != null) vault.delete(ref)
-                        throw e
-                    }
-                    if (newKey != null) prior?.let { runCatching { vault.delete(it.credential) } }
-                    value
-                }
-                profiles = profiles.filterNot { it.id == id } + saved
-                preferences(prefs.copy(welcomeDone = true, selected = when {
-                    !asService -> id
-                    prefs.selected == id -> ""
-                    else -> prefs.selected
-                }))
+                val p = prepare(input, keys)
+                requireSafe(p.name.isNotBlank() && p.name.length <= 60 && p.name.none(Char::isISOControl), "Give this server a short name.")
+                requireSafe(asService || p.model.validId(), "Select a chat model or enter its ID.")
+                requireSafe(p.model.isBlank() || p.model.validId(), "Check the model ID.")
+                p.settings.voice.validate()
+                val fork = old != null && (old.base != p.base || old.protocol != p.protocol ||
+                    old.resolve(old.protocol.service).url != p.resolve(p.protocol.service).url || old.model.isNotBlank() && asService)
+                requireSafe(profiles.none { (fork || it.id != p.id) && it.name.equals(p.name.trim(), ignoreCase = true) },
+                    if (fork) "Use a new name. This change creates a separate server to protect earlier chats."
+                    else "Another server has that name. Choose a unique name.")
+                val peers = profiles
+                val prepared = p.copy(name = p.name.trim(), model = if (asService) "" else p.model.trim())
+                val saved = withContext(dbThread) { keys.store(db, vault, prepared, peers, fork) }
+                val first = !prefs.welcomeDone
+                profiles = profiles.filterNot { it.id == saved.id } + saved
+                val use = (selected == null && !addingService) || selected?.let { it.model.isBlank() && !asService } == true
+                preferences(prefs.copy(welcomeDone = true, selected = if (use) saved.id else prefs.selected))
                 if (activeEditorId == editorId) {
-                    if (asService) {
-                        page = if (returnFromEditor == Page.Welcome) Page.Chat else returnFromEditor
-                    } else if (returnFromEditor == Page.Endpoints && old != null && !fork) {
-                        page = Page.Endpoints
-                    } else newChat(saved)
-                    if (setupVoice) {
-                        navigate(Page.VoiceSetup)
-                        rememberVoiceForm(prefs.voice.suggest(saved, replace = true))
+                    if (use && (chat == null || isBlankChat())) newChat(saved)
+                    page = when {
+                        first -> { setupOffer = true; Page.Assistant }
+                        returnFromEditor == Page.Welcome -> Page.Chat
+                        else -> returnFromEditor
                     }
+                    if (fork) notify("Saved separately. Earlier chats keep their original server.")
+                    else if (!use && old == null && !asService) notify("Server saved. Switch the default under Servers.")
                 }
-                if (fork) notify("Saved separately. Earlier conversations stay on their original endpoint.")
             } catch (e: Exception) {
-                error(if (e is Problem) e.reason else "Could not store this endpoint. Check the API key and device storage.")
+                error(if (e is Problem) e.reason else "Could not save this server. Check the key and device storage.")
             } finally { pendingEditor = false }
         }
     }
 
     fun removeProfile(p: Profile) {
-        if (busy) return
+        if (busy || pendingEditor) return
+        if (profiles.any { it.id != p.id && with(it.settings.voice) { p.id in listOf(stt, tts, realtime) } }) {
+            notify("Another profile uses this server for voice. Disconnect that service first.")
+            return
+        }
+        if (chat?.let { it.profileId == p.id && it.temporary && !isBlankChat() } == true) {
+            notify("End the temporary conversation first.")
+            return
+        }
+        switching = true
         scope.launch {
-            val referenced = withContext(dbThread) {
-                db.list().any { it.profileId == p.id } || db.list(archived = true).any { it.profileId == p.id }
-            }
-            if (referenced) {
-                notify("Delete this endpoint’s conversations first, including archived chats. You can remove its key now.")
-                return@launch
-            }
-            withContext(dbThread) {
-                db.writableDatabase.delete("chats", "profileId=? AND title=? AND draft='' AND attachment IS NULL AND NOT EXISTS (SELECT 1 FROM messages WHERE chat=chats.id)",
-                    arrayOf(p.id, "New conversation"))
-                db.deleteProfile(p.id)
-                vault.delete(p.credential)
-            }
-            if (chat?.profileId == p.id) { chat = null; messages = emptyList() }
-            profiles = profiles.filterNot { it.id == p.id }
-            val voice = prefs.voice.copy(prewarm = prefs.voice.prewarm.filterNot { it.profileId == p.id }.toSet())
-            preferences(prefs.copy(selected = prefs.selected.takeUnless { it == p.id }.orEmpty(),
-                lastChat = chat?.id.orEmpty(), voice = voice))
+            try {
+                val others = profiles.filterNot { it.id == p.id }
+                val removed = withContext(dbThread) {
+                    if ((db.list() + db.list(archived = true)).any { it.profileId == p.id }) false else {
+                        db.writableDatabase.delete("chats", "profileId=? AND title=? AND draft='' AND attachment IS NULL AND pinned=0 AND NOT EXISTS (SELECT 1 FROM messages WHERE chat=chats.id)",
+                            arrayOf(p.id, "New conversation"))
+                        db.deleteProfile(p.id)
+                        vault.forgetUnused(p, others)
+                        true
+                    }
+                }
+                if (!removed) {
+                    notify("Delete this server’s chats first, including archived chats. You can remove its key now.")
+                    return@launch
+                }
+                if (chat?.profileId == p.id) { chat = null; messages = emptyList() }
+                profiles = others
+                preferences(prefs.copy(selected = prefs.selected.takeUnless { it == p.id }.orEmpty(),
+                    lastChat = chat?.takeUnless { it.temporary }?.id.orEmpty()))
+            } finally { switching = false }
         }
     }
 
-    fun choose(p: Profile, model: String) {
-        if (busy || model.isBlank() || model.length > 384 || model.any(Char::isISOControl)) return
-        val updated = profiles.find { it.id == p.id }?.copy(model = model.trim()) ?: return
-        profiles = profiles.map { if (it.id == p.id) updated else it }
-        write { db.save(updated) }
-        preferences(prefs.copy(selected = p.id))
-        if (chat?.profileId != p.id || chat?.model != model || chat?.realtime == true || chat?.archived == true)
-            newChat(updated)
-        else page = Page.Chat
-    }
     private fun updateCatalog(fresh: Profile) {
         profiles = profiles.map { if (it.id == fresh.id) fresh else it }
         write { db.save(fresh) }
     }
-    fun newChat(p: Profile? = selected, model: String = p?.model.orEmpty(), realtime: Boolean = false) {
+    fun saveVoice(p: Profile, voice: VoiceSettings) {
+        val owner = profiles.find { it.id == p.id } ?: return
+        val result = owner.withVoice(voice)
+        updateCatalog(result.copy(settings = result.settings.copy(checks = result.currentChecks(profiles))))
+        if (profile?.id == p.id) this.voice = VoiceUi(handsFree = voice.handsFree)
+    }
+    fun tools(p: Profile, policy: ToolPolicy) {
+        val owner = profiles.find { it.id == p.id } ?: return
+        updateCatalog(owner.withTools(policy))
+    }
+    fun instructions(p: Profile, text: String) {
+        val owner = profiles.find { it.id == p.id } ?: return
+        updateCatalog(owner.copy(settings = owner.settings.copy(instructions = text)))
+    }
+    fun setDefault(p: Profile) {
+        if (busy || profiles.none { it.id == p.id }) return
+        preferences(prefs.copy(selected = p.id))
+        targetId = p.id
+        if (chat == null || isBlankChat()) {
+            val here = page
+            newChat(p)
+            page = here
+        }
+        notify("${p.name} is now the default for new conversations.")
+    }
+
+    private fun isBlankChat() = chat?.let {
+        messages.isEmpty() && it.draft.isEmpty() && it.attachment == null && it.panel == null &&
+            it.title == "New conversation" && !it.pinned && !it.archived
+    } == true
+    private fun leavingTemporary(block: () -> Unit) {
+        if (chat?.temporary == true && !isBlankChat()) {
+            confirm("End temporary chat?", "Messages, drafts, files and selections in this session will be discarded. The server may keep its own records.", "End chat", block)
+        } else block()
+    }
+
+    fun choose(p: Profile, model: String) {
+        val choice = model.trim()
+        if (busy || !choice.validId()) return
+        val owner = profiles.find { it.id == p.id } ?: return
+        val c = chat
+        if (c == null || c.archived) { newChat(owner, choice); return }
+        val effort = c.controls.effort.takeIf { it in owner.info(choice).efforts }.orEmpty()
+        if (c.profileId == owner.id) {
+            change(c.id) { it.copy(model = choice, controls = it.controls.copy(effort = effort)) }
+            return
+        }
+        if (isBlankChat()) { newChat(owner, choice, temporary = c.temporary); return }
+        confirm("Continue with ${owner.name}?",
+            "A new branch will include this conversation, its tool results, files, draft and panel. The next message sends its context to ${owner.destination(owner.protocol.service)}. The new profile’s tools and instructions apply.",
+            "Create branch") {
+            if (chat?.id == c.id && !busy) {
+                val next = c.copy(id = uid(), profileId = p.id, model = choice, parent = c.id, updated = now(),
+                    pinned = false, controls = defaults(owner), sourceProfile = owner.destinationId(owner.protocol.service))
+                switchTo(next, messages.map { it.copy(id = uid()) })
+            }
+        }
+    }
+    fun Profile.destination(role: Service): String {
+        if (prefs.hideHosts) return name
+        return runCatching { resolve(role).address(role == Service.Realtime) }.getOrDefault(name)
+    }
+    private fun defaults(p: Profile) = p.settings.tools.defaults().copy(instructions = p.settings.instructions)
+    fun newChat(p: Profile? = selected, model: String = p?.model.orEmpty(), temporary: Boolean = prefs.temporaryByDefault) {
         if (busy) return
-        if (p == null || model.isBlank()) {
+        if (p == null) {
             if (!inAssistant) editProfile()
             return
         }
-        val old = chat
-        if (old != null && messages.isEmpty() && old.draft.isEmpty() && old.attachment == null &&
-            old.title == "New conversation" && !old.pinned && !old.archived) write { db.delete(old.id) }
-        val created = Chat(profileId = p.id, model = model, controls = Controls(
-            calculator = prefs.defaultCalc, panel = prefs.defaultPanel, device = prefs.defaultDevice), realtime = realtime)
-        chat = created
-        messages = emptyList()
-        write { db.create(created) }
+        leavingTemporary {
+            if (isBlankChat()) chat?.takeUnless { it.temporary }?.let { old -> write { db.delete(old.id) } }
+            val created = Chat(profileId = p.id, model = model, controls = defaults(p), temporary = temporary)
+            claims = ConcurrentHashMap.newKeySet()
+            switchTo(created, emptyList())
+        }
+    }
+    private fun switchTo(next: Chat, initial: List<Message>, after: () -> Unit = {}) {
+        chat = next
+        messages = initial
+        if (!next.temporary) write { db.create(next, initial) }
         rememberChat()
-        if (!realtime && !inAssistant) page = Page.Chat
+        if (!inAssistant) page = Page.Chat
+        wantKeyboard = false
         refresh()
+        after()
     }
     fun open(id: String, after: () -> Unit = {}) {
         if (busy) return
-        switching = true
-        scope.launch {
-            try {
-                val pair = withContext(dbThread) { db.chat(id) to db.messages(id) }
-                val c = pair.first ?: return@launch
-                chat = c
-                messages = pair.second
-                rememberChat()
-                page = Page.Chat
+        leavingTemporary {
+            switching = true
+            scope.launch {
+                try {
+                    val (c, entries) = withContext(dbThread) { db.chat(id) to db.messages(id) }
+                    chat = c?.writable() ?: return@launch
+                    messages = entries
+                    claims.clear()
+                    rememberChat()
+                    page = Page.Chat
+                    wantKeyboard = false
+                } finally { switching = false }
                 after()
-            } finally { switching = false }
+            }
         }
     }
 
@@ -344,12 +499,14 @@ class Workspace(private val app: Application, private val db: History = History(
         if (id == chat?.id) {
             val c = transform(requireNotNull(chat))
             chat = c
-            write { db.change(c) }
-            if (c.archived && page == Page.Chat) {
+            store(c)
+            if (c.archived && !chatWasInArchive()) {
+                val previous = page
                 chat = null
                 messages = emptyList()
                 rememberChat()
                 if (selected != null) newChat()
+                page = previous
             }
             refresh()
         } else scope.launch {
@@ -357,28 +514,44 @@ class Workspace(private val app: Application, private val db: History = History(
             refresh()
         }
     }
+    private fun chatWasInArchive() = page == Page.History && archived
+    fun panel(change: (PanelState?) -> PanelState?) {
+        val c = chat ?: return
+        if (c.archived) return
+        val next = c.copy(panel = change(c.panel), updated = now())
+        chat = next
+        store(next)
+    }
     fun remove(id: String) {
         if (busy) return
-        write { db.delete(id) }
+        if (id != chat?.id || chat?.temporary != true) {
+            write { db.delete(id); syncAudio() }
+        }
         if (id == chat?.id) {
             chat = null
             messages = emptyList()
+            claims.clear()
             rememberChat()
-            if (page == Page.Chat && selected != null) newChat()
+            if (selected != null) {
+                val previous = page
+                newChat()
+                page = previous
+            }
         }
         refresh()
     }
     fun draft(text: String) {
         val c = chat ?: return
-        if (text.length > 64_000) { notify("Draft limit reached. Your existing text is saved."); return }
+        if (text.length > 64_000) { notify("Draft limit reached. Your existing text is unchanged."); return }
+        if (c.archived) return
         val time = now()
         chat = c.copy(draft = text, updated = time)
-        write { db.draft(c.id, text, time) }
+        if (!c.temporary) write { db.draft(c.id, text, time) }
     }
     fun attach(uri: Uri) {
         val protocol = profile?.protocol ?: return
         val id = chat?.id ?: return
-        if (busy) return
+        if (busy || chat?.archived == true) return
         attachmentLoading = true
         scope.launch {
             try {
@@ -386,58 +559,84 @@ class Workspace(private val app: Application, private val db: History = History(
                 if (chat?.id == id) {
                     val updated = requireNotNull(chat).copy(attachment = file, updated = now())
                     chat = updated
-                    write { db.change(updated) }
+                    store(updated)
                 }
             } catch (e: Exception) { notify(failure(e)) }
             finally { attachmentLoading = false }
         }
     }
-    fun export(uri: Uri) {
-        val c = chat ?: return
-        val entries = messages
+    fun export(uri: Uri, id: String? = chat?.id) {
+        if (id == null || chat?.let { it.id == id && it.temporary } == true) return
         scope.launch(Dispatchers.IO) {
             try {
                 requireSafe(uri.scheme == "content", "Choose an Android document provider.")
+                val (c, entries) = withContext(dbThread) { (db.chat(id) ?: throw Problem("Chat unavailable.")) to db.messages(id) }
                 val stream = app.contentResolver.openOutputStream(uri, "wt") ?: throw Problem("No write access.")
-                exportChat(c, entries, stream)
+                stream.use { exportChat(c, entries, it) }
                 notify("Conversation exported.")
             } catch (_: Exception) { notify("Export failed. Check the selected destination.") }
         }
     }
 
-    /** Editing and retrying always create a sibling. The original remains intact. */
+    /** Editing and retrying create siblings. Later selections never leak into an earlier branch. */
     fun branch(at: Message, edit: Boolean = false, retry: Boolean = false) {
         val c = chat ?: return
-        if (busy || c.realtime) return
+        if (busy) return
         val pos = messages.indexOfFirst { it.id == at.id }
         if (pos < 0) return
         val user = if (at.role == Role.User) at else messages.take(pos).lastOrNull { it.role == Role.User } ?: return
+        if ((retry || edit) && user.voice && user.note.isNotBlank()) {
+            notify("This voice turn has no transcript to resend.")
+            return
+        }
         val prefix = if (retry || edit) messages.takeWhile { it.id != user.id } else messages.take(pos + 1)
         val initial = prefix.map { it.copy(id = uid()) }
+        val active = c.panel?.takeIf { panel -> prefix.any { panel.card in it.cards } }
         val sibling = c.copy(id = uid(), updated = now(), parent = c.id, title = "Branch · " + c.title.take(55),
             pinned = false, archived = false, draft = if (retry || edit) user.text else "",
-            attachment = if (retry || edit) user.file else null, retryTurn = if (retry || edit) user.turnId else "")
-        chat = sibling
-        messages = initial
-        write { db.create(sibling, initial) }
-        rememberChat()
-        refresh()
-        if (retry) send()
+            attachment = if (retry || edit) user.file else null, retryTurn = if (retry || edit) user.turnId else "",
+            panel = active?.copy(pending = false))
+        switchTo(sibling, initial) {
+            if (retry) send()
+            if (edit) wantKeyboard = true
+        }
     }
 
     private val approve: Approve = { request ->
         withContext(Dispatchers.Main.immediate) {
             val choice = Consent(request, CompletableDeferred())
             consent = choice
-            try { choice.decision.await() }
-            finally { if (consent === choice) consent = null }
+            try {
+                val call = session?.takeIf { voice.active }
+                if (call != null) call.ask(request, choice.decision) else choice.decision.await()
+            } finally {
+                choice.decision.complete(false)
+                if (consent === choice) consent = null
+            }
         }
     }
 
-    private fun kit(c: Chat) = ToolKit(c.controls, prefs.mcp, mcp, approve, db::claim,
-        DeviceMcp(c.controls, messages, transport::page))
+    private fun kit(c: Chat): ToolKit {
+        val owner = requireNotNull(profile)
+        val rule = owner.settings.tools
+        val effective = rule.restrict(c.controls)
+        val memory = claims
+        val dispatch: (String, String) -> Boolean = if (c.temporary) { turn, key -> memory.add("$turn/$key") } else db::claim
+        return ToolKit(effective, rule.mcp, mcp, approve, dispatch,
+            DeviceMcp(effective, messages, transport::page), rule.yolo,
+            stillAllowed = {
+                val current = chat
+                current?.id == c.id && profile?.id == owner.id && profile?.settings?.tools == rule &&
+                    rule.restrict(current.controls) == effective
+            }, display = { card ->
+                withContext(Dispatchers.Main.immediate) {
+                    if (chat?.id == c.id) panel { it?.update(card) ?: PanelState(card) }
+                }
+            })
+    }
     private fun observe(p: Profile, model: String, service: Service, voiceId: String = "", details: Set<String> = emptySet()) {
-        val current = profiles.find { it.id == p.id && it.base == p.base && it.credential == p.credential } ?: return
+        if (chat?.temporary == true) return
+        val current = profiles.find { it.id == p.id && it.destinationId(service) == p.destinationId(service) } ?: return
         val fresh = current.recordUse(model, service, voiceId, details)
         if (fresh != current) updateCatalog(fresh)
     }
@@ -449,17 +648,33 @@ class Workspace(private val app: Application, private val db: History = History(
         val clock = now()
         if (force || clock - lastPersist >= 350) {
             lastPersist = clock
-            write { db.editMessage(m) }
+            if (chat?.temporary == false) write { db.editMessage(m) }
         }
+    }
+
+
+    private fun withDestination(dest: Profile, service: Service, start: () -> Unit) {
+        val c = chat ?: return
+        val source = c.sourceProfile.ifEmpty { profile?.let { it.destinationId(it.protocol.service) }.orEmpty() }
+        if (messages.isNotEmpty() && source != dest.destinationId(service)) {
+            val content = if (service == Service.Realtime) "Available message text and instructions will go to this Realtime service. Files and older tool calls stay local."
+                else "This sends the available history, including transcripts, files and tool results."
+            confirm("Share this conversation?", "$content\n\n${dest.name} · ${dest.destination(service)}", "Continue") {
+                if (chat?.id == c.id && !busy) start()
+            }
+        } else start()
     }
 
     fun send() {
         if (!canSend) return
         val c = chat ?: return
-        answerJob = scope.launch {
-            try { generate(c.draft, false) }
-            catch (_: CancellationException) { /* The stored answer carries the final status. */ }
-            catch (_: Exception) { /* The failure is displayed inline. */ }
+        val p = profile ?: return
+        withDestination(p, p.protocol.service) {
+            answerJob = scope.launch {
+                try { generate(c.draft, false) }
+                catch (_: CancellationException) { /* The stored answer carries the final status. */ }
+                catch (_: Exception) { /* The failure is displayed inline. */ }
+            }
         }
     }
     fun stop() {
@@ -475,8 +690,10 @@ class Workspace(private val app: Application, private val db: History = History(
         val file = if (spoken) null else c.attachment
         val user = Message(role = Role.User, text = text.trim(), file = file, voice = spoken,
             turnId = if (spoken) voice.turnId.ifBlank { uid() } else c.retryTurn.ifBlank { uid() })
-        val pending = Message(role = Role.Assistant, status = Status.Writing, voice = spoken, turnId = user.turnId)
-        val changed = c.copy(updated = now(), title = title(c, user.text, file),
+        val pending = Message(role = Role.Assistant, status = Status.Writing, voice = spoken, turnId = user.turnId, model = c.model)
+        val choice = c.panel?.choice().orEmpty()
+        val changed = c.copy(updated = now(), sourceProfile = endpoint.destinationId(endpoint.protocol.service),
+            panel = c.panel?.copy(pending = false), title = title(c, user.text, file),
             draft = if (spoken) c.draft else "", attachment = if (spoken) c.attachment else null,
             retryTurn = if (spoken) c.retryTurn else "")
         val history = messages + user
@@ -488,11 +705,11 @@ class Workspace(private val app: Application, private val db: History = History(
         messages = history + pending
         var saved = false
         try {
-            withContext(NonCancellable + dbThread) { db.append(changed, listOf(user, pending)) }
+            if (!c.temporary) withContext(NonCancellable + dbThread) { db.append(changed, listOf(user, pending)) }
             saved = true
             refresh()
             val result = withContext(Dispatchers.IO) {
-                engine.generate(endpoint, c, history, pending, registry) { progress ->
+                engine.generate(endpoint, c, history.dropLast(1) + user.copy(choice = choice), pending, registry) { progress ->
                     scope.launch {
                         if (activeMessage == pending.id) {
                             activity = progress.activity
@@ -507,7 +724,7 @@ class Workspace(private val app: Application, private val db: History = History(
             return final
         } catch (e: Exception) {
             if (!saved) {
-                chat = c
+                chat = c.copy(draft = chat?.draft?.takeIf { it.isNotBlank() } ?: c.draft)
                 messages = history.dropLast(1)
                 notify("Could not save the message. Nothing was sent.")
             } else {
@@ -529,31 +746,115 @@ class Workspace(private val app: Application, private val db: History = History(
         }
     }
 
-    private fun voiceWrite(m: Message) {
+    private fun voiceWrite(m: Message, provider: Profile, realtime: Boolean) {
         val c = chat ?: return
+        val message = if (m.role == Role.Assistant && realtime) m.copy(model = voiceSettings.realtimeModel) else m
         val exists = messages.any { it.id == m.id }
         if (exists) {
-            updateMessage(m, m.status != Status.Playing || m.cards.isNotEmpty())
+            updateMessage(message, m.status != Status.Playing || m.cards.isNotEmpty())
             if (m.role == Role.User && c.title == "Voice message" && m.note.isBlank()) {
                 val updated = c.copy(title = m.text.take(60))
                 chat = updated
-                write { db.change(updated) }
+                store(updated)
             }
         } else {
-            val updated = c.copy(title = title(c, m.text, null), updated = now())
+            val updated = c.copy(title = title(c, m.text, null), updated = now(),
+                sourceProfile = if (realtime) provider.destinationId(Service.Realtime) else c.sourceProfile)
             chat = updated
-            messages = messages + m
-            write { db.append(updated, listOf(m)) }
+            messages = messages + message
+            if (!c.temporary) write { db.append(updated, listOf(message)) }
             refresh()
         }
     }
 
-    fun voiceReady(): Boolean {
-        val v = prefs.voice
-        return if (v.mode == VoiceMode.Realtime) profiles.any { it.id == v.realtime } && v.realtimeModel.isNotBlank()
-            else v.hasSpeechModel && profiles.any { it.id == v.tts } && profiles.any { it.id == v.stt } && (!v.chatAudio || v.sttModel.isNotBlank()) &&
-                profile != null && chat?.realtime == false && chat?.archived == false
+    fun missingVoice(v: VoiceSettings = voiceSettings): List<String> = buildList {
+        if (profile == null || chat == null) { add("a server"); return@buildList }
+        if (chat?.archived == true) { add("a restored conversation"); return@buildList }
+        if (v.mode == VoiceMode.Realtime) {
+            if (profiles.none { it.id == v.realtime } || v.realtimeModel.isBlank()) add("a Realtime model")
+        } else {
+            if (chat?.model.isNullOrBlank()) add("a chat model")
+            if (!v.hasTranscription || profiles.none { it.id == v.stt }) add("transcription")
+            if (!v.hasSpeechModel || profiles.none { it.id == v.tts }) add("speech output")
+        }
     }
+    fun voiceReady() = missingVoice().isEmpty()
+
+    fun startDictation(local: VoiceSettings? = null) {
+        if (busy) return
+        val v = local ?: voiceSettings
+        if (local == null && (chat == null || chat?.archived == true)) return
+        val server = profiles.find { it.id == v.stt && v.hasTranscription }
+        dictation.start(chat?.id.orEmpty(), v, server, localTest = local != null)
+    }
+
+    private fun syncAudio() {
+        val items = db.audio.entries()
+        scope.launch { recordings = items }
+    }
+    private fun saveAudio(id: String, pcm: Pcm, data: List<ByteArray>, partial: Boolean) {
+        val limit = audioLimit
+        if (chat?.temporary != false || limit <= 0 || data.isEmpty()) return
+        write {
+            if (!db.audio.save(id, pcm, data, partial, limit))
+                scope.launch { notify("This recording couldn’t be kept. Check the audio limit.") }
+            syncAudio()
+        }
+    }
+    fun audioQuota(mib: Int) {
+        if (mib !in 0..8192) return
+        preferences(prefs.copy(audioLimitMiB = mib))
+        val limit = audioLimit
+        write { db.audio.trim(limit); syncAudio() }
+    }
+    fun deleteAudio() {
+        stopPlayback()
+        write { db.audio.trim(0L); syncAudio() }
+    }
+    fun play(message: Message) {
+        if (playing.isNotEmpty()) { stopPlayback(); return }
+        if (busy || message.role != Role.Assistant) return
+        val entry = recordings.find { it.message == message.id }
+        if (entry != null) {
+            play(message.id) {
+                val bytes = withContext(dbThread) { db.audio.read(entry) }
+                playSample(app) { output -> output(entry.format, bytes) }
+            }
+            return
+        }
+        val v = voiceSettings
+        val server = profiles.find { it.id == v.tts }
+        if (server == null || !v.hasSpeechModel) {
+            notify("Choose a speech model in Voice & dictation to read this aloud.")
+            return
+        }
+        if (message.text.isBlank()) { notify("There’s no transcript to read aloud."); return }
+        val destination = if (v.streamSpeech) "${server.name} · speech socket" else server.destination(Service.Speech)
+        val details = "This sends the reply text to $destination. The new voice may sound different."
+        confirm(if (message.voice) "Regenerate speech?" else "Read aloud?", details, "Play") {
+            play(message.id) {
+                playSample(app) { output ->
+                    withContext(Dispatchers.IO) { Speech(transport).synthesize(server, v, message.text, output) }
+                }
+            }
+        }
+    }
+    private fun play(id: String, work: suspend () -> Unit) {
+        if (busy) return
+        playing = id
+        playback = scope.launch {
+            try { work() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { notify(failure(e)) }
+            finally { if (playing == id) playing = "" }
+        }
+    }
+    fun stopPlayback() {
+        playing = ""
+        playback?.cancel()
+        playback = null
+    }
+
     suspend fun previewVoice(v: VoiceSettings) {
         val server = profiles.firstOrNull { it.id == v.tts } ?: throw Problem("Select a speech endpoint.")
         requireSafe(v.hasSpeechModel, "Choose a speech model.")
@@ -578,25 +879,60 @@ class Workspace(private val app: Application, private val db: History = History(
     fun consumeVoiceEntry(): Boolean {
         if (!listenOnEntry) return false
         listenOnEntry = false
-        return (inAssistant || page == Page.Voice) && prefs.voice.handsFree && voiceReady() && !busy
+        return (inAssistant || page == Page.Voice) && voiceSettings.handsFree && voiceReady() && !busy
     }
 
     fun startVoice() {
         listenOnEntry = false
         if (busy || !voiceReady()) return
-        val v = prefs.voice
-        if (v.mode == VoiceMode.Realtime) {
-            val provider = profiles.first { it.id == v.realtime }
-            newChat(provider, v.realtimeModel, realtime = true)
+        val v = voiceSettings
+        val realtime = v.mode == VoiceMode.Realtime
+        val provider = if (realtime) profiles.first { it.id == v.realtime } else requireNotNull(profile)
+        val role = if (realtime) Service.Realtime else provider.protocol.service
+        withDestination(provider, role) {
+            if (inAssistant || page == Page.Voice) connect(provider, v)
         }
+    }
+    private fun connect(provider: Profile, v: VoiceSettings) {
+        session?.end()
         val c = requireNotNull(chat)
-        val cfg = VoiceConfig(v, c, requireNotNull(profile), profiles.find { it.id == v.stt }, profiles.find { it.id == v.tts })
-        session = VoiceSession(scope, cfg, AudioDevice(app), transport, kit(c), object : VoiceJournal {
-            override fun write(message: Message) = voiceWrite(message)
+        val cfg = VoiceConfig(v, c, provider,
+            profiles.find { it.id == v.stt && v.hasTranscription }, profiles.find { it.id == v.tts }, messages)
+        val journal = object : VoiceJournal {
+            override fun write(message: Message) {
+                if (chat?.id == c.id) voiceWrite(message, provider, v.mode == VoiceMode.Realtime)
+            }
+            override fun pendingChoice() = chat?.panel?.choice().orEmpty()
+            override fun consumeChoice() { panel { it?.copy(pending = false) } }
+            override fun audio(id: String, format: Pcm, chunks: List<ByteArray>, partial: Boolean) {
+                if (chat?.id == c.id) saveAudio(id, format, chunks, partial)
+            }
             override fun used(server: Profile, service: Service, model: String, voice: String) =
                 observe(server, model, service, voice)
             override suspend fun generate(text: String) = generate(text, true)
-        }, { voice = it }).also { it.start() }
+        }
+        val next = VoiceSession(scope, cfg, deviceFactory(), transport, kit(c), journal) { voice = it }
+        session = next
+        next.start()
+    }
+    fun pauseAudio() {
+        endVoice()
+        stopPlayback()
+        dictation.cancel()
+        consent?.decision?.complete(false)
+    }
+    fun type(focus: Boolean = true) {
+        endVoice()
+        wantKeyboard = focus
+        if (!inAssistant) page = Page.Chat
+    }
+    fun dismissFailure() { voice = voice.copy(failure = null) }
+    fun checkFailure() {
+        val role = voice.failure?.service
+        val owner = profile
+        dismissFailure()
+        if (role == null || owner == null) navigate(Page.VoiceSetup, owner)
+        else editProfile(owner.provider(role, profiles) ?: owner, role)
     }
     fun endVoice() { listenOnEntry = false; session?.end(); session = null }
     fun mute() { session?.mute() }
@@ -608,9 +944,8 @@ class Workspace(private val app: Application, private val db: History = History(
     fun interruption() { session?.interrupt() }
     fun toggleHands() {
         if (voice.active) return
-        val next = prefs.voice.copy(handsFree = !prefs.voice.handsFree)
-        preferences(prefs.copy(voice = next))
-        voice = voice.copy(handsFree = next.handsFree)
+        val p = profile ?: return
+        saveVoice(p, voiceSettings.copy(handsFree = !voiceSettings.handsFree))
     }
 
     suspend fun inspectMcp(url: String, lan: Boolean, key: String): List<ExternalTool> = withContext(Dispatchers.IO) {
@@ -618,34 +953,48 @@ class Workspace(private val app: Application, private val db: History = History(
     }
     suspend fun connectMcp(url: String, lan: Boolean, key: String, reviewed: List<ExternalTool>) {
         val dest = Destination.parse(url, lan)
-        val old = prefs.mcp
-        val ref = withContext(dbThread) { if (key.isBlank()) "" else vault.put(dest.base, key.trim()) }
-        preferences(prefs.copy(mcp = McpConnection(dest.base, dest.plain, ref, reviewed)))
-        if (old != null) write { vault.delete(old.credential) }
+        val owner = target ?: throw Problem("Choose a server first.")
+        val peers = profiles
+        val saved = withContext(NonCancellable + dbThread) {
+            val ref = if (key.isBlank()) "" else vault.put(dest.base, key.trim())
+            try {
+                val link = McpConnection(dest.base, dest.plain, ref, reviewed)
+                val updated = owner.withTools(owner.settings.tools.copy(mcp = link))
+                db.save(updated)
+                vault.forgetUnused(owner, peers.filterNot { it.id == updated.id } + updated)
+                updated
+            } catch (e: Exception) { vault.delete(ref); throw e }
+        }
+        profiles = profiles.map { if (it.id == owner.id) saved else it }
     }
     fun removeMcp() {
-        val old = prefs.mcp ?: return
-        preferences(prefs.copy(mcp = null))
-        write { vault.delete(old.credential) }
+        val owner = target ?: return
+        val next = owner.withTools(owner.settings.tools.copy(mcp = null))
+        val peers = profiles.map { if (it.id == owner.id) next else it }
+        profiles = peers
+        write { db.save(next); vault.forgetUnused(owner, peers) }
     }
 
     fun beginAssistant(fromShortcut: Boolean = false) {
         if (inAssistant || !ready || busy || pendingEditor) return
-        returnPoint = ReturnPoint(page, chat, messages, voice)
+        returnPoint = ReturnPoint(page, chat, messages, voice, claims, confirmation)
+        confirmation = null
         inAssistant = true
         chat = null
         messages = emptyList()
-        voice = VoiceUi(handsFree = prefs.voice.handsFree)
+        claims = ConcurrentHashMap.newKeySet()
         selected?.let { newChat(it) }
-        listenOnEntry = fromShortcut && prefs.voice.handsFree && voiceReady()
+        voice = VoiceUi(handsFree = voiceSettings.handsFree)
+        listenOnEntry = fromShortcut && voiceSettings.handsFree && voiceReady()
     }
 
     fun closeAssistant(expand: Boolean) {
         val prior = returnPoint ?: return
         returnPoint = null
-        endVoice()
+        pauseAudio()
         assistantFileRequest = false
         pickingAssistantFile = false
+        confirmation = null
         if (expand) {
             inAssistant = false
             page = if (chat == null && !prefs.welcomeDone) Page.Welcome else Page.Chat
@@ -653,18 +1002,18 @@ class Workspace(private val app: Application, private val db: History = History(
             refresh()
             return
         }
-        // Dismissal cancels the foreground request, including any pending consent.
-        // Let its final receipt reach history before restoring the caller's draft.
         if (sending) stop()
         scope.launch {
             if (sending) snapshotFlow { sending }.first { !it }
-            chat?.takeIf { messages.isEmpty() && it.draft.isBlank() && it.attachment == null }?.let { empty ->
+            chat?.takeIf { !it.temporary && isBlankChat() }?.let { empty ->
                 write { db.delete(empty.id) }
             }
             chat = prior.chat
             messages = prior.messages
             page = prior.page
             voice = prior.voice
+            claims = prior.claims
+            confirmation = prior.prompt
             inAssistant = false
             refresh()
         }

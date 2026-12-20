@@ -254,7 +254,7 @@ data class VoiceSettings(
     val voiceInterruptions: Boolean = false, val streamSpeech: Boolean = false,
     val pauseMs: Int = 720, val allowUnconfirmedLimit: Boolean = false,
     val serverDictation: Boolean = false, val showTranscript: Boolean = false,
-    val listeningPreset: String = "Balanced",
+    val listeningPreset: String = "Balanced", val defaultStt: Boolean = false,
 ) {
     fun prewarms(chat: Chat) = mode == VoiceMode.Turns && !chat.realtime &&
         PrewarmTarget(chat.profileId, chat.model) in prewarm
@@ -264,10 +264,11 @@ data class VoiceSettings(
         return copy(prewarm = if (enabled) prewarm + target else prewarm - target)
     }
 
+    val hasTranscription get() = sttModel.isNotBlank() || (!chatAudio && defaultStt)
     val hasSpeechModel get() = ttsModel.isNotBlank() || defaultSpeech
 
     /** A provider change requires an explicit choice of its model and voice. */
-    fun selectTranscription(id: String) = if (stt == id) this else copy(stt = id, sttModel = "")
+    fun selectTranscription(id: String) = if (stt == id) this else copy(stt = id, sttModel = "", defaultStt = false)
     fun selectSpeech(id: String) = if (tts == id) this else copy(tts = id, ttsModel = "",
         ttsVoice = "", defaultSpeech = false, rawPcm = false, streamSpeech = false)
     fun selectRealtime(id: String) = if (realtime == id) this else copy(realtime = id,
@@ -278,7 +279,7 @@ data class VoiceSettings(
         "ttsModel" to ttsModel, "ttsVoice" to ttsVoice, "listenOnOpen" to handsFree,
         "voiceInterruptions" to voiceInterruptions, "streamSpeech" to streamSpeech,
         "pauseMs" to pauseMs, "allowUnconfirmedLimit" to allowUnconfirmedLimit, "serverDictation" to serverDictation,
-        "showTranscript" to showTranscript, "listeningPreset" to listeningPreset,
+        "showTranscript" to showTranscript, "listeningPreset" to listeningPreset, "defaultStt" to defaultStt,
         "threshold" to vadThreshold, "transcription" to transcription, "rawPcm" to rawPcm, "chatAudio" to chatAudio, "defaultSpeech" to defaultSpeech,
         "reviewTranscript" to reviewTranscript,
         "prewarm" to JSONArray(prewarm.map { obj("profile" to it.profileId, "model" to it.model) }))
@@ -293,7 +294,8 @@ data class VoiceSettings(
             j.optBoolean("voiceInterruptions"), j.optBoolean("streamSpeech"),
             j.optInt("pauseMs", 720).coerceIn(200, 2000), j.optBoolean("allowUnconfirmedLimit"),
             j.optBoolean("serverDictation"), j.optBoolean("showTranscript"),
-            j.str("listeningPreset", if (j.optInt("threshold", 700) == 700) "Balanced" else "Custom"))
+            j.str("listeningPreset", if (j.optInt("threshold", 700) == 700) "Balanced" else "Custom"),
+            j.optBoolean("defaultStt", j.str("stt").isNotEmpty() && j.str("sttModel").isBlank() && !j.optBoolean("chatAudio")))
     }
 }
 

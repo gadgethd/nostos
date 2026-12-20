@@ -76,7 +76,7 @@ fun EndpointEditor(w: Workspace) {
             models = true
             return
         }
-        w.saveProfile(endpoint, activeKey(), service, voice) { error = it }
+        w.saveProfile(endpoint, activeKey()?.let { dev.nostos.data.KeyEdits().change(endpoint, null, it) } ?: dev.nostos.data.KeyEdits(), service) { error = it }
     }
     fun check(save: Boolean, voice: Boolean = false) {
         focus.clearFocus()
@@ -87,7 +87,7 @@ fun EndpointEditor(w: Workspace) {
         }
         loading = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val fetched = w.discover(input, activeKey())
+                val fetched = w.discover(input, activeKey()?.let { dev.nostos.data.KeyEdits().change(input, null, it) } ?: dev.nostos.data.KeyEdits())
                 p = p.copy(catalog = fetched.catalog, directory = fetched.directory)
                 checked = true
                 if (save) finish(fetched, voice) else report = true

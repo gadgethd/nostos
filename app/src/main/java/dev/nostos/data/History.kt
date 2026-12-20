@@ -69,6 +69,7 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
                 stt = old.id.takeIf { it == global.stt }.orEmpty(),
                 sttModel = global.sttModel.takeIf { old.id == global.stt }.orEmpty(),
                 chatAudio = old.id == global.stt && global.chatAudio,
+                defaultStt = old.id == global.stt && global.defaultStt,
                 tts = old.id.takeIf { it == global.tts }.orEmpty(),
                 ttsModel = global.ttsModel.takeIf { old.id == global.tts }.orEmpty(),
                 ttsVoice = global.ttsVoice.takeIf { old.id == global.tts }.orEmpty(),

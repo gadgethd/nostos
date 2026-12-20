@@ -34,7 +34,7 @@ fun Profile.binding(service: Service, voice: VoiceSettings = settings.voice): St
     val route = resolve(service)
     val options = when (service) {
         Service.Chat, Service.Responses -> listOf(model, stream, usage, settings.templateOptions)
-        Service.Transcription, Service.ChatAudio -> listOf(voice.sttModel, voice.chatAudio)
+        Service.Transcription, Service.ChatAudio -> listOf(voice.sttModel, voice.chatAudio, voice.defaultStt)
         Service.Speech -> listOf(voice.ttsModel, voice.ttsVoice, voice.rawPcm, voice.streamSpeech, voice.defaultSpeech)
         Service.Realtime -> listOf(voice.realtimeModel, voice.realtimeVoice, voice.transcription, voice.allowUnconfirmedLimit)
         else -> listOf(gatewayCatalogs)
@@ -59,4 +59,18 @@ fun Profile.provider(service: Service, peers: List<Profile>): Profile? {
         else -> id
     }
     return if (ref == id) this else peers.firstOrNull { it.id == ref }
+}
+
+/** Same approved API prefix is one destination. Full overrides are independent trust boundaries. */
+fun Profile.destinationId(service: Service): String {
+    val route = resolve(service)
+    val value = JSONArray(listOf(id, route.scope.base, route.credential)).toString()
+    return MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+fun VoiceSettings.validate() {
+    requireSafe(listOf(sttModel, ttsModel, realtimeModel, transcription).all { it.isEmpty() || it.validId() },
+        "Check each model ID and remove extra spaces.")
+    requireSafe(listOf(ttsVoice, realtimeVoice).all { it.isEmpty() || it.validId(120) }, "Check the voice ID.")
+    requireSafe(pauseMs in 200..2000 && vadThreshold in 80..8000, "Check the listening threshold and pause.")
 }
