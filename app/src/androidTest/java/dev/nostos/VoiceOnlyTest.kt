@@ -16,6 +16,50 @@ import org.junit.runner.RunWith
 class VoiceOnlyTest {
     @get:Rule val ui = createComposeRule()
 
+    @Test fun prewarmTogglePersistsPerModelWithoutContactingServer() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Nostos
+        val name = "prewarm-${uid()}.db"
+        deviceServer().use { server ->
+            val db = History(app, name)
+            try {
+                val p = Profile(name = "Desk", base = server.base(), trusted = true, model = "Orion")
+                val c = Chat(profileId = p.id, model = p.model)
+                db.save(p)
+                db.create(c)
+                db.preferences(Preferences(welcomeDone = true, selected = p.id, lastChat = c.id,
+                    voice = VoiceSettings(stt = p.id, tts = p.id, ttsModel = "Synth")))
+                val w = Workspace(app, db)
+                ui.setContent {
+                    NostosTheme(w.prefs) {
+                        if (w.ready) when (w.page) {
+                            Page.VoiceSetup -> VoiceSetup(w)
+                            else -> VoiceScreen(w)
+                        }
+                    }
+                }
+                ui.waitUntil(5_000) { w.ready }
+                val toggle = hasText("Pre-warm chat model")
+                ui.onNodeWithContentDescription("Voice settings").performClick()
+                ui.onNode(toggle).performScrollTo().assert(SemanticsMatcher.expectValue(
+                    androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Off")).performClick()
+                ui.onNodeWithText("Save").performClick()
+                ui.onNodeWithText("Model pre-warm on", substring = true).assertExists()
+                ui.waitUntil(5_000) { db.preferences().voice.prewarms(c) }
+                ui.runOnIdle { w.choose(p, "Cirrus") }
+                ui.onNodeWithText("Model pre-warm on", substring = true).assertDoesNotExist()
+                ui.onNodeWithContentDescription("Voice settings").performClick()
+                ui.onNode(toggle).performScrollTo().assert(SemanticsMatcher.expectValue(
+                    androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Off"))
+                ui.onNodeWithText("Realtime").performScrollTo().performClick()
+                ui.onNode(toggle).assertDoesNotExist()
+                assertEquals(0, server.requestCount)
+            } finally {
+                db.close()
+                app.deleteDatabase(name)
+            }
+        }
+    }
+
     @Test fun separateRealtimeServiceWorksWithoutTextProfileAndNeverConnectsOnOpen() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Nostos
         val name = "voice-${uid()}.db"

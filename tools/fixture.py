@@ -65,6 +65,17 @@ async def inference(request):
     event("chat" if chat else "responses")
     data = await request.json()
     history = data["messages" if chat else "input"]
+    limit = "max_tokens" if chat else "max_output_tokens"
+    if data.get(limit) == 1 and not data["stream"] and history[0].get("content") == "Hi":
+        expected = {"model": data["model"], "stream": False, limit: 1}
+        if chat:
+            expected["messages"] = [{"role": "user", "content": "Hi"}]
+        else:
+            expected.update(store=False, input=[{"role": "user", "content": "Hi", "type": "message"}])
+        assert data == expected
+        event("prewarm")
+        return web.json_response({"choices": [{"message": {"content": "Hi"}, "finish_reason": "length"}]}
+                                 if chat else {"status": "incomplete", "incomplete_details": {"reason": limit}, "output": []})
     last = history[-1]
     output = last.get("role") == "tool" if chat else last.get("type") == "function_call_output"
     prompt = str(last.get("content", "")).lower()

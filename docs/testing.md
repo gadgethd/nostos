@@ -18,8 +18,8 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 | [Wire](../app/src/test/java/dev/nostos/WireTest.kt) | Prefixed addresses, destination changes, fragmented UTF-8 and multi-line SSE, overlapping tool calls, structured options, reasoning, usage and malformed responses |
 | [Engine](../app/src/test/java/dev/nostos/EngineTest.kt) | Native continuations, call IDs, cancellation, redirect refusal, denied calls, interrupted audio context and replay prevention |
 | [Tools](../app/src/test/java/dev/nostos/ToolTest.kt) | Strict arguments, local panels, MCP negotiation, schema changes, cancellation after dispatch and duplicate suppression |
-| [Voice](../app/src/test/java/dev/nostos/VoiceTest.kt) | Session negotiation, reconnection, playback truncation, noise, focus, transcript review, mute, barge-in, split services and an approved calculation |
-| [Android](../app/src/androidTest/java/dev/nostos) | Keystore isolation, migrations, pending message recovery, picker access, image sanitization, local-only navigation, HTTP policy, offline search, branching, separate voice service and assistant isolation |
+| [Voice](../app/src/test/java/dev/nostos/VoiceTest.kt) | Session negotiation, reconnection, playback truncation, noise, focus, transcript review, model-specific pre-warming, stalled and rejected wake-up requests, mute, barge-in, split services and an approved calculation |
+| [Android](../app/src/androidTest/java/dev/nostos) | Keystore isolation, migrations, pending message recovery, picker access, image sanitization, local-only navigation, HTTP policy, offline search, branching, separate voice service, persistence of pre-warm settings and assistant isolation |
 
 ## Exact signed APK
 
@@ -56,6 +56,8 @@ Run `adb reverse tcp:8765 tcp:8765` with the fixture still running. Use the exis
 
 Use a fresh fixture process. Choose **Transcriptions** and select the test profile for both services. Use the synthetic speech model `Synth` with **WAV**. Leave transcript review off for this check. First deny the microphone permission, then grant it in Android settings. With the host microphone disabled, feed synthetic speech through the emulator or hold push-to-talk for a second with emulated silence.
 
+For the pre-warm check, turn on **Pre-warm chat model** in **Send to the current chat**, then save. Opening the assistant or the voice screen should produce no requests. Starting a call should produce one `prewarm` event before the first `transcribe`. The peer checks the complete wake-up payload. Confirm there is no extra conversation entry or audio. A second turn in the same call should leave the count unchanged. Switch models to check that the new destination starts with pre-warm off.
+
 The peer checks the WAV format and returns fixed transcripts in sequence. It does no speech recognition. The first turn exercises an approved calculator call and a spoken result. The second shows the route panel. Interrupt during speech, inspect history and try another turn. Look for `transcribe`, `calculator-returned`, `panel-returned` and `synthesis`. Test hands-free with non-silent synthetic samples, a quiet gap and a second utterance during playback. Confirm mute and leaving the app stop capture.
 
 ### Realtime
@@ -68,6 +70,6 @@ Remove the test mapping with `adb reverse --remove tcp:8765` and stop the fixtur
 
 ## Release coverage
 
-The v0.1.0 checks include six release tests, 34 JVM tests and six instrumentation tests on each of API 31, 35 and 37. The signed package was also installed separately for the black-box checks. The network permission on API 37 was tested on a LAN in addition to the loopback tests. See [gateway and fixture results](capabilities.md) for the distinction between actual inference and scripted peer events.
+The v0.1.0 checks include six release tests, 40 JVM tests and seven instrumentation tests on each of API 31, 35 and 37. The signed package was also installed separately for the black-box checks. The network permission on API 37 was tested on a LAN in addition to the loopback tests. See [gateway and fixture results](capabilities.md) for the distinction between actual inference and scripted peer events.
 
 A test emulator cannot establish physical microphone quality, echo cancellation, Bluetooth routing, hardware shortcuts, GrapheneOS behavior or accessibility with a real screen reader. Those remain handset checks. Fixture response times measure the harness and client, including any manual approval.

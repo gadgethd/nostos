@@ -22,12 +22,15 @@ The gateway's documentation and OpenAPI paths under the supplied prefix returned
 | Cancel an in-progress Chat stream at the client | Verified | Verified | Unknown | Unknown |
 | Responses streaming, history with typed assistant output, tool round trip and client cancellation | Verified | Rejected | Rejected history, other checks unknown | Unknown |
 | Chat image input and inline WAV audio input | Verified | Unknown | Unknown | Unknown |
+| Pre-warm with a one-token reply limit on Chat and Responses | Verified | Unknown | Unknown | Unknown |
 | Native on-screen comparison tool | Verified | Unknown | Unknown | Unknown |
 | Strict JSON schema on Chat | Unknown | Unknown | Rejected | Unknown |
 
 A accepted Responses history using typed message items and `output_text`. A less specific history shape received HTTP 400. B and C returned an unknown token-parameter error on their tested Responses requests. C also failed with the client limit omitted. Nostos never automatically switches protocols. Responses on A included usage, cached tokens and reasoning events. Dedicated reasoning summaries were tested with fixtures. The app discards separate raw reasoning fields.
 
 A correctly identified synthetic image content and accepted audio despite conservative catalog metadata. Audio transcription accuracy varied, including mistakes in numbers and operations. In the Android app, a capped panel request exhausted its output limit. A new request with a larger limit and a compatible template option produced a table, two local options and a final answer. This does not establish which individual setting influenced that outcome.
+
+A reported one output token for each fixed pre-warm request, using `max_tokens` for Chat and `max_output_tokens` with `store: false` for Responses. Its catalog entry indicated an already loaded model. These checks establish request compatibility only. Loading time, cache reuse and contention with transcription depend on the server.
 
 Closing the HTTP stream verifies local cancellation. Server compute and any already dispatched remote effects can continue. A cached token count may be zero. These observations are specific to the selected profiles and time of testing.
 

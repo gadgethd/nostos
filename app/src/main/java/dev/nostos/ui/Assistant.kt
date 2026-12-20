@@ -230,6 +230,10 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
                             }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(top = 4.dp),
                                 style = fonts.titleSmall, color = Color.White)
                         }
+                        if (live && state.prewarm.isNotEmpty()) {
+                            Text(state.prewarm, style = fonts.bodySmall, color = colors.onSurfaceVariant,
+                                textAlign = TextAlign.Center, modifier = contentSize.padding(top = 4.dp))
+                        }
                         if (interactive && dest.isNotBlank()) {
                             Text(dest, style = fonts.bodySmall, color = Color(0xffc8cdd4), textAlign = TextAlign.Center,
                                 maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = contentSize.padding(top = 4.dp, bottom = 8.dp))

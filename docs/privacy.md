@@ -8,6 +8,7 @@
 | Discover or refresh models | A request to the chosen base path with `models` appended and that destination’s bearer credential if configured. |
 | Send or regenerate | The selected model ID, chat history, included files, instructions, controls, tool definitions and relevant tool results go to that chat's server. Responses requests set `store` to false. Server retention and remote actions remain under the operator's control. |
 | Turn-based voice | Captured WAV to the selected transcription service. The resulting text goes to the current conversation. Speakable reply text goes to the selected synthesis service. If enabled, review happens after recognition and before sending to chat. |
+| Pre-warm chat model | Optional once per turn-based call, after microphone permission and audio focus. Sends “Hi” and the chosen model ID to the chat server with that profile’s credential and a one-token output limit. No audio, history, instructions, attachments or tool definitions are included. |
 | Preview speech | A fixed sample sentence and selected synthesis settings go to the speech service. The microphone remains closed. |
 | Realtime | Live audio frames and configured session settings go to the selected WebSocket server. Calls do not import prior text chats. |
 | Calculator or panel | The function acknowledgment or result goes to the current model. Panel choices stay local. |
@@ -35,6 +36,10 @@ There is no model download or on-device inference engine in the app. Network req
 ## Voice and assistant
 
 The microphone opens only in a user-started call. Push-to-talk captures while pressed. Hands-free uses local energy detection with a configurable floor, pre-roll and end-of-speech delay. Noise or acoustic feedback can trigger it. Use push-to-talk in a noisy room. Mute discards a pending capture. Leaving the foreground or losing audio focus ends the call. Audio samples are held in memory for processing and playback.
+
+Pre-warm starts off for each endpoint and model. Opening the assistant or voice screen does not trigger it. Starting a call can incur a charge even if you say nothing or discard the transcript. The app ignores the response content, never executes tools from it and keeps it out of local history. Enable it only for a model where an extra greeting is appropriate. Remote agents may have their own state, tools and retention policies.
+
+The wake-up request runs alongside capture and transcription. The client cancels any outstanding attempt before sending the real chat request, on a discarded turn, mute, interruption, focus loss, call end or after 30 seconds. There is no periodic keep-alive or retry. The server can still finish a cancelled request. If the server rejects the limit, you can continue the call.
 
 If playback stops early, history marks the answer interrupted. Turn-based history retains completed tool receipts but replaces unplayed answer content in future requests with an interruption notice. Realtime cancels generation when applicable and truncates the current audio item using playback progress. If the peer does not confirm truncation, Nostos refuses to commit the next turn to that session.
 

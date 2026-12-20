@@ -20,6 +20,7 @@ data class VoiceUi(
     val handsFree: Boolean = false, val level: Float = 0f, val routes: List<Route> = emptyList(),
     val selectedRoute: Int? = null, val note: String = "", val firstAudioMs: Long? = null,
     val turns: Int = 0, val turnId: String = "", val hasMic: Boolean = false, val reviewText: String = "",
+    val prewarm: String = "",
 ) {
     val canInterrupt get() = phase in listOf(Phase.Transcribing, Phase.Thinking, Phase.Rendering, Phase.Speaking, Phase.Tool)
 }
@@ -60,6 +61,7 @@ class VoiceSession(
     private var capture = false
     private var micGeneration = 0
     private val frames = Channel<Pair<Int, ByteArray>>(80)
+    private var warming: Job? = null
     private var working: Job? = null
     private var playback: Playback? = null
     private var output: Message? = null
@@ -117,7 +119,37 @@ class VoiceSession(
             requireSafe(config.stt != null && config.tts != null, "Select transcription and speech endpoints.")
             connected = true
             ready()
+            startPrewarm()
         }
+    }
+
+    /** One attempt per call, separate from the recording and the real turn. */
+    private fun startPrewarm() {
+        val chat = config.chat
+        if (!state.active || config.profile.id != chat.profileId || !settings.prewarms(chat)) return
+        emit(state.copy(prewarm = "Pre-warming chat model…"))
+        warming = scope.launch {
+            val started = System.nanoTime()
+            val answered = try {
+                withTimeoutOrNull(30_000) {
+                    withContext(Dispatchers.IO) { transport.prewarm(config.profile, chat.model) }
+                    true
+                } == true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            ensureActive()
+            val elapsed = (System.nanoTime() - started) / 1_000_000
+            emit(state.copy(prewarm = if (answered) "Pre-warm reply · $elapsed ms" else "Pre-warm unavailable"))
+        }
+    }
+
+    private fun stopPrewarm() {
+        warming?.cancel()
+        warming = null
+        if (state.prewarm.isNotEmpty()) emit(state.copy(prewarm = ""))
     }
 
     private fun ready(note: String = "") {
@@ -235,6 +267,7 @@ class VoiceSession(
         if (rtMode) requireNotNull(wire).append(frame) else recording.write(frame)
     }
     private fun discard() {
+        stopPrewarm()
         if (capture && rtMode) wire?.discard()
         capture = false
         recording.clear()
@@ -282,8 +315,9 @@ class VoiceSession(
                 ensureActive()
                 val confirmed = reviewed(text)
                 ensureActive()
+                stopPrewarm()
                 if (confirmed == null) {
-                    ready("Transcript discarded. Nothing was sent to chat.")
+                    ready("Transcript discarded. Your words were not sent to chat.")
                     return@launch
                 }
                 if (state.handsFree && !state.muted) microphone(true)
@@ -329,6 +363,7 @@ class VoiceSession(
     }
 
     private fun interruptCurrent() {
+        stopPrewarm()
         ++turnVersion
         watchdog?.cancel()
         working?.cancel()
@@ -480,7 +515,7 @@ class VoiceSession(
         recording.clear()
         preroll.clear()
         markInterrupted()
-        emit(state.copy(active = false, hasMic = false, muted = false, level = 0f, reviewText = "",
+        emit(state.copy(active = false, hasMic = false, muted = false, level = 0f, reviewText = "", prewarm = "",
             phase = if (disconnected) Phase.Disconnected else Phase.Ended, note = note))
     }
 }

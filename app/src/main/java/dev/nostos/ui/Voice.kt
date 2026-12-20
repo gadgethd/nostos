@@ -106,8 +106,16 @@ fun VoiceSetup(w: Workspace) {
             }
             Section("2   Send to the current chat")
             Panel {
-                Line(Icons.Rounded.Forum, w.chat?.takeUnless { it.realtime }?.model ?: "Select a text chat before calling",
+                val target = w.chat?.takeUnless { it.realtime }
+                Line(Icons.Rounded.Forum, target?.model ?: "Select a text chat before calling",
                     w.profile?.base.orEmpty())
+                if (target != null) {
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
+                    Toggle("Pre-warm chat model", v.prewarms(target),
+                        "Sends “Hi” once per call so this model can load while you speak. The reply limit is one token. Charges may apply.") {
+                        v = v.withPrewarm(target, it)
+                    }
+                }
             }
             Section("3   Speak the reply")
             ServicePicker("Speech server", profiles, v.tts) {
@@ -259,6 +267,9 @@ fun VoiceScreen(w: Workspace) {
                         else -> s.phase.label
                     }, style = fonts.headlineMedium, textAlign = TextAlign.Center,
                         modifier = Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite })
+                    if (s.prewarm.isNotEmpty()) {
+                        Text(s.prewarm, style = fonts.bodySmall, textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
+                    }
                     if (s.note.isNotBlank()) {
                         Text(s.note, style = fonts.bodyMedium, textAlign = TextAlign.Center,
                             color = if (s.phase == Phase.Disconnected) colors.error else colors.onSurfaceVariant)
@@ -280,6 +291,9 @@ fun VoiceScreen(w: Workspace) {
                             else "Choose your speech services or a compatible Realtime server. Nothing is sent until you start.",
                             style = fonts.bodyMedium, textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
                     } else if (!s.active && v.mode == VoiceMode.Turns) {
+                        if (w.chat?.let(v::prewarms) == true) {
+                            Text("Model pre-warm on · Once per call", style = fonts.bodySmall, color = colors.primary)
+                        }
                         listOf(
                             Triple(if (v.chatAudio) "Chat audio" else "Transcription", v.stt, v.sttModel),
                             Triple("Speech", v.tts, v.ttsModel)

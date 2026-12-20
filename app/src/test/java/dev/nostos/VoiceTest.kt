@@ -100,7 +100,7 @@ class VoiceTest {
         MockWebServer().use { server ->
             val p = server.profile()
             val v = VoiceSettings(mode = VoiceMode.Realtime, realtime = p.id, realtimeModel = "Live test",
-                transcription = "Listen")
+                transcription = "Listen", prewarm = setOf(PrewarmTarget(p.id, p.model)))
             server.enqueue(MockResponse().setResponseCode(403))
             val rejected = create(v,p)
             try {
@@ -240,6 +240,164 @@ class VoiceTest {
         journal: VoiceJournal = Journal(), tools: ToolKit = kit(transport),
     ) = VoiceSession(this,VoiceConfig(settings,Chat(profileId = p.id, model = p.model),p,stt,tts),
         audio,transport,tools,journal) { stateLog.add(it) }
+
+    @Test fun prewarmRequiresOptInForThisEndpointAndModel() {
+        val chat = Chat(profileId = "desk", model = "Orion")
+        val defaults = VoiceSettings.read(obj("reviewTranscript" to true))
+        assertFalse(defaults.prewarms(chat))
+        val selected = defaults.withPrewarm(chat, true)
+        val restored = VoiceSettings.read(JSONObject(selected.json().toString()))
+        assertTrue(restored.prewarms(chat.copy(id = uid())))
+        assertFalse(restored.prewarms(chat.copy(model = "Cirrus")))
+        assertFalse(restored.prewarms(chat.copy(profileId = "laptop")))
+        assertFalse(restored.prewarms(chat.copy(realtime = true)))
+        assertFalse(restored.copy(mode = VoiceMode.Realtime).prewarms(chat))
+        assertEquals(defaults, restored.withPrewarm(chat, false))
+    }
+
+    @Test fun prewarmAtStartUsesOnlyCurrentModelAndNeverEntersHistory() = runBlocking {
+        MockWebServer().use { server ->
+            MockWebServer().use { audioServer ->
+                val p = server.profile().copy(credential = "chat-ref")
+                val audioProfile = audioServer.profile()
+                val chat = Chat(profileId = p.id, model = "Cirrus", draft = "Unsent",
+                    controls = Controls(instructions = "Custom directions", maxOutput = 512),
+                    attachment = Attachment(Kind.Text, "file", "text/plain", "Unsent file"))
+                val v = VoiceSettings(ttsModel = "Synth").withPrewarm(chat, true)
+                val scoped = Transport { base, ref -> if (p.base == base && ref == p.credential) "test" else "" }
+                val journal = Journal()
+                server.enqueue(mockJson("""{"choices":[{"message":{"content":""},"finish_reason":"length"}]}"""))
+                val call = VoiceSession(this, VoiceConfig(v, chat, p, audioProfile, audioProfile), audio, scoped,
+                    kit(scoped), journal) { stateLog.add(it) }
+                try {
+                    assertEquals(0, server.requestCount)
+                    call.start()
+                    assertEquals(Phase.Ready, latest.phase)
+                    assertNull(audio.input)
+                    eventually { latest.prewarm.startsWith("Pre-warm reply") }
+                    val request = server.takeRequest()
+                    assertEquals("/nested/test/v1/chat/completions", request.path)
+                    assertEquals("Bearer test", request.getHeader("Authorization"))
+                    val body = JSONObject(request.body.readUtf8())
+                    assertEquals(setOf("messages", "model", "stream", "max_tokens"), body.keys().asSequence().toSet())
+                    assertEquals("Cirrus", body.str("model"))
+                    assertEquals(1, body.getInt("max_tokens"))
+                    assertFalse(body.getBoolean("stream"))
+                    val only = body.getJSONArray("messages").objects().single()
+                    assertEquals(setOf("role", "content"), only.keys().asSequence().toSet())
+                    assertEquals("user", only.str("role"))
+                    assertEquals("Hi", only.str("content"))
+                    assertTrue(journal.entries.isEmpty())
+                    assertEquals(0, latest.turns)
+                    call.push()
+                    audio.audio()
+                    call.cancelPush()
+                    assertTrue(latest.prewarm.isEmpty())
+                    assertEquals(1, server.requestCount)
+                    assertEquals(0, audioServer.requestCount)
+                } finally { call.end() }
+            }
+        }
+    }
+
+    @Test fun responsesPrewarmIsStatelessAndAcceptsAOneTokenCutoff() = runBlocking {
+        MockWebServer().use { server ->
+            val p = server.profile(Protocol.Responses)
+            server.enqueue(mockJson("""{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[]}"""))
+            transport.prewarm(p, p.model)
+            val request = server.takeRequest()
+            assertEquals("/nested/test/v1/responses", request.path)
+            val body = JSONObject(request.body.readUtf8())
+            assertEquals(setOf("input", "model", "max_output_tokens", "stream", "store"), body.keys().asSequence().toSet())
+            assertEquals(1, body.getInt("max_output_tokens"))
+            assertFalse(body.getBoolean("store"))
+            assertFalse(body.getBoolean("stream"))
+            val only = body.getJSONArray("input").objects().single()
+            assertEquals("message", only.str("type"))
+            assertEquals("user", only.str("role"))
+            assertEquals("Hi", only.str("content"))
+        }
+    }
+
+    @Test fun prewarmRejectionAndUnexpectedToolNeverDisconnectOrRetry() = runBlocking {
+        MockWebServer().use { server ->
+            val p = server.profile()
+            val v = VoiceSettings(prewarm = setOf(PrewarmTarget(p.id, p.model)), handsFree = true)
+            server.enqueue(MockResponse().setResponseCode(400))
+            server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", server.url("/elsewhere")))
+            server.enqueue(mockJson("""{"error":{"message":"test"}}"""))
+            server.enqueue(mockJson("""{"choices":[{"message":{"tool_calls":[{}]},"finish_reason":"tool_calls"}]}"""))
+            for (i in 1..4) {
+                val journal = Journal()
+                val session = create(v, p, p, p, journal)
+                try {
+                    session.start()
+                    eventually { latest.prewarm == "Pre-warm unavailable" }
+                    assertEquals(Phase.Listening, latest.phase)
+                    assertTrue(latest.active && latest.hasMic)
+                    assertTrue(journal.entries.isEmpty())
+                    assertEquals(i, server.requestCount)
+                } finally { session.end() }
+            }
+            val blocked = create(v, p.copy(trusted = false), p, p)
+            try {
+                blocked.start()
+                eventually { latest.prewarm == "Pre-warm unavailable" }
+                assertEquals(4, server.requestCount)
+            } finally { blocked.end() }
+        }
+    }
+
+    @Test fun stalledPrewarmNeverHoldsUpTranscriptionAndDoesNotRepeatBetweenTurns() = runBlocking {
+        MockWebServer().use { server ->
+            val p = server.profile()
+            val v = VoiceSettings(ttsModel = "Synth", prewarm = setOf(PrewarmTarget(p.id, p.model)))
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            repeat(2) {
+                server.enqueue(mockJson("""{"text":"Hello"}"""))
+                server.enqueue(wave())
+            }
+            val requests = mutableListOf<String>()
+            val journal = Journal {
+                requests.add(it)
+                Message(role = Role.Assistant, text = "Ready", voice = true, status = Status.Playing)
+            }
+            val session = create(v, p, p, p, journal)
+            try {
+                session.start()
+                eventually { server.requestCount == 1 }
+                repeat(2) { turn ->
+                    session.push()
+                    audio.audio()
+                    session.releasePush()
+                    eventually { latest.phase == Phase.Ready && latest.turns == turn + 1 }
+                    assertTrue(latest.prewarm.isEmpty())
+                }
+                assertEquals(listOf("Hello", "Hello"), requests)
+                assertEquals(5, server.requestCount)
+                assertEquals(2, audio.players.size)
+            } finally { session.end() }
+        }
+    }
+
+    @Test fun losingFocusCancelsPendingPrewarmWithoutLateUiChanges() = runBlocking {
+        MockWebServer().use { server ->
+            val p = server.profile()
+            val v = VoiceSettings(prewarm = setOf(PrewarmTarget(p.id, p.model)))
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val session = create(v, p, p, p)
+            try {
+                session.start()
+                eventually { server.requestCount == 1 }
+                audio.focusLost()
+                yield()
+                assertEquals(Phase.Ended, latest.phase)
+                assertTrue(latest.prewarm.isEmpty())
+                assertFalse(latest.active)
+                assertTrue(audio.released)
+            } finally { session.end() }
+        }
+    }
 
     @Test fun mutedCancelledTooShortAndLostFocusDoNotSend() = runBlocking {
         MockWebServer().use { server ->

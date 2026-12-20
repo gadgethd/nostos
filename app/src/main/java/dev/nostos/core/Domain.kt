@@ -197,6 +197,9 @@ data class Chat(
     val retryTurn: String = "",
 )
 
+/** A wake-up request is an explicit opt-in for one model at one saved endpoint. */
+data class PrewarmTarget(val profileId: String, val model: String)
+
 data class VoiceSettings(
     val mode: VoiceMode = VoiceMode.Turns,
     val realtime: String = "", val realtimeModel: String = "", val realtimeVoice: String = "",
@@ -205,7 +208,16 @@ data class VoiceSettings(
     val handsFree: Boolean = false, val vadThreshold: Int = 700, val transcription: String = "",
     val rawPcm: Boolean = false, val chatAudio: Boolean = false, val defaultSpeech: Boolean = false,
     val reviewTranscript: Boolean = false,
+    val prewarm: Set<PrewarmTarget> = emptySet(),
 ) {
+    fun prewarms(chat: Chat) = mode == VoiceMode.Turns && !chat.realtime &&
+        PrewarmTarget(chat.profileId, chat.model) in prewarm
+
+    fun withPrewarm(chat: Chat, enabled: Boolean): VoiceSettings {
+        val target = PrewarmTarget(chat.profileId, chat.model)
+        return copy(prewarm = if (enabled) prewarm + target else prewarm - target)
+    }
+
     val hasSpeechModel get() = ttsModel.isNotBlank() || defaultSpeech
 
     /** A provider change requires an explicit choice of its model and voice. */
@@ -219,13 +231,16 @@ data class VoiceSettings(
         "voice" to realtimeVoice, "stt" to stt, "sttModel" to sttModel, "tts" to tts,
         "ttsModel" to ttsModel, "ttsVoice" to ttsVoice, "handsFree" to handsFree,
         "threshold" to vadThreshold, "transcription" to transcription, "rawPcm" to rawPcm, "chatAudio" to chatAudio, "defaultSpeech" to defaultSpeech,
-        "reviewTranscript" to reviewTranscript)
+        "reviewTranscript" to reviewTranscript,
+        "prewarm" to JSONArray(prewarm.map { obj("profile" to it.profileId, "model" to it.model) }))
     companion object {
         fun read(j: JSONObject) = VoiceSettings(j.enum("mode", VoiceMode.Turns), j.str("realtime"),
             j.str("model"), j.str("voice"), j.str("stt"), j.str("sttModel"), j.str("tts"),
             j.str("ttsModel"), j.str("ttsVoice"), j.optBoolean("handsFree"), j.optInt("threshold", 700),
             j.str("transcription"), j.optBoolean("rawPcm"), j.optBoolean("chatAudio"), j.optBoolean("defaultSpeech"),
-            j.optBoolean("reviewTranscript"))
+            j.optBoolean("reviewTranscript"), j.optJSONArray("prewarm").objects()
+                .map { PrewarmTarget(it.str("profile"), it.str("model")) }
+                .filter { it.profileId.isNotBlank() && it.model.isNotBlank() }.toSet())
     }
 }
 

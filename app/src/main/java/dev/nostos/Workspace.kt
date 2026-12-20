@@ -249,7 +249,9 @@ class Workspace(private val app: Application, private val db: History = History(
             }
             if (chat?.profileId == p.id) { chat = null; messages = emptyList() }
             profiles = profiles.filterNot { it.id == p.id }
-            preferences(prefs.copy(selected = prefs.selected.takeUnless { it == p.id }.orEmpty(), lastChat = chat?.id.orEmpty()))
+            val voice = prefs.voice.copy(prewarm = prefs.voice.prewarm.filterNot { it.profileId == p.id }.toSet())
+            preferences(prefs.copy(selected = prefs.selected.takeUnless { it == p.id }.orEmpty(),
+                lastChat = chat?.id.orEmpty(), voice = voice))
         }
     }
 

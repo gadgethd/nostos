@@ -37,6 +37,8 @@ Open **Settings → Voice** or tap the waveform in an empty composer.
 
 To split providers, add a **Voice service only** endpoint. Neither mode contacts a fallback speech provider. Chat audio enables transcript review by default. Grant microphone access when starting a call. Hold to talk or choose hands-free and adjust the noise threshold. The hand button interrupts playback. The route picker lists call devices Android makes available. Leaving the foreground ends the call.
 
+If your server swaps models out of memory, enable **Pre-warm chat model** under **Turn-based → Send to the current chat** and save. Nostos sends “Hi” once at call start with a one-token output limit while you can begin speaking. The switch applies only to that model and endpoint, including calls from the assistant. It starts off. This extra request can incur charges. It sends no conversation history and cannot guarantee a cache hit.
+
 ## Android assistant
 
 Go to **Settings → Default assistant → Set as default assistant**, then choose Nostos in Android’s digital assistant settings. **Try the overlay** works before changing the default. Use the configured assistant gesture or button while unlocked.
