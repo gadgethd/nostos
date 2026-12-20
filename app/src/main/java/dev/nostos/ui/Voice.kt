@@ -155,7 +155,13 @@ fun VoiceSetup(w: Workspace) {
             }
             CatalogField(w, speech, Service.Speech, "Voice (optional)", v.ttsVoice, hint = "Server default",
                 voiceFor = v.ttsModel) { v = v.copy(ttsVoice = it.take(120)) }
-            Choices(listOf(false, true), v.rawPcm, { if (it) "PCM · 24 kHz" else "WAV" }) { v = v.copy(rawPcm = it) }
+            if (speech != null) Panel {
+                Toggle("Stream speech over WebSocket", v.streamSpeech,
+                    "Send reply text to /api/tts/stream on this server without an API key. Requires a compatible speech model.") {
+                    v = v.copy(streamSpeech = it)
+                }
+            }
+            if (!v.streamSpeech) Choices(listOf(false, true), v.rawPcm, { if (it) "PCM · 24 kHz" else "WAV" }) { v = v.copy(rawPcm = it) }
             SpeechPreview(w, v)
         }
         OutlinedButton({ w.rememberVoiceForm(v); w.editProfile() }, Modifier.fillMaxWidth().heightIn(min = 50.dp)) {

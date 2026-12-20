@@ -10,13 +10,17 @@ Built in Kotlin with Jetpack Compose and Material 3. No Nostos account, analytic
 
 ## Install and connect
 
-1. Download [Nostos-v0.1.3.apk](https://github.com/gadgethd/nostos/releases/download/v0.1.3/Nostos-v0.1.3.apk) and its [SHA-256 file](https://github.com/gadgethd/nostos/releases/download/v0.1.3/Nostos-v0.1.3.apk.sha256) from the [v0.1.3 release](https://github.com/gadgethd/nostos/releases/tag/v0.1.3). Compare the digest with [the tested build](releases/v0.1.3.sha256). On a computer you can run `sha256sum -c Nostos-v0.1.3.apk.sha256` in the download directory.
-2. Open the APK on Android and allow that installer when prompted. You can also use `adb install -r Nostos-v0.1.3.apk` on a connected test device.
+1. Download [Nostos-v0.1.4.apk](https://github.com/gadgethd/nostos/releases/download/v0.1.4/Nostos-v0.1.4.apk) and its [SHA-256 file](https://github.com/gadgethd/nostos/releases/download/v0.1.4/Nostos-v0.1.4.apk.sha256) from the [v0.1.4 release](https://github.com/gadgethd/nostos/releases/tag/v0.1.4). Compare the digest with [the tested build](releases/v0.1.4.sha256). On a computer you can run `sha256sum -c Nostos-v0.1.4.apk.sha256` in the download directory.
+2. Open the APK on Android and allow that installer when prompted. You can also use `adb install -r Nostos-v0.1.4.apk` on a connected test device.
 3. Tap **Connect an endpoint** and enter an IP address, a host with an optional port, or a full base URL such as `https://ai.example/lab/v1`. Bare addresses use HTTPS and add `/v1` if you leave out the path. Full URLs keep your prefix. Enter a key if needed.
 4. Select **Chat Completions** or **Responses**. **Save** looks up the catalogs and lets you pick a model. **Discover services & models** shows a summary first. To configure voice with the same address, choose **Save & set up voice**. For offline setup, turn off **Discover on save** and type a model ID.
 5. Check the model and destination above the chat. Selecting a different destination starts a separate conversation. The menu opens local search, pins and archives. **Explore offline** lets you use the app before adding a server.
 
 For an unencrypted private network, enter a literal private address, read the warning and enable **Trust this LAN endpoint** for that profile. HTTP and WS expose keys, prompts and audio in transit. Prefer HTTPS. On Android 17, grant local network access in the editor or Nostos settings for LAN servers. On systems with a separate app network switch, enable that permission too. [Network policy and privacy](docs/privacy.md)
+
+## New in v0.1.4
+
+For a gateway with streaming speech, open **Settings → Voice → Turn-based → Speak the reply**. Choose the streaming model, enable **Stream speech over WebSocket**, tap **Preview speech** and save. This uses the same server at `/api/tts/stream` without sending the API key. The app sends the completed chat reply and plays audio as frames arrive. Transcription and chat still use their existing routes.
 
 ## New in v0.1.3
 
@@ -69,7 +73,7 @@ Open **Settings → Voice** or tap the waveform in an empty composer.
 
 | Mode | What to configure |
 | --- | --- |
-| Turn-based | One server can handle all three steps. Select **Transcriptions** or **Chat audio** for compatible audio-input models. Pick or type a **Speech model** and use **Preview speech**. Choose WAV or explicitly supported raw PCM. |
+| Turn-based | One server can handle all three steps. Select **Transcriptions** or **Chat audio** for compatible audio-input models. Pick or type a **Speech model** and use **Preview speech**. Choose WAV, raw PCM or compatible WebSocket speech. |
 | Realtime | Choose a compatible WebSocket service and model. Enter a voice and input transcription model if needed. Each session starts fresh. Audio starts after compatible session settings are confirmed. |
 
 To split providers, add a **Voice service only** endpoint. Neither mode contacts a fallback speech provider. Chat audio enables transcript review by default. Grant microphone access when starting a call. In hands-free mode, adjust the noise threshold in voice settings. The hand button interrupts playback. The route picker lists call devices Android makes available. Leaving the foreground ends the call.
@@ -94,7 +98,7 @@ All screenshots use synthetic data. The addresses are hidden with the in-app pri
 
 ## Compatibility and verification
 
-[Capability matrix](docs/capabilities.md) · [Checks and fixture guide](docs/testing.md) · [Release notes](releases/v0.1.3.md)
+[Capability matrix](docs/capabilities.md) · [Checks and fixture guide](docs/testing.md) · [Release notes](releases/v0.1.4.md)
 
 The test gateway supported streaming chat, native function results, on-screen panels, vision and turn-based voice on selected routes. Responses varied by model. A separate WebSocket fixture verified Realtime, interruption and tool results. Check the matrix before choosing a mode.
 

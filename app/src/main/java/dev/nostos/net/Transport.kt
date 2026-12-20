@@ -229,6 +229,16 @@ class Transport(
         }
     }
 
+    internal fun speechSocket(profile: Profile, listener: WebSocketListener): WebSocket {
+        val dest = Destination.parse(profile.base, profile.trusted)
+        requireSafe(dest.url.encodedPath.trimEnd('/') in setOf("", "/v1", "/api"),
+            "Streaming speech needs a server root, /v1 or /api base URL.")
+        // Explicit speech opt-in permits this one sibling path, never the chat credential.
+        val api = Destination.parse(dest.url.newBuilder().encodedPath("/api").build().toString(), profile.trusted)
+        val req = request(api, api.route("tts/stream"), "", "").build()
+        return client(api).newBuilder().pingInterval(20, TimeUnit.SECONDS).build().newWebSocket(req, listener)
+    }
+
     fun realtime(profile: Profile, model: String, listener: WebSocketListener): WebSocket {
         val dest = Destination.parse(profile.base, profile.trusted)
         val target = dest.route("realtime").newBuilder().addQueryParameter("model", model).build()

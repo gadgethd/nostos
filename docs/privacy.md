@@ -9,6 +9,7 @@
 | Send or regenerate | The selected model ID, chat history, included files, instructions, controls, tool definitions and relevant tool results go to that chat's server. Responses requests set `store` to false. Server retention and remote actions remain under the operator's control. |
 | Turn-based voice | Captured WAV to the selected transcription service. The resulting text goes to the current conversation. Speakable reply text goes to the selected synthesis service. If enabled, review happens after recognition and before sending to chat. |
 | Pre-warm chat model | Optional once per turn-based call, after microphone permission and audio focus. Sends “Hi” and the chosen model ID to the chat server with that profile’s credential and a one-token output limit. No audio, history, instructions, attachments or tool definitions are included. |
+| WebSocket speech | Optional in turn-based mode. Sends the finished reply or sample, selected model and voice to `/api/tts/stream` on the speech server. This separate opt-in allows that path outside `/v1` with the same scheme security, host and port. The client omits the API key. A provider change resets the option. |
 | Preview speech | A fixed sample sentence and selected synthesis settings go to the speech service. The microphone remains closed. |
 | Realtime | Live audio frames and configured session settings go to the selected WebSocket server. Calls do not import prior text chats. |
 | Calculator or panel | The function acknowledgment or result goes to the current model. Panel choices stay local. |

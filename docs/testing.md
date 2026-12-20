@@ -46,8 +46,8 @@ python3 -u tools/fixture.py
 In another terminal, verify the artifact and run the [black-box check](../tools/device_smoke.py).
 
 ```sh
-python3 tools/verify_apk.py v0.1.3
-python3 tools/device_smoke.py dist/Nostos-v0.1.3.apk
+python3 tools/verify_apk.py v0.1.4
+python3 tools/device_smoke.py dist/Nostos-v0.1.4.apk
 ```
 
 This installs the APK, verifies a rejected HTTP profile, approves that exact destination and chooses chat, transcription and speech settings from a single server. It checks a streamed reply and usage, approves the calculator, opens an assistant panel and verifies draft isolation. It removes its port mapping, force-stops the app, relaunches offline, reopens the saved conversation and verifies cached Realtime and speech choices. It refuses to overwrite an installation or operate on a physical device. The test app and its synthetic history remain available for inspection.
@@ -66,7 +66,7 @@ Run `adb reverse tcp:8765 tcp:8765` with the fixture still running. Use the exis
 1. In the editor, enter a host and optional port with no scheme. Check the expanded HTTPS URL. A bare address adds `/v1`, while the example fixture needs its explicit `/demo/v1` prefix. No requests should appear while typing.
 2. Choose **Discover services & models** and check the five API routes. Try **Save & set up voice**. Select `Orion`. The only reported transcription model is `Listen`. Pick `Sonata` and `Cove` for speech, then check `Call` and `Wren` in Realtime. All use the same profile.
 3. Preview speech with the fixture available. Check that the synthesis model becomes **Used here** and remains available after a refresh. Stop the fixture. Open each picker offline and check that a failed refresh leaves previous choices intact.
-4. For an upgrade, install the published v0.1.2 APK on a separate test emulator. Save a conversation, a draft, voice IDs and the pre-warm toggle. Install v0.1.3 over it with `adb install -r`. Check the original settings offline before refreshing and verify the selection after a fresh lookup.
+4. For an upgrade, install the published v0.1.3 APK on a separate test emulator. Save a conversation, a draft, voice IDs and the pre-warm toggle. Install v0.1.4 over it with `adb install -r`. Check the original settings offline before refreshing and verify the selection after a fresh lookup.
 
 ### On-device tools
 
@@ -83,6 +83,10 @@ For the pre-warm check, turn on **Pre-warm chat model** in **Send to the current
 
 The peer checks the WAV format and returns fixed transcripts in sequence. It does no speech recognition. The first turn exercises an approved calculator call and a spoken result. The second shows the route panel. Interrupt during speech, inspect history and try another turn. Look for `transcribe`, `calculator-returned`, `panel-returned` and `synthesis`. Test hands-free with non-silent synthetic samples, a quiet gap and a second utterance after playback. Check that capture pauses through playback, then enable **Interrupt by speaking** and try a second utterance during playback. Confirm mute and leaving the app stop capture.
 
+### WebSocket speech
+
+Use a compatible test gateway and a streaming model. Enable **Stream speech over WebSocket**, play a sample, save and start a turn-based call. Confirm Android plays the advertised sample rate and returns to listening. The JVM tests also cover multi-phrase delivery on one anonymous connection, incorrect formats, bad sequences and a rejected message.
+
 ### Realtime
 
 Select **Realtime** and point its WebSocket service at the test profile. Supply a synthetic model ID such as `Call`. Select push-to-talk, start a new session and hold push-to-talk for at least a second per turn. The fixture requires negotiated 24 kHz mono PCM16, client turn detection and disabled automatic truncation.
@@ -93,7 +97,7 @@ Remove the test mapping with `adb reverse --remove tcp:8765` and stop the fixtur
 
 ## Release coverage
 
-The v0.1.3 suite covers hands-free voice, managed gateway catalogs and on-device MCP. It includes eight Python tests for publishing and UI automation, 77 JVM tests and 14 instrumentation tests per Android version. Run the instrumentation suite on API 31, 35 and 37. Let initial Android setup finish before starting the suite. A system dialog can take focus away from the app during a test.
+The v0.1.4 suite covers WebSocket speech, hands-free voice, managed gateway catalogs and on-device MCP. It includes eight Python tests for publishing and UI automation, 80 JVM tests and 14 instrumentation tests per Android version. Run the instrumentation suite on API 31, 35 and 37. Let initial Android setup finish before starting the suite. A system dialog can take focus away from the app during a test.
 
 Check the signed APK separately with the commands above. The smoke test refuses an existing installation and prints the digest. For an upgrade test, install the older APK first on a separate emulator.
 

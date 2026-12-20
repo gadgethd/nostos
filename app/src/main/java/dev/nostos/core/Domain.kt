@@ -233,7 +233,7 @@ data class VoiceSettings(
     val rawPcm: Boolean = false, val chatAudio: Boolean = false, val defaultSpeech: Boolean = false,
     val reviewTranscript: Boolean = false,
     val prewarm: Set<PrewarmTarget> = emptySet(),
-    val voiceInterruptions: Boolean = false,
+    val voiceInterruptions: Boolean = false, val streamSpeech: Boolean = false,
 ) {
     fun prewarms(chat: Chat) = mode == VoiceMode.Turns && !chat.realtime &&
         PrewarmTarget(chat.profileId, chat.model) in prewarm
@@ -248,14 +248,14 @@ data class VoiceSettings(
     /** A provider change requires an explicit choice of its model and voice. */
     fun selectTranscription(id: String) = if (stt == id) this else copy(stt = id, sttModel = "")
     fun selectSpeech(id: String) = if (tts == id) this else copy(tts = id, ttsModel = "",
-        ttsVoice = "", defaultSpeech = false, rawPcm = false)
+        ttsVoice = "", defaultSpeech = false, rawPcm = false, streamSpeech = false)
     fun selectRealtime(id: String) = if (realtime == id) this else copy(realtime = id,
         realtimeModel = "", realtimeVoice = "", transcription = "")
 
     fun json() = obj("mode" to mode.name, "realtime" to realtime, "model" to realtimeModel,
         "voice" to realtimeVoice, "stt" to stt, "sttModel" to sttModel, "tts" to tts,
         "ttsModel" to ttsModel, "ttsVoice" to ttsVoice, "listenOnOpen" to handsFree,
-        "voiceInterruptions" to voiceInterruptions,
+        "voiceInterruptions" to voiceInterruptions, "streamSpeech" to streamSpeech,
         "threshold" to vadThreshold, "transcription" to transcription, "rawPcm" to rawPcm, "chatAudio" to chatAudio, "defaultSpeech" to defaultSpeech,
         "reviewTranscript" to reviewTranscript,
         "prewarm" to JSONArray(prewarm.map { obj("profile" to it.profileId, "model" to it.model) }))
@@ -267,7 +267,7 @@ data class VoiceSettings(
             j.optBoolean("reviewTranscript"), j.optJSONArray("prewarm").objects()
                 .map { PrewarmTarget(it.str("profile"), it.str("model")) }
                 .filter { it.profileId.isNotBlank() && it.model.isNotBlank() }.toSet(),
-            j.optBoolean("voiceInterruptions"))
+            j.optBoolean("voiceInterruptions"), j.optBoolean("streamSpeech"))
     }
 }
 

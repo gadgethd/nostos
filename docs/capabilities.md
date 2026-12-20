@@ -61,6 +61,7 @@ Closing the HTTP stream verifies local cancellation. Server compute and any alre
 | --- | --- | --- |
 | Read model IDs | Verified from the prefixed `models` route | Manual entry and saved catalogs also work offline. |
 | Speech synthesis | Verified via `audio/speech` with an explicitly selected model and PCM16 WAV at 48 kHz | Supply the exact synthesis model ID. Preview it before a call. Model discovery did not establish a speech catalog. |
+| Streaming speech output | Verified on Android with a compatible gateway | The assistant played mono PCM16 at 48 kHz from `/api/tts/stream` and resumed listening. This socket receives text. It does not accept microphone audio. |
 | File transcription | Inconclusive | One request succeeded at the HTTP layer. Subsequent attempts failed with HTTP 500 and a server memory error. No reliable recognition claim for that route. |
 | Split turn-based voice | Verified on Android | A separate, locally hosted offline recognizer, gateway chat, an approved calculator call and gateway synthesis produced spoken answers across turns. The recognizer ran outside the app. |
 | Turn-based with all inference on the gateway | Verified on Android, with limitations | A Chat audio request handled transcription, then chat called the calculator and speech played. Recognition errors and a disconnect occurred during testing. Review transcripts. |

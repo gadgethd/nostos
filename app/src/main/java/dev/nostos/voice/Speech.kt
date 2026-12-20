@@ -144,6 +144,7 @@ class Speech(private val transport: Transport) {
         requireSafe(text.isNotBlank() && text.length <= 16_000, "Reply saved as text. It is too long or empty for speech.")
         val dest = Destination.parse(profile.base, profile.trusted)
         requireSafe(settings.hasSpeechModel, "Choose a speech model or explicitly use the server default.")
+        if (settings.streamSpeech) return transport.streamSpeech(profile, settings, text, output)
         val body = obj("input" to text, "model" to settings.ttsModel.takeIf { it.isNotBlank() },
             "voice" to settings.ttsVoice.takeIf { it.isNotBlank() },
             "response_format" to if (settings.rawPcm) "pcm" else "wav")
