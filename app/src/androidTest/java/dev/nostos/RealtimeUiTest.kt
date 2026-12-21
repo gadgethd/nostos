@@ -200,7 +200,7 @@ class RealtimeUiTest {
         assertFalse(w.voice.active || audio.listening)
         chat.enqueue(MockResponse().setHeader("Content-Type", "application/json")
             .setBody("""{"choices":[{"message":{"content":"The oak."},"finish_reason":"stop"}]}"""))
-        ui.tapSend()
+        ui.tapSend(afterTyping = false)
         text("Continue").performClick()
         waitFor { !w.sending && w.messages.lastOrNull()?.text == "The oak." }
         val body = JSONObject(chat.takeRequest().body.readUtf8()).getJSONArray("messages")

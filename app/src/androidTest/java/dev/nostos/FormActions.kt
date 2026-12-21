@@ -1,8 +1,11 @@
 package dev.nostos
 
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.ComposeTestRule
@@ -18,10 +21,29 @@ internal fun ComposeTestRule.activateAfterEdit(label: String) {
 
 // Keep a real touch here. A click at the composer's previous position can land
 // on the text field or keyboard instead, even when the send action is enabled.
-internal fun ComposeTestRule.tapSend(button: SemanticsNodeInteraction = onNodeWithContentDescription("Send message")) {
+internal fun ComposeTestRule.tapSend(
+    button: SemanticsNodeInteraction = onNodeWithContentDescription("Send message"),
+    afterTyping: Boolean = true,
+) {
     button.assertIsEnabled()
+    // A picker or a restored draft can leave the editor focused with the keyboard closed.
+    if (afterTyping) awaitTypingKeyboard(button)
     awaitStableTarget(button, scroll = false)
     button.assertIsDisplayed().assertIsEnabled().performClick()
+}
+
+private fun ComposeTestRule.awaitTypingKeyboard(button: SemanticsNodeInteraction) {
+    // The first keyboard after a cold start can arrive after an entire stable
+    // interval. CI enables the software keyboard on its hardware-keyboard AVDs.
+    // Match the editor in this window so an underlying chat cannot affect ASSIST.
+    val root = button.fetchSemanticsNode().root as ViewRootForTest
+    val editing = onAllNodes(hasTestTag("draft") and isFocused()).fetchSemanticsNodes().any { it.root === root }
+    val view = root.view
+    if (editing && Settings.Secure.getInt(view.context.contentResolver, "show_ime_with_hard_keyboard", 0) == 1) {
+        waitUntil(timeoutMillis = 15_000) {
+            runOnUiThread { view.hasWindowFocus() && view.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true }
+        }
+    }
 }
 
 private fun ComposeTestRule.awaitStableTarget(button: SemanticsNodeInteraction, scroll: Boolean) {

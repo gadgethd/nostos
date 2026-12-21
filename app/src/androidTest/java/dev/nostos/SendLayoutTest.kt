@@ -50,7 +50,7 @@ class SendLayoutTest {
         ui.onRoot().performTouchInput { click(original.center) }
         ui.onNodeWithTag("draft").assertTextEquals(chat.draft)
         assertEquals(0, server.requestCount)
-        ui.tapSend()
+        ui.tapSend(afterTyping = false)
         ui.waitUntil(10_000) { !w.sending && w.messages.lastOrNull()?.text == "North." }
         assertEquals(listOf(chat.draft, "North."), w.messages.map { it.text })
         assertEquals("", w.chat?.draft)

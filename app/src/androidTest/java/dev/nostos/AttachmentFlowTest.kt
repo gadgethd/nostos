@@ -24,6 +24,7 @@ import org.junit.Assert.*
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 
 /** Exercise the actual activity result contracts without opening a camera or any personal files. */
 @RunWith(AndroidJUnit4::class)
@@ -140,7 +141,7 @@ class AttachmentFlowTest {
         icon("Send message").assertIsNotEnabled()
         ui.runOnIdle { w.choose(profile, "Vision") }
         answer("Blue.")
-        ui.tapSend()
+        ui.tapSend(afterTyping = false)
         waitFor { !w.sending && w.messages.lastOrNull()?.text == "Blue." }
         val body = JSONObject(server.takeRequest().body.readUtf8())
         val content = body.getJSONArray("messages").objects().last().getJSONArray("content")
@@ -216,11 +217,21 @@ class AttachmentFlowTest {
         val response = "**Double it**\n\n${backticks}kotlin\n$code\n$backticks"
         answer(response)
         draft().performTextInput("Show a formula")
+        draft().assertIsFocused().assertTextEquals("Show a formula")
+        ui.runOnIdle {
+            assertEquals(document.name, w.chat?.attachment?.name)
+            assertTrue(w.canSend)
+        }
         ui.tapSend()
-        waitFor { !w.sending && w.messages.lastOrNull()?.text == response }
-        val body = server.takeRequest().body.readUtf8()
+        val request = server.takeRequest(15, TimeUnit.SECONDS)
+        assertNotNull("No document request reached the test server. Sending=${w.sending}, messages=${w.messages.size}", request)
+        val body = requireNotNull(request).body.readUtf8()
         assertTrue("Sample: 21 twice" in body)
         assertFalse(document.name in body)
+        waitFor { !w.sending }
+        assertEquals(1, server.requestCount)
+        assertEquals(Status.Complete, w.messages.lastOrNull()?.status)
+        assertEquals(response, w.messages.last().text)
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         fun copied() = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()
         icon("Copy code").performClick()
