@@ -62,6 +62,10 @@ private class AudioProbe : VoiceDevice {
 
 private class Journal(private val ask: suspend (String) -> Message = { error("Unexpected generation") }) : VoiceJournal {
     val entries = linkedMapOf<String,Message>()
+    val recordings = linkedMapOf<String, Pair<Int, Boolean>>()
+    override fun audio(id: String, format: Pcm, chunks: List<ByteArray>, partial: Boolean) {
+        recordings[id] = chunks.sumOf { it.size } to partial
+    }
     val used = mutableListOf<Triple<String, Service, String>>()
     override fun used(server: Profile, service: Service, model: String, voice: String) {
         used.add(Triple(server.id, service, model))
@@ -145,6 +149,9 @@ class VoiceTest {
                             val id = "r${++n}"
                             send("response.created","response" to obj("id" to id))
                             if (!answer) {
+                                send("response.output_audio_transcript.done","response_id" to id,"transcript" to "Checking.")
+                                send("response.output_audio.delta","response_id" to id,"item_id" to "intro",
+                                    "content_index" to 0, "delta" to Base64.getEncoder().encodeToString(ByteArray(9600)))
                                 val call = obj("type" to "function_call","id" to "item","call_id" to "live-action",
                                     "name" to "calculator","arguments" to "")
                                 send("response.output_item.added","response_id" to id,"item" to call)
@@ -156,6 +163,7 @@ class VoiceTest {
                                 send("response.done","response" to obj("id" to id, "status" to "completed", "output" to JSONArray().put(call)))
                             } else {
                                 send("response.output_audio_transcript.delta","response_id" to id,"delta" to "Forty two")
+                                send("response.output_audio_transcript.done","response_id" to id,"transcript" to "Forty two")
                                 send("response.output_audio.delta","response_id" to id,"item_id" to "a$turn",
                                     "content_index" to 0, "delta" to Base64.getEncoder().encodeToString(ByteArray(48000)))
                                 if (turn == 1) send("response.done","response" to obj("id" to id,"status" to "completed","output" to JSONArray()))
@@ -172,9 +180,15 @@ class VoiceTest {
                 session.start()
                 eventually { latest.phase == Phase.Ready }
                 assertEquals(listOf("session.update"),sent.map { it.str("type") })
+                audio.autoDrain = false
                 session.push()
                 audio.audio()
                 session.releasePush()
+                eventually { latest.phase == Phase.Tool && audio.players.size == 1 }
+                assertFalse(sent.any { it.str("type") == "conversation.item.create" })
+                val onset = latest.firstAudioMs
+                audio.autoDrain = true
+                audio.players.single().gate.complete(Unit)
                 eventually { latest.phase == Phase.Ready && latest.turns == 1 }
                 val item = sent.single { it.str("type") == "conversation.item.create" }.getJSONObject("item")
                 assertEquals("function_call_output",item.str("type"))
@@ -185,7 +199,10 @@ class VoiceTest {
                 assertEquals(latest.turnId,journal.entries.values.last().turnId)
                 assertTrue(latest.turnId.isNotBlank())
                 assertEquals(listOf(Triple(p.id, Service.Realtime, v.realtimeModel)), journal.used)
-                assertEquals("Forty two",journal.entries.values.last().text)
+                assertEquals(2, audio.players.size)
+                assertEquals(onset, latest.firstAudioMs)
+                assertEquals("Checking. Forty two", journal.entries.values.last().text)
+                assertEquals(57_600 to false, journal.recordings[journal.entries.values.last().id])
                 assertEquals(Status.Complete,journal.entries.values.last().status)
                 audio.autoDrain = false
                 audio.played = 173
@@ -197,6 +214,7 @@ class VoiceTest {
                 assertEquals(Phase.Ready,latest.phase)
                 assertTrue(audio.players.last().stopped)
                 assertEquals(Status.Interrupted,journal.entries.values.last().status)
+                assertEquals(48_000 to true, journal.recordings[journal.entries.values.last().id])
                 eventually { sent.any { it.str("type") == "conversation.item.truncate" } }
                 val truncate = sent.single { it.str("type") == "conversation.item.truncate" }
                 assertEquals("a2", truncate.str("item_id"))

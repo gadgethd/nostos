@@ -98,6 +98,7 @@ class VoiceSession(
     private var itemId = ""
     private var contentIndex = 0
     private var truncating = ""
+    private var speechPrefix = ""
     private var lastSpeech = ""
     private val pendingUsers = ArrayDeque<Message>()
     private val transcripts = mutableMapOf<String, Message>()
@@ -384,6 +385,7 @@ class VoiceSession(
         capture = false
         turnStart = System.nanoTime()
         activeTurn = uid()
+        speechPrefix = ""
         lastSpeech = ""
         val version = ++turnVersion
         emit(state.copy(turns = state.turns + 1, turnId = activeTurn, firstAudioMs = null, level = 0f))
@@ -450,11 +452,13 @@ class VoiceSession(
     }
 
     private fun newPlayback(version: Int): Playback {
-        if (!config.chat.temporary) replyAudio = ReplyAudio()
+        // A single Realtime turn may have spoken segments on either side of a tool.
+        if (!config.chat.temporary && replyAudio == null) replyAudio = ReplyAudio()
         val player = device.playback(scope) {
             scope.launch {
                 if (turnVersion == version && output != null) {
-                    emit(state.copy(phase = Phase.Speaking, firstAudioMs = (System.nanoTime() - turnStart) / 1_000_000))
+                    emit(state.copy(phase = if (state.phase == Phase.Tool) Phase.Tool else Phase.Speaking,
+                        firstAudioMs = state.firstAudioMs ?: (System.nanoTime() - turnStart) / 1_000_000))
                     energyJob?.cancel()
                     energyJob = launch {
                         while (turnVersion == version && output != null && isActive) {
@@ -467,6 +471,17 @@ class VoiceSession(
         }
         playback = player
         return player
+    }
+
+    /** A spoken permission prompt owns a separate player. Never overwrite an undrained reply. */
+    private suspend fun finishSegment() {
+        val current = playback ?: return
+        current.drain()
+        currentCoroutineContext().ensureActive()
+        playback = null
+        itemId = ""
+        energyJob?.cancel()
+        emit(state.copy(phase = Phase.Tool, playbackLevel = 0f))
     }
 
     private fun saveAudio(partial: Boolean) {
@@ -588,11 +603,11 @@ class VoiceSession(
             }
             "response.output_audio_transcript.delta", "response.output_text.delta" -> {
                 lastSpeech += j.str("delta")
-                save(m.copy(text = lastSpeech, status = Status.Playing))
+                save(m.copy(text = speechPrefix + lastSpeech, status = Status.Playing))
             }
             "response.output_audio_transcript.done" -> {
                 lastSpeech = j.str("transcript", lastSpeech)
-                save(m.copy(text = lastSpeech, status = Status.Playing))
+                save(m.copy(text = speechPrefix + lastSpeech, status = Status.Playing))
             }
             "response.done" -> {
                 generating = false
@@ -608,8 +623,11 @@ class VoiceSession(
                         "Repeated or excessive Realtime tool call blocked.")
                     phase(Phase.Tool)
                     watchdog?.cancel()
+                    speechPrefix = m.text.trimEnd().let { if (it.isEmpty()) "" else "$it " }
+                    lastSpeech = ""
                     working = scope.launch {
                         for (action in actions) {
+                            if (action.name != dev.nostos.tools.ShowPanel.NAME) finishSegment()
                             val prev = requireNotNull(output)
                             val card = ToolCard(action.id, action.name, action.arguments, round = round)
                             save(prev.copy(cards = prev.cards + card))
@@ -618,6 +636,8 @@ class VoiceSession(
                             save(prev.copy(cards = prev.cards + result))
                             requireNotNull(wire).toolResult(result)
                         }
+                        // Display-only tools render at once, even when the introduction is still playing.
+                        finishSegment()
                         wantsResponse = true
                         requireNotNull(wire).requestResponse()
                         phase(Phase.Thinking)
