@@ -36,7 +36,10 @@ fun Profile.binding(service: Service, voice: VoiceSettings = settings.voice): St
         Service.Chat, Service.Responses -> listOf(model, stream, usage, settings.templateOptions)
         Service.Transcription, Service.ChatAudio -> listOf(voice.sttModel, voice.chatAudio, voice.defaultStt)
         Service.Speech -> listOf(voice.ttsModel, voice.ttsVoice, voice.rawPcm, voice.streamSpeech, voice.defaultSpeech)
-        Service.Realtime -> listOf(voice.realtimeModel, voice.realtimeVoice, voice.transcription, acceptsMissingLimit(voice))
+        Service.Realtime -> buildList<Any> {
+            addAll(listOf(voice.realtimeModel, voice.realtimeVoice, voice.transcription, acceptsMissingLimit(voice)))
+            if (cancelsWithoutTrim(voice)) add("cancelOnly")
+        }
         else -> listOf(gatewayCatalogs)
     }
     val bytes = JSONArray(listOf(id, service.name, route.url.toString(), route.credential, route.scope.plain,
@@ -69,7 +72,7 @@ fun Profile.destinationId(service: Service): String {
 }
 
 /** An exception granted to one server cannot follow a model onto a new WebSocket route. */
-fun Profile.limitScope(voice: VoiceSettings): String {
+fun Profile.realtimeScope(voice: VoiceSettings): String {
     if (voice.realtime != id || !voice.realtimeModel.trim().validId()) return ""
     val url = runCatching { resolve(Service.Realtime).url.toString() }.getOrNull() ?: return ""
     val value = JSONArray(listOf(id, url, voice.realtimeModel.trim())).toString()
@@ -77,7 +80,10 @@ fun Profile.limitScope(voice: VoiceSettings): String {
 }
 
 fun Profile.acceptsMissingLimit(voice: VoiceSettings): Boolean =
-    voice.unconfirmedLimitScope.isNotEmpty() && voice.unconfirmedLimitScope == limitScope(voice)
+    voice.unconfirmedLimitScope.isNotEmpty() && voice.unconfirmedLimitScope == realtimeScope(voice)
+
+fun Profile.cancelsWithoutTrim(voice: VoiceSettings): Boolean =
+    voice.cancelOnlyScope.isNotEmpty() && voice.cancelOnlyScope == realtimeScope(voice)
 
 fun VoiceSettings.validate() {
     requireSafe(listOf(sttModel, ttsModel, realtimeModel, transcription).all { it.isEmpty() || it.validId() },

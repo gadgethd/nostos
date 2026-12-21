@@ -15,6 +15,7 @@ import org.json.JSONObject
 /** Current GA WebSocket dialect. Client-side turn detection for both hold and hands-free. */
 class Realtime(private val transport: Transport) {
     private val socket = java.util.concurrent.atomic.AtomicReference<WebSocket?>()
+    private var trimEvent: String? = null
     private val messages = VoiceInbox<String>(8_000_000, "Realtime receive buffer exceeded.") { it.length * 2L }
     private val listener = object : WebSocketListener() {
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -84,7 +85,14 @@ class Realtime(private val transport: Transport) {
 
     suspend fun next(): JSONObject {
         val j = parseObject(messages.receive())
-        if (j.str("type") == "error") throw apiError(200, j)
+        if (j.str("type") == "error") {
+            if (trimEvent != null && j.optJSONObject("error")?.str("event_id") == trimEvent) {
+                throw Problem("The server rejected trimming the interrupted reply. If it supports cancellation only, " +
+                    "review “Cancel without trimming” in Realtime settings.", stage = "Realtime interruption")
+            }
+            throw apiError(200, j)
+        }
+        if (j.str("type") == "conversation.item.truncated") trimEvent = null
         return j
     }
     /** Carry available dialogue into a new socket. Do not replay pending tools,
@@ -111,8 +119,11 @@ class Realtime(private val transport: Transport) {
         "item" to obj("type" to "function_call_output", "call_id" to card.id, "output" to card.result)))
     fun interrupt(generating: Boolean, item: String, index: Int, playedMs: Int) {
         if (generating) send(obj("type" to "response.cancel"))
-        if (item.isNotBlank()) send(obj("type" to "conversation.item.truncate",
-            "item_id" to item, "content_index" to index, "audio_end_ms" to playedMs.coerceAtLeast(0)))
+        if (item.isNotBlank()) {
+            trimEvent = uid()
+            send(obj("type" to "conversation.item.truncate", "event_id" to trimEvent,
+                "item_id" to item, "content_index" to index, "audio_end_ms" to playedMs.coerceAtLeast(0)))
+        }
     }
 
     companion object {

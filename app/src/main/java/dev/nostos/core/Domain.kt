@@ -255,6 +255,7 @@ data class VoiceSettings(
     val pauseMs: Int = 720, val unconfirmedLimitScope: String = "",
     val serverDictation: Boolean = false, val showTranscript: Boolean = false,
     val listeningPreset: String = "Balanced", val defaultStt: Boolean = false,
+    val cancelOnlyScope: String = "",
 ) {
     fun prewarms(chat: Chat) = mode == VoiceMode.Turns && !chat.realtime &&
         PrewarmTarget(chat.profileId, chat.model) in prewarm
@@ -272,13 +273,14 @@ data class VoiceSettings(
     fun selectSpeech(id: String) = if (tts == id) this else copy(tts = id, ttsModel = "",
         ttsVoice = "", defaultSpeech = false, rawPcm = false, streamSpeech = false)
     fun selectRealtime(id: String) = if (realtime == id) this else copy(realtime = id,
-        realtimeModel = "", realtimeVoice = "", transcription = "", unconfirmedLimitScope = "")
+        realtimeModel = "", realtimeVoice = "", transcription = "", unconfirmedLimitScope = "", cancelOnlyScope = "")
 
     fun json() = obj("mode" to mode.name, "realtime" to realtime, "model" to realtimeModel,
         "voice" to realtimeVoice, "stt" to stt, "sttModel" to sttModel, "tts" to tts,
         "ttsModel" to ttsModel, "ttsVoice" to ttsVoice, "listenOnOpen" to handsFree,
         "voiceInterruptions" to voiceInterruptions, "streamSpeech" to streamSpeech,
         "pauseMs" to pauseMs, "unconfirmedLimitScope" to unconfirmedLimitScope, "serverDictation" to serverDictation,
+        "cancelOnlyScope" to cancelOnlyScope,
         "showTranscript" to showTranscript, "listeningPreset" to listeningPreset, "defaultStt" to defaultStt,
         "threshold" to vadThreshold, "transcription" to transcription, "rawPcm" to rawPcm, "chatAudio" to chatAudio, "defaultSpeech" to defaultSpeech,
         "reviewTranscript" to reviewTranscript,
@@ -295,7 +297,8 @@ data class VoiceSettings(
             j.optInt("pauseMs", 720).coerceIn(200, 2000), j.str("unconfirmedLimitScope"),
             j.optBoolean("serverDictation"), j.optBoolean("showTranscript"),
             j.str("listeningPreset", if (j.optInt("threshold", 700) == 700) "Balanced" else "Custom"),
-            j.optBoolean("defaultStt", j.str("stt").isNotEmpty() && j.str("sttModel").isBlank() && !j.optBoolean("chatAudio")))
+            j.optBoolean("defaultStt", j.str("stt").isNotEmpty() && j.str("sttModel").isBlank() && !j.optBoolean("chatAudio")),
+            j.str("cancelOnlyScope"))
     }
 }
 

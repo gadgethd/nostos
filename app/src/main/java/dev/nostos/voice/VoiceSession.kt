@@ -100,6 +100,11 @@ class VoiceSession(
     private var itemId = ""
     private var contentIndex = 0
     private var truncating = ""
+    // Null means no cancellation. An empty ID means response.created is still in flight.
+    private var cancelling: String? = null
+    private val interruptionPending get() = cancelling != null || truncating.isNotEmpty()
+    private var interruptionTimer: Job? = null
+    private val cancelOnly = rtMode && config.profile.cancelsWithoutTrim(config.settings)
     private var speechPrefix = ""
     private var lastSpeech = ""
     private val pendingUsers = ArrayDeque<Message>()
@@ -358,11 +363,18 @@ class VoiceSession(
     private fun append(frame: ByteArray) {
         frameCount++
         if (!capturedSpeech && Wave.rms(frame) >= 40) capturedSpeech = true
-        if (rtMode) requireNotNull(wire).append(frame) else recording.write(frame)
+        // Keep the first words of a barge-in local until the previous turn is settled.
+        if (rtMode && !interruptionPending) {
+            flushHeldAudio()
+            requireNotNull(wire).append(frame)
+        } else recording.write(frame)
+    }
+    private fun flushHeldAudio() {
+        while (recording.size > 0) requireNotNull(wire).append(recording.readByteArray(minOf(recording.size, 4800L)))
     }
     private fun discard() {
         stopPrewarm()
-        if (capture && rtMode) wire?.discard()
+        if (capture && rtMode && !interruptionPending) wire?.discard()
         capture = false
         recording.clear()
         preroll.clear()
@@ -385,6 +397,10 @@ class VoiceSession(
             return
         }
         capture = false
+        if (rtMode) {
+            if (interruptionPending) throw unconfirmedInterruption()
+            flushHeldAudio()
+        }
         turnStart = System.nanoTime()
         activeTurn = uid()
         speechPrefix = ""
@@ -392,7 +408,6 @@ class VoiceSession(
         val version = ++turnVersion
         emit(state.copy(turns = state.turns + 1, turnId = activeTurn, firstAudioMs = null, level = 0f))
         if (rtMode) {
-            requireSafe(truncating.isEmpty(), "Server did not confirm the interruption. Start a fresh session.")
             round = 0
             turnCalls = 0
             calls = RealtimeCalls()
@@ -511,7 +526,9 @@ class VoiceSession(
 
     private fun markInterrupted() {
         output?.let {
-            journal.write(it.copy(status = Status.Interrupted, note = "Audio interrupted. The full reply may not have played.",
+            journal.write(it.copy(status = Status.Interrupted, note = if (cancelOnly)
+                "Interrupted. The server may remember words you didn’t hear."
+            else "Audio interrupted. The full reply may not have played.",
                 cards = it.cards.map { c -> if (c.result.isEmpty() && !c.server) c.copy(stage = "Interrupted") else c }))
         }
         saveAudio(true)
@@ -530,8 +547,14 @@ class VoiceSession(
                 end("Tool interrupted. Start a new session to avoid repeating it.")
                 return
             }
-            truncating = itemId
-            wire?.interrupt(generating || wantsResponse, itemId, contentIndex, heard)
+            cancelling = if (generating || wantsResponse) responseId else null
+            truncating = if (cancelOnly) "" else itemId
+            wire?.interrupt(cancelling != null, truncating, contentIndex, heard)
+            interruptionTimer?.cancel()
+            if (interruptionPending) interruptionTimer = scope.launch {
+                delay(5_000)
+                if (interruptionPending) disconnect(unconfirmedInterruption())
+            }
             wantsResponse = false
             generating = false
             itemId = ""
@@ -539,6 +562,10 @@ class VoiceSession(
         }
         markInterrupted()
     }
+    private fun unconfirmedInterruption() = Problem(
+        "The server didn’t confirm the interruption. No follow-up was sent. Start a fresh session.",
+        stage = "Realtime interruption")
+
     private fun timeout() {
         watchdog?.cancel()
         watchdog = scope.launch {
@@ -555,6 +582,18 @@ class VoiceSession(
 
     private fun receive(j: JSONObject) {
         val type = j.str("type")
+        // A response can cross a local stop, even before its creation event arrives.
+        // Never let a delayed creation or completion attach to the next utterance.
+        if (cancelling != null && (type == "response.created" || type == "response.done")) {
+            val response = j.getJSONObject("response")
+            val id = response.getString("id")
+            if (cancelling == "" && type == "response.created") cancelling = id
+            if (type == "response.done" && id == cancelling) {
+                if (response.str("status") !in setOf("cancelled", "completed")) throw unconfirmedInterruption()
+                cancelling = null
+            }
+            return
+        }
         when (type) {
             "input_audio_buffer.committed" -> {
                 if (pendingUsers.isNotEmpty()) {

@@ -67,7 +67,8 @@ fun ServiceFields(
     } else if (realtime) {
         Caption("A two-way voice conversation over one WebSocket. Choose a conversational audio model.")
         CatalogField(w, server, role, "Realtime model", v.realtimeModel, refresh = refresh) {
-            if (it != v.realtimeModel) change(provider(server.id).copy(realtimeModel = it.take(384), realtimeVoice = "", unconfirmedLimitScope = ""))
+            if (it != v.realtimeModel) change(provider(server.id).copy(realtimeModel = it.take(384),
+                realtimeVoice = "", unconfirmedLimitScope = "", cancelOnlyScope = ""))
         }
         CatalogField(w, server, role, "Realtime voice", v.realtimeVoice, "Server default",
             voiceFor = v.realtimeModel, refresh = refresh) { change(provider(server.id).copy(realtimeVoice = it.take(120))) }
@@ -75,12 +76,18 @@ fun ServiceFields(
             supporting = "Only if this Realtime service supports input transcripts.") {
             change(provider(server.id).copy(transcription = it.take(384)))
         }
-        val scope = remember(server, v.realtime, v.realtimeModel) { server.limitScope(v) }
+        val scope = remember(server, v.realtime, v.realtimeModel) { server.realtimeScope(v) }
         Panel {
             Toggle("Allow unconfirmed context limit", scope.isNotEmpty() && v.unconfirmedLimitScope == scope,
                 "Applies only to this model and route. The server may shorten context without warning. Explicit automatic trimming is still blocked.",
                 enabled = scope.isNotEmpty()) {
                 change(v.copy(unconfirmedLimitScope = if (it) scope else ""))
+            }
+            Rule()
+            Toggle("Cancel without trimming", scope.isNotEmpty() && v.cancelOnlyScope == scope,
+                "For servers that can stop a reply but can’t trim it. This model may remember words you didn’t hear. Applies only to this route.",
+                enabled = scope.isNotEmpty()) {
+                change(v.copy(cancelOnlyScope = if (it) scope else ""))
             }
         }
     } else {

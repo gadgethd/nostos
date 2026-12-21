@@ -78,11 +78,159 @@ private suspend fun eventually(condition: () -> Boolean) = withTimeout(6000) {
     while (!condition()) delay(5)
 }
 
+/** A controllable peer. No event is acknowledged on a timer. */
+private class InterruptionPeer(val completeFirst: Boolean = false, val delayCreation: Boolean = false) : WebSocketListener() {
+    private lateinit var socket: WebSocket
+    val requests = CopyOnWriteArrayList<JSONObject>()
+    fun count(type: String) = requests.count { it.str("type") == type }
+    private fun send(type: String, vararg fields: Pair<String, Any?>) {
+        socket.send(obj("type" to type, *fields).toString())
+    }
+    override fun onOpen(webSocket: WebSocket, response: Response) {
+        socket = webSocket
+        send("session.created")
+    }
+    fun created(id: String) = send("response.created", "response" to obj("id" to id))
+    fun done(id: String, state: String) = send("response.done", "response" to
+        obj("id" to id, "status" to state, "output" to JSONArray()))
+    fun delta(id: String) = send("response.output_audio.delta", "response_id" to id, "item_id" to "audio-$id",
+        "content_index" to 0, "delta" to Base64.getEncoder().encodeToString(ByteArray(9_600)))
+    // A transcript following an acknowledgement lets the test know it reached the session.
+    fun transcript() = send("conversation.item.input_audio_transcription.completed",
+        "item_id" to "user-1", "transcript" to "First question")
+    override fun onMessage(webSocket: WebSocket, text: String) {
+        val event = JSONObject(text)
+        requests.add(event)
+        when (val type = event.str("type")) {
+            "session.update" -> send("session.updated", "session" to event.getJSONObject("session"))
+            "input_audio_buffer.commit" -> send("input_audio_buffer.committed", "item_id" to "user-${count(type)}")
+            "response.create" -> {
+                val n = count(type)
+                if (n == 1 && delayCreation) return
+                created("r$n")
+                delta("r$n")
+                if (n > 1 || completeFirst) {
+                    done("r$n", "completed")
+                    if (n == 1) transcript()
+                }
+            }
+            "conversation.item.truncate" -> send("error", "error" to obj("code" to "invalid_request",
+                "event_id" to event.getString("event_id"), "message" to "Unknown event. Private details."))
+        }
+    }
+}
+
 class VoiceTest {
     private val transport = Transport()
     private val stateLog = mutableListOf<VoiceUi>()
     private val latest get() = stateLog.last()
     private val audio = AudioProbe()
+
+    private suspend fun CoroutineScope.interruptedCall(
+        peer: InterruptionPeer = InterruptionPeer(),
+        cancelOnly: Boolean = true,
+        check: suspend (VoiceSession, InterruptionPeer, Journal) -> Unit,
+    ) {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().withWebSocketUpgrade(peer))
+            val profile = server.profile()
+            val voice = VoiceSettings(mode = VoiceMode.Realtime, realtime = profile.id, realtimeModel = "Live",
+                handsFree = false, transcription = "Listen")
+            val journal = Journal()
+            val settings = if (cancelOnly) voice.copy(cancelOnlyScope = profile.realtimeScope(voice)) else voice
+            val call = create(settings, profile, journal = journal)
+            try {
+                call.start()
+                eventually { latest.phase == Phase.Ready }
+                audio.autoDrain = false
+                call.push()
+                audio.audio()
+                call.releasePush()
+                eventually {
+                    when {
+                        peer.delayCreation -> peer.count("response.create") == 1
+                        peer.completeFirst -> journal.entries.values.first().text == "First question" && latest.phase == Phase.Speaking
+                        else -> latest.phase == Phase.Speaking
+                    }
+                }
+                call.interrupt()
+                assertEquals(Status.Interrupted, journal.entries.values.last().status)
+                audio.autoDrain = true
+                check(call, peer, journal)
+                assertEquals(1, server.requestCount)
+            } finally { call.end() }
+        }
+    }
+
+    @Test fun cancelOnlyWaitsForTheMatchingTurnAndKeepsEarlyWordsLocal() = runBlocking {
+        interruptedCall { call, peer, journal ->
+            eventually { peer.count("response.cancel") == 1 }
+            val first = peer.count("input_audio_buffer.append")
+            peer.done("unrelated", "cancelled")
+            call.push()
+            audio.audio(17)
+            peer.delta("r1")
+            peer.done("r1", "cancelled")
+            peer.transcript()
+            eventually { journal.entries.values.first().text == "First question" }
+            assertEquals(first, peer.count("input_audio_buffer.append"))
+            call.releasePush()
+            eventually { latest.turns == 2 && latest.phase == Phase.Ready }
+            val followup = peer.requests.filter { it.str("type") == "input_audio_buffer.append" }.drop(first)
+            assertEquals(17 * FRAME_SIZE, followup.sumOf { Base64.getDecoder().decode(it.str("audio")).size })
+            assertEquals(2, peer.count("input_audio_buffer.commit"))
+            assertEquals(0, peer.count("conversation.item.truncate"))
+            assertEquals(2, audio.players.size)
+            assertEquals(Status.Complete, journal.entries.values.last().status)
+            assertTrue(journal.entries.values.elementAt(1).note.contains("didn’t hear"))
+        }
+    }
+
+    @Test fun anUnconfirmedCancelCannotReceiveOrCommitAnotherUtterance() = runBlocking {
+        interruptedCall(InterruptionPeer(delayCreation = true)) { call, peer, _ ->
+            eventually { peer.count("response.cancel") == 1 }
+            val frames = peer.count("input_audio_buffer.append")
+            call.push()
+            peer.created("r1")
+            peer.delta("r1")
+            audio.audio()
+            call.releasePush()
+            eventually { latest.phase == Phase.Disconnected }
+            assertEquals("Realtime interruption", latest.failure?.stage)
+            assertEquals(frames, peer.count("input_audio_buffer.append"))
+            assertEquals(1, peer.count("input_audio_buffer.commit"))
+            assertTrue(audio.players.isEmpty())
+            assertTrue(audio.released)
+        }
+    }
+
+    @Test fun cancelOnlyAfterGenerationStopsPlaybackWithoutCancellingTheNextRequest() = runBlocking {
+        interruptedCall(InterruptionPeer(completeFirst = true)) { call, peer, _ ->
+            assertTrue(audio.players.single().stopped)
+            call.push()
+            audio.audio()
+            call.releasePush()
+            eventually { latest.turns == 2 && latest.phase == Phase.Ready }
+            assertEquals(0, peer.count("response.cancel"))
+            assertEquals(0, peer.count("conversation.item.truncate"))
+            assertEquals(2, peer.count("response.create"))
+        }
+    }
+
+    @Test fun aRejectedTrimStopsTheCallAndIdentifiesTheSettingWithoutChangingIt() = runBlocking {
+        interruptedCall(cancelOnly = false) { _, peer, _ ->
+            eventually { latest.phase == Phase.Disconnected }
+            val issue = requireNotNull(latest.failure)
+            assertEquals("Realtime interruption", issue.stage)
+            assertEquals(Service.Realtime, issue.service)
+            assertTrue(issue.explanation.contains("Cancel without trimming"))
+            assertFalse(issue.explanation.contains("Private details"))
+            assertEquals(1, peer.count("response.cancel"))
+            assertEquals(1, peer.count("conversation.item.truncate"))
+            assertEquals(1, peer.count("response.create"))
+            assertTrue(audio.released)
+        }
+    }
 
 
     @Test fun realtimeRefusesFormatVadAndSilentTruncationChanges() {

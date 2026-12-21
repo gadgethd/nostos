@@ -13,7 +13,7 @@ class RoutesTest {
     @Test fun acceptingAnOmittedLimitIsBoundToOneRealtimeModelAndRoute() {
         val p = Profile(base = "https://voice.example/v1")
         val v = VoiceSettings(realtime = p.id, realtimeModel = "Call")
-        val allowed = VoiceSettings.read(v.copy(unconfirmedLimitScope = p.limitScope(v)).json())
+        val allowed = VoiceSettings.read(v.copy(unconfirmedLimitScope = p.realtimeScope(v)).json())
         assertFalse(p.acceptsMissingLimit(v))
         assertTrue(p.acceptsMissingLimit(allowed))
         assertFalse(p.acceptsMissingLimit(allowed.copy(realtimeModel = "Other")))
@@ -21,6 +21,24 @@ class RoutesTest {
         assertFalse(p.copy(base = "https://other.example/v1").acceptsMissingLimit(allowed))
         val changed = p.copy(settings = ProfileSettings(overrides = mapOf(Service.Realtime to RouteOverride("/calls"))))
         assertFalse(changed.acceptsMissingLimit(allowed))
+        assertNotEquals(p.binding(Service.Realtime, v), p.binding(Service.Realtime, allowed))
+    }
+
+    @Test fun cancelOnlyRequiresIndependentConsentForOneProfileRouteAndModel() {
+        val p = Profile(base = "https://voice.example/v1")
+        val v = VoiceSettings(realtime = p.id, realtimeModel = "Call")
+        val scope = p.realtimeScope(v)
+        val allowed = VoiceSettings.read(v.copy(cancelOnlyScope = scope).json())
+        assertTrue(p.cancelsWithoutTrim(allowed))
+        assertFalse(p.acceptsMissingLimit(allowed))
+        assertFalse(p.cancelsWithoutTrim(v.copy(unconfirmedLimitScope = scope)))
+        assertFalse(p.cancelsWithoutTrim(VoiceSettings.read(allowed.json().apply { remove("cancelOnlyScope") })))
+        assertFalse(p.cancelsWithoutTrim(allowed.copy(realtimeModel = "Other")))
+        assertFalse(p.copy(id = "another").cancelsWithoutTrim(allowed))
+        assertTrue(allowed.selectRealtime("other").cancelOnlyScope.isEmpty())
+        assertFalse(p.copy(base = "https://other.example/v1").cancelsWithoutTrim(allowed))
+        val changed = p.copy(settings = ProfileSettings(overrides = mapOf(Service.Realtime to RouteOverride("/calls"))))
+        assertFalse(changed.cancelsWithoutTrim(allowed))
         assertNotEquals(p.binding(Service.Realtime, v), p.binding(Service.Realtime, allowed))
     }
 
