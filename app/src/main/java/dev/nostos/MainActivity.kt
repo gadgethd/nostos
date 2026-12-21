@@ -58,7 +58,13 @@ fun NoticeHost(state: Workspace, modifier: Modifier = Modifier) {
     LaunchedEffect(state) {
         state.notices.collect { message -> snackbar.showSnackbar(message) }
     }
-    SnackbarHost(snackbar, modifier)
+    // These notices never contain actions. A Material Surface would intercept taps
+    // on the message underneath it (for example, after an export or model switch).
+    SnackbarHost(snackbar, modifier) {
+        Text(it.visuals.message, modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp)
+            .background(colors.inverseSurface, smallRound).padding(horizontal = 18.dp, vertical = 12.dp),
+            color = colors.inverseOnSurface, style = MaterialTheme.typography.bodyMedium)
+    }
 }
 
 @Composable
