@@ -19,9 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,9 +48,14 @@ fun Glyph(icon: ImageVector, label: String, enabled: Boolean = true, tint: Color
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun editingInShortWindow() = LocalConfiguration.current.screenHeightDp < 450 && WindowInsets.isImeVisible
+
 @Composable
 fun Top(title: String, back: () -> Unit, extra: @Composable RowScope.() -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 8.dp),
+    if (editingInShortWindow()) return
+    Row(Modifier.readingWidth().heightIn(min = 64.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Glyph(Icons.AutoMirrored.Rounded.ArrowBack, "Back", click = back)
         Text(title, Modifier.weight(1f).padding(horizontal = 6.dp).semantics { heading() }, style = fonts.titleMedium,
@@ -183,7 +190,7 @@ fun Primary(
         } else if (icon != null) {
             Icon(icon, null, Modifier.size(21.dp)); Spacer(Modifier.width(10.dp))
         }
-        Text(label, style = fonts.titleSmall)
+        Text(label, style = fonts.titleSmall, textAlign = TextAlign.Center)
     }
 }
 
@@ -209,7 +216,11 @@ fun <T> Choices(options: List<T>, value: T, name: (T) -> String, onChange: (T) -
 @Composable
 fun Sheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(onDismissRequest = close, containerColor = colors.surfaceContainerLow,
+        properties = sheetProperties(),
+        contentWindowInsets = { WindowInsets.safeDrawing },
+        dragHandle = { SheetHandle() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        SheetSystemBars()
         Column(Modifier.readingWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
             .padding(bottom = 28.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, style = fonts.titleLarge, modifier = Modifier.semantics { heading() }.padding(bottom = 2.dp))
@@ -217,6 +228,20 @@ fun Sheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() 
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SheetHandle() {
+    if (LocalConfiguration.current.screenHeightDp < 450) Spacer(Modifier.height(8.dp))
+    else BottomSheetDefaults.DragHandle()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun sheetProperties() = ModalBottomSheetProperties(
+    isAppearanceLightStatusBars = !LocalDark.current,
+    isAppearanceLightNavigationBars = !LocalDark.current
+)
 
 @Composable
 fun Confirm(title: String, text: String, yes: String, close: () -> Unit, danger: Boolean = false, action: () -> Unit) {
@@ -265,5 +290,5 @@ fun BubbleAction(icon: ImageVector, name: String, enabled: Boolean = true, selec
 fun Secondary(label: String, enabled: Boolean = true, action: () -> Unit) {
     FilledTonalButton(action, Modifier.fillMaxWidth().heightIn(min = 50.dp),
         colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.surfaceContainer, contentColor = colors.primary),
-        enabled = enabled) { Text(label, style = fonts.titleSmall) }
+        enabled = enabled) { Text(label, style = fonts.titleSmall, textAlign = TextAlign.Center) }
 }

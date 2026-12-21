@@ -70,6 +70,7 @@ internal fun Modifier.newChatGesture(w: Workspace): Modifier = pointerInput(w, w
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(w: Workspace) {
     val c = w.chat
@@ -89,10 +90,11 @@ fun ChatScreen(w: Workspace) {
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val short = maxHeight < 300.dp
+        val typingInSmallWindow = WindowInsets.isImeVisible && maxHeight < 405.dp
         val available = maxHeight
         Column(Modifier.readingWidth().fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (!short || c == null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            if (!typingInSmallWindow || c == null) Row(Modifier.fillMaxWidth().padding(
+                horizontal = 16.dp, vertical = if (available < 340.dp) 1.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 BubbleAction(Icons.AutoMirrored.Rounded.ShortText, "Conversations", !w.switching) { w.navigate(Page.History) }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -122,7 +124,8 @@ fun ChatScreen(w: Workspace) {
                     w.switching -> CircularProgressIndicator()
                     home -> BoxWithConstraints(Modifier.fillMaxSize().newChatGesture(w),
                         contentAlignment = Alignment.Center) {
-                        val size = minOf(150.dp, maxHeight * .68f, maxWidth * .49f)
+                        val homeDiameter = (maxWidth * .36f).coerceIn(150.dp, 220.dp)
+                        val size = minOf(homeDiameter, maxHeight * .68f, maxWidth * .49f)
                         if (size >= 56.dp) Column(Modifier.clip(smallRound)
                             .clickable(enabled = !w.busy, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                                 indication = null, onClickLabel = if (p == null) "Connect server" else "Start voice mode",
@@ -147,7 +150,7 @@ fun ChatScreen(w: Workspace) {
             } else if (c.archived) {
                 Box(Modifier.padding(16.dp)) { Primary("Restore conversation") { w.change(c.id) { it.copy(archived = false) } } }
             } else {
-                if (!short) PanelShortcut(w, Modifier.padding(horizontal = 16.dp))
+                if (available >= 236.dp) PanelShortcut(w, Modifier.padding(horizontal = 16.dp))
                 key(c.id) { Box(Modifier.heightIn(max = available)) { Composer(w, controls = { controls = true }, voice = ::voice) } }
             }
         }

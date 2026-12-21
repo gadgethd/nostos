@@ -18,10 +18,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -66,7 +69,7 @@ fun AssistantSetup(w: Workspace) {
         if (offer) TextButton(w::back) { Text("Skip") }
     }) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Beacon(Modifier.size(154.dp), arrive = true)
+            if (LocalConfiguration.current.screenHeightDp >= 450) Beacon(Modifier.size(154.dp), arrive = true)
             Text(if (chosen) "Nostos is your assistant" else "One gesture away", style = fonts.headlineMedium,
                 textAlign = TextAlign.Center)
             Spacer(Modifier.height(10.dp))
@@ -114,11 +117,24 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
         if (w.voiceReady()) start() else setup()
     }
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+    val status = WindowInsets.statusBars
+    Box(Modifier.fillMaxSize().drawWithContent {
+        drawContent()
+        // The shortcut can sit over a white page or a dark photo. Keep white
+        // status icons legible without reading the app behind the overlay.
+        val inset = status.getTop(this).toFloat()
+        if (inset > 0f) {
+            val shade = Color.Black.copy(alpha = .57f)
+            val edge = inset + 44.dp.toPx()
+            drawRect(Brush.verticalGradient(0f to shade, inset * .68f / edge to shade, 1f to Color.Transparent,
+                endY = edge), size = Size(size.width, edge))
+        }
+    }, contentAlignment = Alignment.BottomCenter) {
         Box(Modifier.matchParentSize().clickable(interactionSource = remember { MutableInteractionSource() },
             indication = null, onClickLabel = "Dismiss assistant", onClick = onClose))
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.BottomCenter) {
             val short = maxHeight < 450.dp
+            val oneRow = typing && maxHeight < 180.dp
             val showShortcut = maxHeight > 280.dp
             val maxPanel = maxHeight * if (short) .54f else .64f
             val expandedPanel = maxHeight * .79f
@@ -132,7 +148,7 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
                     startY = top, endY = 6.dp.toPx()),
                     topLeft = Offset(-extra, top), size = Size(size.width + 2 * extra, size.height - top + extra))
             }.animateContentSize(tween(260), alignment = Alignment.BottomCenter)
-                .padding(bottom = if (short || typing) 4.dp else 18.dp, top = 8.dp),
+                .padding(bottom = if (oneRow) 0.dp else if (short || typing) 4.dp else 18.dp, top = if (oneRow) 0.dp else 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 if (!interactive) {
                     val loading = !w.ready || w.switching
@@ -180,15 +196,20 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
                         Captions(content, captions, compact = true)
                     }
                 }
-                if (interactive && w.chat?.temporary == true) Caption("Temporary")
+                if (!oneRow && interactive && w.chat?.temporary == true) Caption("Temporary")
                 if (typing) {
                     if (showShortcut) PanelShortcut(w, body)
-                    Box(body) { Composer(w, compact = true, mic = { controls = true }, expand = open, voice = ::showVoice) }
+                    Row(body, verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            Composer(w, compact = true, mic = { controls = true }, expand = open, voice = ::showVoice)
+                        }
+                        if (oneRow) Glyph(Icons.Rounded.Close, "Close assistant", click = onClose)
+                    }
                 } else if (interactive && w.voiceReady()) {
                     CallStatus(w, small = true)
                     if (s.note.isNotBlank() && (s.active || s.phase == dev.nostos.voice.Phase.Ended)) Caption(s.note)
                 }
-                Row(body, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                if (!oneRow) Row(body, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     if (interactive && !typing) PlusMenu(w, ::showVoice, { controls = true }, open)
                     else if (typing) Glyph(Icons.Rounded.OpenInFull, "Open Nostos", click = open)
                     else Spacer(Modifier.size(48.dp))

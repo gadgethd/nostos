@@ -49,6 +49,7 @@ fun Settings(w: Workspace) {
 
 private class SettingLink(val icon: ImageVector, val title: String, val words: String, val open: () -> Unit)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Overview(w: Workspace) {
     val server = w.selected
@@ -127,7 +128,7 @@ private fun Overview(w: Workspace) {
                         }
                     }
                     val checked = server.currentChecks(w.profiles).isNotEmpty()
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton({ tests = true }) { Text(if (checked) "View results" else "Test services") }
                         if (checked) TextButton({ retest = true; tests = true }, enabled = !w.busy) { Text("Test again") }
                         else TextButton({ w.editProfile(server) }) { Text("Edit server") }

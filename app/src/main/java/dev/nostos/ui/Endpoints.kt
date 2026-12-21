@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
@@ -154,10 +155,16 @@ fun EndpointEditor(w: Workspace) {
         FormPage.Tests -> "Test services"
     }
     val intro = remember { welcome && !w.introPlayed }
+    val short = LocalConfiguration.current.screenHeightDp < 450
     if (intro) SideEffect { w.introPlayed = true }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (welcome && f.screen == FormPage.Connect) {
-            Row(Modifier.readingWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.End) {
+            if (!editingInShortWindow()) Row(Modifier.readingWidth().padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                if (short) {
+                    Beacon(Modifier.size(48.dp), launch = intro)
+                    Text("Nostos", style = fonts.titleMedium, modifier = Modifier.weight(1f).padding(start = 6.dp))
+                }
                 TextButton(::exit, enabled = !busy) { Text("Use offline") }
             }
         } else Top(title, ::back) {
@@ -169,12 +176,13 @@ fun EndpointEditor(w: Workspace) {
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 when (f.screen) {
                     FormPage.Connect, FormPage.Address -> {
-                        if (welcome) {
+                        if (welcome && !short) {
                             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Beacon(Modifier.size(130.dp), launch = intro)
                                 Text("Nostos", style = fonts.headlineLarge)
                                 Spacer(Modifier.height(10.dp))
-                                Caption("Chat and talk with your own server.")
+                                Text("Chat and talk with your own server.", style = fonts.bodyMedium,
+                                    color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
                             }
                             Spacer(Modifier.height(4.dp))
                         }
@@ -383,10 +391,23 @@ private fun ModelSummary(w: Workspace, p: Profile, split: Boolean, select: (Serv
             val model = p.selection(role)
             val check = checks.find { it.service == role }
             val supplier = p.provider(role, w.profiles)
+            val source = supplier ?: p
+            val available = remember(source, role) {
+                source.catalog.count { it.evidence(role) in listOf(Evidence.Reported, Evidence.Used) }
+            }
+            val reported = supplier?.info(model)
+            val voice = when (role) {
+                Service.Speech -> p.settings.voice.ttsVoice
+                Service.Realtime -> p.settings.voice.realtimeVoice
+                else -> ""
+            }
             val status = when {
                 check != null -> check.shortResult()
+                model.isEmpty() && available > 0 -> if (available == 1) "1 model listed" else "$available models listed"
                 model.isEmpty() -> ""
-                supplier?.info(model)?.evidence(role) == Evidence.Reported -> "Reported · Not tested"
+                reported?.evidence(role) == Evidence.Used -> "Used here"
+                reported?.evidence(role) == Evidence.Reported ->
+                    if (reported.preferred) "Server preference · Not tested" else "Reported · Not tested"
                 else -> "Selected · Not tested"
             }
             Row(Modifier.fillMaxWidth().clickable { select(role) }.heightIn(min = 64.dp)
@@ -396,6 +417,7 @@ private fun ModelSummary(w: Workspace, p: Profile, split: Boolean, select: (Serv
                         style = fonts.bodySmall, color = colors.onSurfaceVariant)
                     Text(model.ifBlank { if (role in listOf(Service.Chat, Service.Responses)) "Choose model" else "Off · Choose model" },
                         style = fonts.bodyLarge, color = if (model.isBlank()) colors.primary else colors.onSurface)
+                    if (model.isNotBlank() && voice.isNotBlank()) Text("Voice · $voice", style = fonts.bodyMedium)
                     if (status.isNotEmpty()) Text(status, style = fonts.bodySmall,
                         color = if (check?.passed == false) colors.error else colors.onSurfaceVariant)
                 }

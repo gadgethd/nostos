@@ -102,6 +102,8 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
     var focused by remember { mutableStateOf(false) }
     var quick by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
+    var inspectAttachment by remember { mutableStateOf(false) }
+    var inspectPanel by remember { mutableStateOf(false) }
     var returnFocus by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf(false) }
     val dictation = w.dictation
@@ -153,10 +155,33 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val small = maxHeight < 300.dp
+        val flat = maxHeight < 220.dp
+        // A landscape IME can leave less than 100 dp. Keep the same editor in composition
+        // (including selection and IME connection), putting actions on the same line.
+        val singleRow = maxHeight < 146.dp || (c.attachment != null && flat)
+        val temporaryMarker = c.temporary && ime && maxHeight < 405.dp
+        val inlinePicker = !singleRow && quick && (maxHeight < 465.dp || LocalDensity.current.fontScale > 1.3f)
+        val panel = c.panel?.takeIf { it.pending && maxWidth >= 390.dp }
+        val leftSlots = 2 + (if (c.attachment != null) 1 else 0) + (if (panel != null) 1 else 0)
+        LaunchedEffect(singleRow) { if (singleRow) quick = false }
+        if (inspectAttachment && c.attachment != null) {
+            Sheet("Attachment", { inspectAttachment = false }) {
+                AttachmentRow(c.attachment) {
+                    inspectAttachment = false
+                    w.change(c.id) { it.copy(attachment = null) }
+                }
+                if (c.attachment.kind == Kind.Image && info.image != true) {
+                    Caption(if (info.image == false) "Choose a model with image support or remove the photo."
+                        else "Image support is unverified. The photo will be sent with your message.")
+                }
+                Primary("Done") { inspectAttachment = false }
+            }
+        }
+        if (inspectPanel) Sheet("Conversation panel", { inspectPanel = false }) { ActivePanel(w, inline = true) }
         Column(Modifier.fillMaxWidth().padding(horizontal = if (compact) 0.dp else 16.dp, vertical = if (small) 4.dp else 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (w.attachmentLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (!quick && !dictation.active) c.attachment?.let { file ->
+            if (!singleRow && !quick && !dictation.active) c.attachment?.let { file ->
                 Surface(Modifier.fillMaxWidth(), color = colors.surfaceContainer, shape = smallRound) {
                     Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)) {
                         AttachmentRow(file) { w.change(c.id) { it.copy(attachment = null) } }
@@ -176,8 +201,10 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
                     shadowElevation = if (LocalDark.current) 0.dp else 1.dp) {
                     Box(Modifier.fillMaxWidth().animateContentSize().padding(5.dp)) {
                         BasicTextField(c.draft, w::draft,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = if (expanded) 14.dp else 49.dp)
-                                .padding(bottom = if (expanded) 48.dp else 0.dp)
+                            modifier = Modifier.fillMaxWidth().then(
+                                if (singleRow) Modifier.padding(start = (48 * leftSlots + 4).dp, end = 52.dp)
+                                else Modifier.padding(horizontal = if (expanded) 14.dp else 49.dp)
+                                    .padding(bottom = if (expanded && !inlinePicker) 48.dp else 0.dp))
                                 .heightIn(min = 48.dp).focusRequester(focus).onFocusChanged { focused = it.isFocused }
                                 .onPreviewKeyEvent {
                                     if (w.prefs.enterToSend && it.key == Key.Enter && !it.isShiftPressed && it.type == KeyEventType.KeyDown) {
@@ -186,25 +213,48 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
                                     } else false
                                 }.semantics {
                                     contentDescription = "Message"
+                                    if (c.temporary) stateDescription = "Temporary chat"
                                     if (idle) customActions = listOf(CustomAccessibilityAction("New chat") { w.newChat(); true })
                                 }.testTag("draft"),
                             textStyle = fonts.bodyLarge.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary),
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences,
                                 imeAction = if (w.prefs.enterToSend) ImeAction.Send else ImeAction.Default),
                             keyboardActions = KeyboardActions(onSend = { send() }),
-                            maxLines = when { small -> 2; compact -> 3; else -> 5 },
+                            maxLines = when { inlinePicker || flat -> 1; small -> 2; compact -> 3; else -> 5 },
                             decorationBox = { field ->
-                                Box(Modifier.padding(vertical = 11.dp), contentAlignment = Alignment.CenterStart) {
-                                    if (c.draft.isEmpty()) Text("Ask Nostos", Modifier.fillMaxWidth(), color = colors.onSurfaceVariant,
-                                        style = fonts.bodyLarge, textAlign = if (expanded) TextAlign.Start else TextAlign.Center)
-                                    field()
+                                Row(Modifier.padding(vertical = if (singleRow) 2.dp else 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    if (temporaryMarker) Icon(Icons.Rounded.HistoryToggleOff, null,
+                                        Modifier.padding(end = 8.dp).size(22.dp), tint = colors.primary)
+                                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                        if (c.draft.isEmpty()) Text(if (temporaryMarker) "Temporary chat" else "Ask Nostos",
+                                            Modifier.fillMaxWidth(), color = colors.onSurfaceVariant, style = fonts.bodyLarge,
+                                            textAlign = if (expanded) TextAlign.Start else TextAlign.Center,
+                                            overflow = TextOverflow.Ellipsis, maxLines = 1)
+                                        field()
+                                    }
                                 }
                             })
-                        Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter), verticalAlignment = Alignment.CenterVertically) {
+                        if (!inlinePicker) Row(Modifier.fillMaxWidth().align(if (singleRow) Alignment.Center else Alignment.BottomCenter),
+                            verticalAlignment = Alignment.CenterVertically) {
                             PlusMenu(w, voice, mic, expand)
-                            if (expanded) {
+                            if (singleRow) {
+                                Box(Modifier.semantics(mergeDescendants = true) { stateDescription = c.model }) {
+                                    Glyph(Icons.Rounded.Tune, "Choose model", !w.busy, click = ::browse)
+                                }
+                                c.attachment?.let { file ->
+                                    Glyph(Icons.Rounded.AttachFile, "Attachment, ${file.name}", tint =
+                                        if (file.kind == Kind.Image && info.image == false) colors.error else colors.primary) {
+                                        inspectAttachment = true
+                                    }
+                                }
+                                if (panel != null) Glyph(Icons.Rounded.ViewAgenda, "Selected, ${panel.selected}", tint = colors.primary) {
+                                    inspectPanel = true
+                                }
+                                Spacer(Modifier.weight(1f))
+                            } else if (expanded) {
                                 Row(Modifier.weight(1f).clip(smallRound).clickable(enabled = !w.busy) {
-                                    if (info.efforts.isEmpty() || small) browse() else quick = !quick
+                                    if (info.efforts.isEmpty() || flat) browse() else quick = !quick
                                 }.heightIn(min = 48.dp).padding(horizontal = 5.dp)
                                     .semantics { contentDescription = "Choose model" }, verticalAlignment = Alignment.CenterVertically) {
                                     Text(c.model.ifBlank { "Choose model" }, Modifier.weight(1f, fill = false),
@@ -239,9 +289,10 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
                         }
                     }
                 }
-                if (quick) {
-                    QuickModel(w, ::browse)
-                    TextButton({ quick = false }, Modifier.align(Alignment.CenterHorizontally)) { Text("Done") }
+                if (quick && !singleRow) {
+                    QuickModel(w, ::browse, Modifier.weight(1f, fill = false),
+                        done = if (inlinePicker) ({ quick = false }) else null)
+                    if (!inlinePicker) TextButton({ quick = false }, Modifier.align(Alignment.CenterHorizontally)) { Text("Done") }
                 }
             }
         }

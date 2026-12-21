@@ -13,6 +13,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import dev.nostos.core.Appearance
 import dev.nostos.core.Preferences
@@ -91,3 +92,17 @@ fun NostosTheme(prefs: Preferences, overlay: Boolean = false, content: @Composab
 }
 
 fun Modifier.readingWidth() = widthIn(max = 760.dp).fillMaxWidth()
+
+/** A sheet has its own window. Keep its icon contrast when the theme changes while it is open. */
+@Composable
+internal fun SheetSystemBars() {
+    val view = LocalView.current
+    val dark = LocalDark.current
+    SideEffect {
+        val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+}

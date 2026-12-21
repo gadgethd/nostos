@@ -120,7 +120,7 @@ class RealtimeUiTest {
         turn()
         choose("Pine")
         choose("Oak")
-        text("Type a message").performClick()
+        ui.onNode(hasContentDescription("Type a message") or hasText("Type a message")).performClick()
         waitFor { !audio.listening && w.page == Page.Chat }
         icon("Open panel").assertExists()
         ui.onNodeWithTag("draft").performTextInput("Which one grows taller?")

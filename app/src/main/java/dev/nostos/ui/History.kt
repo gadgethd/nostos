@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.dp
@@ -118,9 +119,11 @@ fun HistoryScreen(w: Workspace) {
                     Row(Modifier.weight(1f, fill = false).clip(CircleShape)
                         .clickable(enabled = !w.busy) { w.newChat() }.heightIn(min = 52.dp).padding(start = 14.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Add, null, tint = colors.onPrimary)
-                        Spacer(Modifier.width(6.dp))
-                        Text("New chat", color = colors.onPrimary, style = fonts.titleSmall)
+                        if (LocalDensity.current.fontScale < 1.4f) {
+                            Icon(Icons.Rounded.Add, null, tint = colors.onPrimary)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text("New chat", color = colors.onPrimary, style = fonts.titleSmall, textAlign = TextAlign.Center)
                     }
                     Box {
                         Glyph(Icons.Rounded.ExpandMore, "New chat options", !w.busy, colors.onPrimary) { newMenu = true }

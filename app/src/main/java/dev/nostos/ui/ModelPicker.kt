@@ -19,8 +19,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -32,6 +35,7 @@ import kotlin.math.roundToInt
 
 private fun String.effortLabel() = ifBlank { "Auto" }.replaceFirstChar(Char::uppercase)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EffortControl(options: List<String>, value: String, change: (String) -> Unit) {
     if (options.isEmpty()) return
@@ -47,6 +51,7 @@ fun EffortControl(options: List<String>, value: String, change: (String) -> Unit
     val active = colors.primary
     val thumb = if (LocalDark.current) Color.White else active
     val from = if (LocalDark.current) Color(0xff9c3820) else Color(0xff8e340d)
+    val measurer = rememberTextMeasurer()
     Column(Modifier.fillMaxWidth()) {
         Caption("Thinking level", Modifier.padding(bottom = 6.dp))
         Box(Modifier.fillMaxWidth().height(48.dp).progressSemantics(index.toFloat(), 0f..levels.lastIndex.toFloat(), levels.size - 2)
@@ -82,30 +87,46 @@ fun EffortControl(options: List<String>, value: String, change: (String) -> Unit
                 drawCircle(thumb, 13.dp.toPx(), b)
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            for ((i, label) in levels.withIndex()) {
-                Text(label.effortLabel(), Modifier.weight(1f).clickable { latest(label) }.heightIn(min = 48.dp).padding(top = 4.dp)
-                    .semantics { selected = index == i }, style = fonts.bodySmall,
-                    textAlign = TextAlign.Center, color = if (index == i) active else colors.onSurfaceVariant)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val style = fonts.bodySmall
+            val cell = constraints.maxWidth / levels.size
+            val fits = cell >= with(LocalDensity.current) { 48.dp.roundToPx() } && levels.all {
+                measurer.measure(it.effortLabel(), style, maxLines = 1).size.width <= cell
+            }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                for ((i, label) in levels.withIndex()) {
+                    val width = if (fits) Modifier.weight(1f) else Modifier.widthIn(min = 48.dp)
+                    Text(label.effortLabel(), width.clickable { latest(label) }.heightIn(min = 48.dp).padding(top = 4.dp)
+                        .semantics { selected = index == i }, style = style,
+                        textAlign = TextAlign.Center, color = if (index == i) active else colors.onSurfaceVariant)
+                }
             }
         }
     }
 }
 
 @Composable
-fun QuickModel(w: Workspace, browse: () -> Unit) {
+fun QuickModel(w: Workspace, browse: () -> Unit, modifier: Modifier = Modifier, done: (() -> Unit)? = null) {
     val c = w.chat ?: return
     val p = w.profile ?: return
     val levels = p.info(c.model).efforts
-    Column(Modifier.fillMaxWidth().heightIn(max = 265.dp).verticalScroll(rememberScrollState())
+    Column(modifier.fillMaxWidth().heightIn(max = 265.dp).verticalScroll(rememberScrollState())
         .padding(horizontal = 12.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.clip(smallRound).clickable(onClick = browse).heightIn(min = 48.dp).padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Text(c.model, Modifier.weight(1f, fill = false), style = fonts.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "All models")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clip(smallRound).clickable(onClick = browse).heightIn(min = 48.dp)
+                .padding(horizontal = 8.dp), horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(if (done != null) "${c.model} · ${p.name}" else c.model, Modifier.weight(1f, fill = false),
+                    style = if (done != null) fonts.titleSmall else fonts.titleLarge,
+                    maxLines = if (done != null) 1 else 3, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "All models")
+            }
+            if (done != null) TextButton(done) { Text("Done") }
         }
-        Caption(p.display(w.prefs.hideHosts))
-        Spacer(Modifier.height(8.dp))
+        if (done == null) {
+            Caption(p.display(w.prefs.hideHosts))
+            Spacer(Modifier.height(8.dp))
+        }
         EffortControl(levels, c.controls.effort) { value ->
             w.change(c.id) { it.copy(controls = it.controls.copy(effort = value)) }
         }
@@ -139,67 +160,86 @@ fun ModelPicker(w: Workspace, expand: (() -> Unit)? = null, close: () -> Unit) {
         }
     }
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        properties = sheetProperties(),
+        contentWindowInsets = { WindowInsets.safeDrawing },
+        dragHandle = { SheetHandle() },
         containerColor = colors.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 17.dp).padding(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Select model", style = fonts.titleMedium, modifier = Modifier.align(Alignment.CenterHorizontally))
-            Field("Search models", search, trailing = {
-                if (search.isNotEmpty()) Glyph(Icons.Rounded.Close, "Clear search") { search = "" }
-                else Icon(Icons.Rounded.Search, null)
-            }) { search = it }
-            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
-                sections.forEach { (server, entries) ->
-                    if (entries.isEmpty() && search.isNotEmpty()) return@forEach
-                    item(key = server.id) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Caption(server.display(w.prefs.hideHosts), Modifier.weight(1f))
-                            Glyph(Icons.Rounded.Refresh, "Refresh ${server.name}", !refreshing) {
-                                refreshing = true
-                                error = ""
-                                scope.launch {
-                                    try { w.refreshServices(server) }
-                                    catch (e: CancellationException) { throw e }
-                                    catch (e: Exception) { error = failure(e) }
-                                    finally { refreshing = false }
+        SheetSystemBars()
+        val focus = LocalFocusManager.current
+        val ready = active != null && chosen.trim().validId() && !w.busy && !refreshing
+        fun finish() {
+            if (!ready) return
+            w.choose(active, chosen, effort)
+            close()
+        }
+        // Keep the sheet anchored as a query changes the result count. Resizing the
+        // sheet against the IME for every keystroke can cause repeated remeasurement.
+        BoxWithConstraints(Modifier.fillMaxWidth().imePadding().fillMaxHeight(.94f)) {
+            val tight = maxHeight < 405.dp
+            val editing = maxHeight < 145.dp
+            Column(Modifier.fillMaxWidth().padding(horizontal = 17.dp).padding(bottom = if (tight) 2.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (editing) 0.dp else 10.dp)) {
+                if (!tight) Text("Select model", style = fonts.titleMedium, modifier = Modifier.align(Alignment.CenterHorizontally))
+                if (!editing || !manual) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Field("Search models", search, Modifier.weight(1f), trailing = {
+                        if (search.isNotEmpty()) Glyph(Icons.Rounded.Close, "Clear search") { search = "" }
+                        else Icon(Icons.Rounded.Search, null)
+                    }) { search = it }
+                    if (editing) TextButton({ focus.clearFocus() }) { Text("Results") }
+                    else if (tight) TextButton(::finish, enabled = ready) { Text("Done") }
+                }
+                LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                    sections.forEach { (server, entries) ->
+                        if (entries.isEmpty() && search.isNotEmpty()) return@forEach
+                        item(key = server.id) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Caption(server.display(w.prefs.hideHosts), Modifier.weight(1f))
+                                Glyph(Icons.Rounded.Refresh, "Refresh ${server.name}", !refreshing) {
+                                    refreshing = true
+                                    error = ""
+                                    scope.launch {
+                                        try { w.refreshServices(server) }
+                                        catch (e: CancellationException) { throw e }
+                                        catch (e: Exception) { error = failure(e) }
+                                        finally { refreshing = false }
+                                    }
                                 }
                             }
                         }
-                    }
-                    items(entries, key = { "${server.id}:${it.id}" }) { model ->
-                        val selected = server.id == profileId && model.id == chosen
-                        Row(Modifier.fillMaxWidth().clickable {
-                            if (!selected) effort = ""
-                            profileId = server.id
-                            chosen = model.id
-                            manual = false
-                        }.semantics { this.selected = selected }.heightIn(min = 52.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(model.id, Modifier.weight(1f), style = if (selected) fonts.titleMedium else fonts.bodyLarge)
-                            if (selected) Icon(Icons.Rounded.Check, "Selected", tint = colors.primary)
-                            Glyph(Icons.Rounded.Info, "Details for ${model.id}", tint = colors.onSurfaceVariant) { detail = model }
+                        items(entries, key = { "${server.id}:${it.id}" }) { model ->
+                            val selected = server.id == profileId && model.id == chosen
+                            Row(Modifier.fillMaxWidth().clickable {
+                                focus.clearFocus()
+                                if (!selected) effort = ""
+                                profileId = server.id
+                                chosen = model.id
+                                manual = false
+                            }.semantics { this.selected = selected }.heightIn(min = 52.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(model.id, Modifier.weight(1f), style = if (selected) fonts.titleMedium else fonts.bodyLarge)
+                                if (selected) Icon(Icons.Rounded.Check, "Selected", tint = colors.primary)
+                                Glyph(Icons.Rounded.Info, "Details for ${model.id}", tint = colors.onSurfaceVariant) { detail = model }
+                            }
+                            if (selected && model.efforts.isNotEmpty()) EffortControl(model.efforts, effort) { effort = it }
+                            HorizontalDivider(color = colors.outlineVariant)
                         }
-                        if (selected && model.efforts.isNotEmpty()) EffortControl(model.efforts, effort) { effort = it }
-                        HorizontalDivider(color = colors.outlineVariant)
+                    }
+                    item {
+                        if (sections.values.all { it.isEmpty() }) Caption("No matching models. Try a different search or enter an ID.")
+                        if (refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (error.isNotEmpty()) Hint(error, error = true)
+                        TextButton({ showingAll = !showingAll }) { Text(if (showingAll) "Show chat models" else "Show all roles") }
+                        if (active != null) {
+                            if (manual) Field("Model ID on ${active.name}", chosen) { chosen = it.take(384); effort = "" }
+                            else Line(Icons.Rounded.Edit, "Enter model ID", active.name) { manual = true }
+                        }
+                        if (expand != null) Line(Icons.Rounded.OpenInFull, "Open Nostos", "Manage servers in the app") {
+                            close()
+                            expand()
+                        } else Line(Icons.Rounded.Add, "Add server") { close(); w.editProfile() }
                     }
                 }
-                item {
-                    if (sections.values.all { it.isEmpty() }) Caption("No matching models. Try a different search or enter an ID.")
-                    if (refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (error.isNotEmpty()) Hint(error, error = true)
-                    TextButton({ showingAll = !showingAll }) { Text(if (showingAll) "Show chat models" else "Show all roles") }
-                    if (active != null) {
-                        if (manual) Field("Model ID on ${active.name}", chosen) { chosen = it.take(384); effort = "" }
-                        else Line(Icons.Rounded.Edit, "Enter model ID", active.name) { manual = true }
-                    }
-                    if (expand != null) Line(Icons.Rounded.OpenInFull, "Open Nostos", "Manage servers in the app") {
-                        close()
-                        expand()
-                    } else Line(Icons.Rounded.Add, "Add server") { close(); w.editProfile() }
-                }
-            }
-            Primary("Done", enabled = active != null && chosen.trim().validId() && !w.busy && !refreshing) {
-                if (active != null) w.choose(active, chosen, effort)
-                close()
+                if (!tight) Primary("Done", enabled = ready, click = ::finish)
             }
         }
     }

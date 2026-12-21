@@ -66,18 +66,21 @@ fun VoiceScreen(w: Workspace) {
         BoxWithConstraints(Modifier.readingWidth().weight(1f)) {
             val fontScale = LocalDensity.current.fontScale
             val tight = maxHeight < 410.dp || maxHeight / fontScale < 305.dp
-            val header = tight || panel?.expanded == true || complex
+            // A large font makes reading space precious only while there's something to read.
+            val header = maxHeight < 245.dp || tight && (panel != null || visibleText) ||
+                panel?.expanded == true || complex
+            val hero = minOf(maxWidth * .84f, maxHeight * .6f, (maxHeight - 146.dp).coerceAtLeast(64.dp), 376.dp)
             val diameter by animateDpAsState(when {
                 header -> 58.dp
                 panel != null -> minOf(maxWidth * .52f, maxHeight * .29f, 202.dp)
                 visibleText -> minOf(maxWidth * .65f, maxHeight * .4f, 255.dp)
-                else -> minOf(maxWidth * .84f, maxHeight * .6f, 376.dp)
+                else -> hero
             }, tween(320), label = "Beacon size")
             val top by animateDpAsState(when {
                 header -> 4.dp
                 panel != null -> 66.dp
                 visibleText -> maxOf(68.dp, maxHeight * .12f)
-                else -> maxOf(68.dp, maxHeight * .5f - minOf(maxWidth * .84f, maxHeight * .6f, 376.dp) / 2)
+                else -> maxOf(68.dp, (maxHeight - hero) / 2)
             }, tween(320), label = "Beacon position")
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(66.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -123,10 +126,14 @@ fun VoiceScreen(w: Workspace) {
                 Row(Modifier.weight(1f).background(colors.surfaceContainer, CircleShape),
                     verticalAlignment = Alignment.CenterVertically) {
                     PlusMenu(w, start, mic = { controls = true })
-                    Text("Type a message", Modifier.weight(1f)
-                        .clickable(role = SemanticRole.Button) { w.type() }.heightIn(min = 52.dp)
-                        .padding(start = 4.dp, end = 10.dp, top = 14.dp, bottom = 14.dp),
-                        color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    BoxWithConstraints(Modifier.weight(1f).clickable(role = SemanticRole.Button) { w.type() }
+                        .heightIn(min = 52.dp).padding(start = 4.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                        contentAlignment = Alignment.CenterStart) {
+                        if (maxWidth / LocalDensity.current.fontScale < 93.dp) {
+                            Icon(Icons.Rounded.Keyboard, "Type a message", Modifier.align(Alignment.Center),
+                                tint = colors.onSurfaceVariant)
+                        } else Text("Type a message", color = colors.onSurfaceVariant)
+                    }
                 }
                 if (s.active) BubbleAction(if (s.muted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
                     if (s.muted) "Unmute" else "Mute", selected = s.muted, action = w::mute)

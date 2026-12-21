@@ -32,16 +32,28 @@ internal fun PanelShortcut(w: Workspace, modifier: Modifier = Modifier) {
     if (panel.card in w.messages.lastOrNull()?.cards.orEmpty()) return
     val data = remember(panel.card) { panel.data } ?: return
     var open by remember(panel.card.id) { mutableStateOf(false) }
+    val measurer = rememberTextMeasurer()
     Row(modifier.fillMaxWidth().clip(smallRound).background(colors.surfaceContainer)
         .clickable(role = Role.Button) { open = true }.heightIn(min = 48.dp).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.ViewAgenda, null, tint = colors.primary, modifier = Modifier.size(18.dp))
-        Text(data.title, Modifier.weight(1f).padding(horizontal = 12.dp),
-            style = fonts.titleSmall, overflow = TextOverflow.Ellipsis, maxLines = 1)
-        if (panel.selected.isNotBlank()) {
-            Text(panel.selected, Modifier.weight(.75f, fill = false).padding(end = 8.dp),
-                color = if (panel.pending) colors.primary else colors.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, style = fonts.bodySmall)
+        BoxWithConstraints(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            val selected = panel.selected
+            val hint = if (panel.pending) colors.primary else colors.onSurfaceVariant
+            val gap = with(LocalDensity.current) { 12.dp.roundToPx() }
+            val roomForBoth = selected.isNotBlank() &&
+                measurer.measure(data.title, fonts.titleSmall, maxLines = 1).size.width + gap +
+                    measurer.measure(selected, fonts.bodySmall, maxLines = 1).size.width <= constraints.maxWidth
+            if (roomForBoth) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(data.title, Modifier.weight(1f), style = fonts.titleSmall)
+                Text(selected, color = hint, style = fonts.bodySmall)
+            } else {
+                // On a small screen keep the actual choice readable. Opening the panel reveals its title.
+                Text(selected.ifBlank { data.title }, Modifier.semantics {
+                    if (selected.isNotBlank()) contentDescription = "${data.title}, $selected"
+                }, style = fonts.titleSmall, color = if (selected.isBlank()) colors.onSurface else hint,
+                    overflow = TextOverflow.Ellipsis, maxLines = 1)
+            }
         }
         Icon(Icons.Rounded.ExpandLess, "Open panel")
     }
