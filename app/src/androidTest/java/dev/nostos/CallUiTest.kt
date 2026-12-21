@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.nostos.core.*
@@ -87,6 +88,114 @@ class CallUiTest {
         server.shutdown()
     }
 
+    @Test fun losingOutputAndLeavingTheActivityStopCaptureUntilAnExplicitRestart() {
+        val chat = w.chat!!.id
+        button("Voice mode").performClick()
+        waitFor { audio.listening && w.voice.selectedRoute == 1 }
+        button("Microphone controls").performClick()
+        tap("Headset")
+        waitFor { w.voice.selectedRoute == 2 }
+        androidx.test.espresso.Espresso.pressBack()
+        ui.runOnIdle {
+            audio.speak(trailing = 0)
+            audio.loseOutput()
+        }
+        waitFor { !audio.listening && !w.voice.active }
+        assertEquals(1, audio.releases)
+        assertEquals(0, server.requestCount)
+        assertTrue(w.messages.isEmpty())
+        button("Start voice call").performClick()
+        waitFor { audio.listening }
+        ui.runOnIdle { audio.speak(trailing = 0) }
+        val activity = ui.activityRule.scenario
+        activity.moveToState(Lifecycle.State.CREATED)
+        assertFalse(audio.listening || w.voice.active)
+        assertEquals(2, audio.releases)
+        activity.moveToState(Lifecycle.State.RESUMED)
+        button("Start voice call").assertIsDisplayed()
+        assertEquals(2, audio.opens)
+        assertFalse(audio.listening || w.voice.active)
+        assertEquals(chat, w.chat?.id)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun backgroundingDuringSpeechDiscardsUnheardAudioAndNeverRearmsOnResume() {
+        enqueueTurn("The last part of this sentence has not played.")
+        button("Voice mode").performClick()
+        waitFor { audio.listening }
+        ui.runOnIdle { audio.speak() }
+        waitFor { w.voice.phase == Phase.Speaking }
+        val activity = ui.activityRule.scenario
+        activity.moveToState(Lifecycle.State.CREATED)
+        assertTrue(audio.player.done.isCompleted)
+        assertEquals(1, audio.releases)
+        activity.moveToState(Lifecycle.State.RESUMED)
+        waitFor { w.messages.lastOrNull()?.status == Status.Interrupted }
+        assertEquals(1, audio.opens)
+        assertFalse(w.voice.active || audio.listening)
+        assertTrue(w.messages.last().note.isNotBlank())
+        assertTrue(w.recordings.none { !it.partial })
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test fun replayUsesSavedFramesAndRemovingThemRequiresExplicitRegeneration() {
+        server.enqueue(reply("""{"text":"My question"}"""))
+        server.enqueue(answer("An answer to keep."))
+        // Long enough for the real Android media track to expose Stop playback.
+        val frames = ByteArray(48_000 * 2 * 4) { 1 }
+        server.enqueue(MockResponse().setHeader("Content-Type", "audio/wav")
+            .setBody(Buffer().write(Wave.wrap(frames, Pcm(48_000)))))
+        button("Voice mode").performClick()
+        waitFor { audio.listening }
+        ui.runOnIdle { audio.speak() }
+        waitFor { w.voice.phase == Phase.Speaking }
+        audio.player.done.complete(Unit)
+        waitFor { w.recordings.singleOrNull()?.bytes == frames.size.toLong() && audio.listening }
+        button("End call").performClick()
+        val message = w.messages.last()
+        assertEquals(3, server.requestCount)
+        button("Replay original audio").performClick()
+        waitFor { w.playing == message.id }
+        button("Stop playback").performClick()
+        ui.runOnIdle {
+            // Replaying the same ID while a previous read is cancelling must not
+            // lose the new track's stop control.
+            w.play(message)
+            w.stopPlayback()
+            w.play(message)
+        }
+        button("Stop playback").assertIsDisplayed().performClick()
+        waitFor { !w.busy }
+        assertEquals(3, server.requestCount)
+        button("Conversations").performClick()
+        button("Settings").performClick()
+        tap("Privacy & data")
+        ui.onNode(hasText("Audio limit (MiB)") and hasSetTextAction()).performScrollTo().performTextReplacement("0")
+        tap("Apply limit")
+        text("Lower audio limit?").assertExists()
+        text("Cancel").performClick()
+        assertEquals(1, w.recordings.size)
+        tap("Apply limit")
+        text("Apply and remove").performClick()
+        waitFor { w.recordings.isEmpty() && w.audioLimit == 0L }
+        button("Back").performClick()
+        button("Back").performClick()
+        text(message.text).assertExists()
+        button("Regenerate speech").performClick()
+        text("Cancel").performClick()
+        assertEquals(3, server.requestCount)
+        server.enqueue(speech())
+        button("Regenerate speech").performClick()
+        text("Play").performClick()
+        waitFor { server.requestCount == 4 && !w.busy }
+        repeat(3) { server.takeRequest() }
+        val request = server.takeRequest()
+        assertEquals("/demo/v1/audio/speech", request.path)
+        assertEquals(message.text, JSONObject(request.body.readUtf8()).getString("input"))
+        assertTrue(w.recordings.isEmpty())
+        assertEquals(message, fixture.db.messages(w.chat!!.id).last())
+    }
+
     @Test fun twoHandsFreeTurnsRearmAndTypingStopsTheSession() {
         enqueueTurn("A short answer.")
         val long = "A longer reply stays visible below Beacon and remains readable after playback ends."
@@ -114,7 +223,7 @@ class CallUiTest {
         assertFalse(w.voice.hasMic)
         ui.onAllNodesWithContentDescription("Unmute").onLast().performClick()
         waitFor { w.voice.hasMic }
-        text("Type a message").performClick()
+        ui.onNode(hasContentDescription("Type a message") or hasText("Type a message")).performClick()
         waitFor { !w.voice.active && w.page == Page.Chat }
         val field = ui.onNodeWithTag("draft")
         field.assertIsFocused().performTextInput("An editable follow-up")
@@ -303,7 +412,7 @@ class CallUiTest {
             assertEquals(option, w.chat?.panel?.selected)
         }
         assertEquals(4, server.requestCount)
-        text("Type a message").performClick()
+        ui.onNode(hasContentDescription("Type a message") or hasText("Type a message")).performClick()
         waitFor { !w.voice.active && !w.busy }
         assertTrue(audio.player.done.isCompleted)
         assertFalse(audio.listening)
@@ -349,15 +458,25 @@ class CallUiTest {
 
 internal class ManualAudio : VoiceDevice {
     private var receiver: ((ByteArray) -> Unit)? = null
+    private var onLoss: (() -> Unit)? = null
+    private var routesChanged: ((List<Route>, Int?) -> Unit)? = null
+    private val devices = listOf(Route(1, "Speaker"), Route(2, "Headset"))
     val listening get() = receiver != null
     var opens = 0
     var releases = 0
     var currentPlayer: ManualPlayer? = null
     val player: ManualPlayer get() = checkNotNull(currentPlayer)
     override fun begin(onLoss: () -> Unit, routes: (List<Route>, Int?) -> Unit) {
-        routes(listOf(Route(1, "Speaker"), Route(2, "Headset")), 1)
+        this.onLoss = onLoss
+        routesChanged = routes
+        routes(devices, 1)
     }
-    override fun select(id: Int) = id in 1..2
+    fun loseOutput() = checkNotNull(onLoss).invoke()
+    override fun select(id: Int): Boolean {
+        if (devices.none { it.id == id }) return false
+        routesChanged?.invoke(devices, id)
+        return true
+    }
     override fun listen(scope: CoroutineScope, onFrame: (ByteArray) -> Unit) {
         check(!listening)
         opens++
@@ -373,7 +492,12 @@ internal class ManualAudio : VoiceDevice {
     }
     override fun silence() { receiver = null }
     override fun playback(scope: CoroutineScope, firstFrame: () -> Unit) = ManualPlayer(firstFrame).also { currentPlayer = it }
-    override fun release() { releases++; silence() }
+    override fun release() {
+        releases++
+        onLoss = null
+        routesChanged = null
+        silence()
+    }
 }
 
 internal class ManualPlayer(private val first: () -> Unit) : Playback {

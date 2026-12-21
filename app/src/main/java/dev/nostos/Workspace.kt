@@ -906,12 +906,20 @@ class Workspace(
     private fun play(id: String, work: suspend () -> Unit) {
         if (busy) return
         playing = id
-        playback = scope.launch {
+        // A cancelled read can finish after the same message has already been replayed.
+        // Only the current playback job owns the stop button and busy state.
+        playback = scope.launch(start = CoroutineStart.LAZY) {
             try { work() }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { notify(failure(e)) }
-            finally { if (playing == id) playing = "" }
+            finally {
+                if (playback === coroutineContext[Job]) {
+                    playing = ""
+                    playback = null
+                }
+            }
         }
+        playback?.start()
     }
     fun stopPlayback() {
         playing = ""
