@@ -27,7 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 internal fun rememberStartCall(w: Workspace): () -> Unit {
     val current by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val start = microphoneAction(w::voicePermissionDenied) {
+    val start = microphoneAction(w::voicePermissionDenied, w::clearMicrophoneWarning) {
         if (w.inAssistant || w.page == Page.Voice) {
             w.assistantTyping = false
             w.startVoice()

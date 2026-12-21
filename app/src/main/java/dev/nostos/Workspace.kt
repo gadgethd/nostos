@@ -947,6 +947,10 @@ class Workspace(
         voice = voice.copy(note = "Allow microphone access in Android settings to start a call. You can still type.",
             phase = Phase.Disconnected, active = false, needsMicrophonePermission = true)
     }
+    fun clearMicrophoneWarning() {
+        if (voice.needsMicrophonePermission) voice = voice.copy(
+            note = "", phase = Phase.Idle, needsMicrophonePermission = false)
+    }
     /** Consume a deliberate entry once, never on recomposition, resume or a call ending. */
     fun consumeVoiceEntry(): Boolean {
         if (!listenOnEntry) return false

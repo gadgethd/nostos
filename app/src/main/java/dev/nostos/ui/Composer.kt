@@ -35,22 +35,25 @@ import dev.nostos.core.*
 
 /** Grant results are consumed once and only from the resumed activity which requested capture. */
 @Composable
-fun microphoneAction(denied: () -> Unit, action: () -> Unit): () -> Unit {
+fun microphoneAction(denied: () -> Unit, restored: () -> Unit, action: () -> Unit): () -> Unit {
     val context = LocalContext.current
     val lifecycle by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     var requested by remember { mutableStateOf(false) }
     val invoke by rememberUpdatedState(action)
+    fun granted() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    // Returning from Settings may clear a warning, but is never itself a request to capture.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (granted()) restored() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) requested = true else denied()
     }
     LaunchedEffect(requested, lifecycle) {
         if (requested && lifecycle == Lifecycle.State.RESUMED) {
             requested = false
-            invoke()
+            if (granted()) invoke() else denied()
         }
     }
     return {
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (!granted()) {
             permission.launch(Manifest.permission.RECORD_AUDIO)
         } else if (lifecycle == Lifecycle.State.RESUMED) invoke()
     }
@@ -61,7 +64,9 @@ fun PermissionLink(w: Workspace) {
     val context = LocalContext.current
     TextButton({
         runCatching {
-            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
+            // Leaving Settings via Home must not leave it behind the next assistant invocation.
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.onFailure { w.notify("Open Android app settings and check Nostos permissions.") }
     }) { Text("Android permissions") }
 }
@@ -107,7 +112,7 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
     var returnFocus by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf(false) }
     val dictation = w.dictation
-    val start = microphoneAction({ denied = true }) { w.startDictation() }
+    val start = microphoneAction({ denied = true }, { denied = false }) { w.startDictation() }
     val ime = WindowInsets.isImeVisible
     var hadIme by remember { mutableStateOf(false) }
     val content = c.draft.isNotEmpty() || c.attachment != null

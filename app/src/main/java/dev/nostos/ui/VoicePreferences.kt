@@ -176,7 +176,7 @@ fun VoiceSetup(w: Workspace) {
 private fun Listening(w: Workspace, v: VoiceSettings, back: () -> Unit, set: (VoiceSettings) -> Unit) {
     val mic = w.dictation
     var denied by remember { mutableStateOf(false) }
-    val start = microphoneAction({ denied = true }) { denied = false; w.startDictation(v) }
+    val start = microphoneAction({ denied = true }, { denied = false }) { w.startDictation(v) }
     val presets = listOf(Triple("Quick", 440, "Short answers"), Triple("Balanced", 720, "Everyday conversation"),
         Triple("Relaxed", 1200, "Time to think mid-sentence"))
     val custom = v.listeningPreset == "Custom"

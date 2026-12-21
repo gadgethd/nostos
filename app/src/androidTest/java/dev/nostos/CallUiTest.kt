@@ -1,8 +1,12 @@
 package dev.nostos
 
 import android.Manifest
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
@@ -20,6 +24,7 @@ import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.TimeUnit
 
 /** No hardware recording or external server. Activity, network, storage and controls are the application's. */
@@ -86,6 +91,42 @@ class CallUiTest {
     @After fun close() {
         ui.runOnIdle { w.pauseAudio(); w.stop() }
         server.shutdown()
+    }
+
+    @Test fun returningFromAndroidPermissionsClearsTheWarningWithoutStartingACall() {
+        ui.runOnIdle { w.saveVoice(owner, turns.copy(handsFree = false)) }
+        button("Voice mode").performClick()
+        button("Start voice call").assertIsDisplayed()
+        ui.runOnIdle { w.voicePermissionDenied() }
+        text("Microphone access is off").assertExists()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val launch = AtomicReference<Intent>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult {
+                launch.set(intent)
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            tap("Android permissions")
+            val intent = requireNotNull(launch.get())
+            assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intent.action)
+            assertEquals("package:${ui.activity.packageName}", intent.dataString)
+            assertTrue(intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+        // The emulator has a real permission grant. Re-read it when returning to the foreground.
+        val activity = ui.activityRule.scenario
+        activity.moveToState(Lifecycle.State.CREATED)
+        activity.moveToState(Lifecycle.State.RESUMED)
+        waitFor { !w.voice.needsMicrophonePermission }
+        text("Microphone access is off").assertDoesNotExist()
+        text("Start call").assertIsDisplayed()
+        assertFalse(audio.listening || w.voice.active)
+        assertEquals(0, audio.opens)
+        assertEquals(0, server.requestCount)
     }
 
     @Test fun losingOutputAndLeavingTheActivityStopCaptureUntilAnExplicitRestart() {
