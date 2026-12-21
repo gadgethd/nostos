@@ -247,8 +247,10 @@ class CallUiTest {
         waitFor { w.voice.failure != null }
         text("Realtime connection refused").assertExists()
         text("HTTP 403").assertExists()
+        text("Check that this server allows the selected model and route.").assertExists()
         tap("Technical details")
         text("Realtime connection").assertExists()
+        ui.onAllNodesWithText("HTTP 403", substring = true).assertCountEquals(1)
         text("private diagnostic body").assertDoesNotExist()
         assertFalse(audio.listening || w.voice.active)
         assertEquals(1, server.requestCount)

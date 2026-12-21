@@ -209,7 +209,7 @@ internal fun CallFailureSheet(w: Workspace, retry: () -> Unit, settings: () -> U
     var details by remember(issue) { mutableStateOf(false) }
     Sheet(issue.title, w::dismissFailure) {
         issue.status?.let { Text("HTTP $it", style = fonts.titleMedium, color = colors.error) }
-        Text(issue.explanation, style = fonts.bodyLarge)
+        Text(issue.guidance, style = fonts.bodyLarge)
         Caption("The call stopped. Your conversation is here and the microphone is off.")
         Panel {
             Line(if (details) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
@@ -222,8 +222,8 @@ internal fun CallFailureSheet(w: Workspace, retry: () -> Unit, settings: () -> U
                     null -> w.voiceSettings.mode.label
                     else -> "HTTP · ${issue.service.label}"
                 }
-                Line(title = issue.stage, detail = listOf(protocol,
-                    issue.status?.let { "HTTP $it" } ?: "No HTTP status reported",
+                Line(title = issue.stage, detail = listOfNotNull(protocol,
+                    "No HTTP status reported".takeIf { issue.status == null },
                     if (w.voice.handsFree) "Hands-free" else "Push to talk").joinToString("\n"))
             }
         }

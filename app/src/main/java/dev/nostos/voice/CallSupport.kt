@@ -9,6 +9,12 @@ import kotlin.math.sqrt
 
 data class CallFailure(val stage: String, val status: Int?, val explanation: String, val service: Service?) {
     val title get() = if (status == 403) "$stage refused" else "$stage failed"
+    // A separate status line stays visible while technical details are collapsed.
+    val guidance get() = when (status) {
+        null -> explanation
+        403 -> "Check that this server allows the selected model and route."
+        else -> explanation.replace(" (HTTP $status)", "").replace(" ($status)", "")
+    }
 }
 
 /** Receive only complete assistant output buffers, never input/approval capture. */
