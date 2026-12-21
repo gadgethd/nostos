@@ -7,12 +7,13 @@ Home opens with Beacon and a quiet microphone. Tap the composer to write, dictat
 - Start with one server address. Review model roles and voices, run optional checks for each service, or set up just the parts you use. Advanced settings keep separate routes and credentials available.
 - Choose a default profile for new chats and the Android assistant. Saved chats keep their own server. Review the destination before carrying context across servers.
 - Search across models, change supported thinking levels, add files or photos, and edit or regenerate answers in a branch. Pin or archive chats from the full-screen conversation list.
+- Rotate while editing a draft to keep the selected word or cursor position. A dismissed keyboard stays closed.
 - Start a temporary chat from the arrow beside **New chat**. It stays out of history even when you change the default server before typing. With **Temporary by default** on, ending a session keeps the next chat temporary.
 - Switch between listening, push-to-talk and typing. Adjust pauses, test the microphone locally, use captions and interrupt a reply. The call explains which step failed and waits for your next action.
 - Voice calls ask for brief answers to simple questions. Ask for more detail or turn off **Brief spoken replies** under **Voice & dictation**. Custom instructions and JSON formats take priority.
 - Some speech failures now offer **Hear reply in parts**. You can listen without repeating a tool action or turning the microphone back on. For future replies, enable **Split long replies** in **Speech output**. Each reply can use up to eight requests, which may cost more.
 - Compare native charts, tables and choices during a call or in the assistant. Only your last explicit choice goes with your next message. No network request is sent when you tap an option.
-- Replay saved assistant audio offline. Choose a storage limit, remove the oldest recordings first, or set the limit to zero. Microphone audio is never archived.
+- Replay saved assistant audio offline. When you lower the storage limit, review how many of the oldest recordings would be removed before confirming. Set it to zero to stop saving clips. Microphone audio is never archived.
 - The new copper and amber Beacon responds to captured sound and playback. Light, dark and system themes extend to the assistant. Small windows keep editing controls above the keyboard.
 
 ## Permissions and upgrades
