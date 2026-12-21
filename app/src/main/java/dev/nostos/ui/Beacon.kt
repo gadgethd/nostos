@@ -159,6 +159,13 @@ fun Beacon(
 
 /** Unit-space paints are built once per symbol. Frame changes invalidate only the draw node. */
 private class Strands {
+    private companion object {
+        // At 720 px the longest arc deviates from the ellipse by less than .16 px.
+        const val SEGMENTS = 104
+        val unitX = FloatArray(SEGMENTS) { cos(2 * PI * it / SEGMENTS).toFloat() }
+        val unitY = FloatArray(SEGMENTS) { sin(2 * PI * it / SEGMENTS).toFloat() }
+    }
+    private val outline = FloatArray(4 * SEGMENTS)
     private var time by mutableFloatStateOf(.43f)
     private var clock = time
     var rotation by mutableFloatStateOf(0f)
@@ -198,6 +205,23 @@ private class Strands {
         if (phase != Weave.Rest || energy > .01f || clock - time >= .16f) time = clock
     }
 
+    /** Keep fragment work near the stroke instead of shading the interiors of 64 overlapping ovals. */
+    private fun drawOutline(c: android.graphics.Canvas, x: Float, y: Float) {
+        // drawLines takes a start and end for each segment. The first point also closes the last.
+        var end = outline.size - 2
+        for (i in 0 until SEGMENTS) {
+            val start = 4 * i
+            val px = x * unitX[i]
+            val py = y * unitY[i]
+            outline[start] = px
+            outline[start + 1] = py
+            outline[end] = px
+            outline[end + 1] = py
+            end = start + 2
+        }
+        c.drawLines(outline, copper)
+    }
+
     fun render(c: android.graphics.Canvas, width: Float, height: Float, phase: Weave, live: Boolean) {
         val span = min(width, height)
         val t = if (live) time else .43f
@@ -220,6 +244,7 @@ private class Strands {
         fill.color = android.graphics.Color.WHITE
         c.save()
         val step = 180f / (count - 1)
+        val large = span >= 400f && c.isHardwareAccelerated
         copper.strokeWidth = max(1f / scale.coerceAtLeast(.001f), .9f + voice * .18f)
         for (i in 0 until count) {
             val theta = i * PI.toFloat() / (count - 1)
@@ -228,7 +253,7 @@ private class Strands {
             val wave = sin(theta * 4 - t * if (phase == Weave.Speak) 2.1f else .8f)
             val x = 95 + voice * 4 * cos(theta * 6 - t * 3)
             val y = 50 * spread + 12 * wave + voice * 9 * sin(theta * 6 + t * 3)
-            c.drawOval(-x, -y, x, y, copper)
+            if (large) drawOutline(c, x, y) else c.drawOval(-x, -y, x, y, copper)
             c.rotate(step)
         }
         c.restore()
