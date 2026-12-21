@@ -86,8 +86,8 @@ class VoiceOnlyTest {
                 val toggle = hasText("Pre-warm chat model")
                 ui.onNodeWithContentDescription("Microphone controls").performClick()
                 ui.onNodeWithText("Voice settings").performScrollTo().performClick()
-                ui.onNode(toggle).performScrollTo().assert(SemanticsMatcher.expectValue(
-                    androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Off")).performClick()
+                ui.onNode(toggle).performScrollTo().assertIsOff().performClick()
+                ui.onNode(toggle).assertIsOn()
                 ui.onNodeWithText("Save").performClick()
                 ui.waitUntil(5_000) { db.profiles().single().settings.voice.prewarms(c) }
                 ui.onNodeWithContentDescription("Microphone controls").performClick()
@@ -95,8 +95,7 @@ class VoiceOnlyTest {
                 ui.runOnIdle { w.choose(p, "Cirrus") }
                 ui.onNodeWithText("Model pre-warm on", substring = true).assertDoesNotExist()
                 ui.onNodeWithText("Voice settings").performScrollTo().performClick()
-                ui.onNode(toggle).performScrollTo().assert(SemanticsMatcher.expectValue(
-                    androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Off"))
+                ui.onNode(toggle).performScrollTo().assertIsOff()
                 ui.onNodeWithText("Realtime").performScrollTo().performClick()
                 ui.onNode(toggle).assertDoesNotExist()
                 assertEquals(0, server.requestCount)
