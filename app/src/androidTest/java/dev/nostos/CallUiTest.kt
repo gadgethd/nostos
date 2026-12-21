@@ -432,8 +432,12 @@ class CallUiTest {
 
     @Test fun spokenDecisionsAreScopedAndTheFirstClearAnswerWins() {
         button("Voice mode").performClick()
-        val decisions = listOf("Yes.", "No!", "Maybe yes", "Yes.")
-        for ((i, words) in decisions.withIndex()) {
+        // A null decision needs an explicit tap. On the fourth proposal, a tap
+        // denies the action before the delayed affirmative transcript arrives.
+        val decisions = listOf("Yes." to true, "No!" to false, "Maybe yes" to null, "Yes." to false,
+            "Yes, please." to true, "No, thanks." to false, "Yes?" to null)
+        for ((i, decision) in decisions.withIndex()) {
+            val (words, granted) = decision
             val id = "request-$i"
             propose(id)
             val input = reply("""{"text":"$words"}""")
@@ -444,7 +448,7 @@ class CallUiTest {
             askOutLoud()
             assertEquals(i * 6 + 3, server.requestCount)
             ui.runOnIdle { audio.speak(trailing = 32) }
-            if (i == 2) {
+            if (granted == null) {
                 waitFor { w.voice.approval.startsWith("No clear decision") }
                 assertEquals(i * 6 + 4, server.requestCount)
                 assertFalse(audio.listening)
@@ -465,7 +469,7 @@ class CallUiTest {
             val continuation = JSONObject(requests[4].body.readUtf8()).getJSONArray("messages").objects()
             val receipt = continuation.last()
             assertEquals(id, receipt.str("tool_call_id"))
-            if (i % 2 == 0) assertEquals("42", receipt.str("content"))
+            if (granted != false) assertEquals("42", receipt.str("content"))
             else assertTrue(receipt.str("content").contains("denied", ignoreCase = true))
             assertTrue(continuation.filter { it.str("role") == "user" }.all { it.str("content") == "Use the calculator" })
             assertEquals((i + 1) * 2, w.messages.size)

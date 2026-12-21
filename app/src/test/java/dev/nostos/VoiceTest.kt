@@ -457,6 +457,22 @@ class VoiceTest {
     ) = VoiceSession(this,VoiceConfig(settings,Chat(profileId = p.id, model = p.model),p,stt,tts),
         audio,transport,tools,journal) { stateLog.add(it) }
 
+    @Test fun approvalAcceptsOnlyACompleteUnambiguousPhrase() {
+        for (answer in listOf("yes", " YES! ", "Yes please.", "Yes, please.", "Allow once.")) {
+            assertEquals(answer, true, spokenDecision(answer))
+        }
+        for (answer in listOf("No!", "No, thanks.", "No thanks", "DENY", "Cancel.")) {
+            assertEquals(answer, false, spokenDecision(answer))
+        }
+    }
+
+    @Test fun questionsInterruptedSentencesAndQuotedInstructionsDoNotGrantConsent() {
+        for (answer in listOf("", "Yes?", "yes...", "yes,", "not yes", "No, yes", "yes, no",
+            "Yes, but wait.", "Say yes", "“Yes”", "Allow once?", "yes\nno", "yes, please deny it")) {
+            assertNull(answer, spokenDecision(answer))
+        }
+    }
+
     @Test fun prewarmRequiresOptInForThisEndpointAndModel() {
         val chat = Chat(profileId = "desk", model = "Orion")
         val defaults = VoiceSettings.read(obj("reviewTranscript" to true))

@@ -69,12 +69,19 @@ internal class PlaybackEnergy {
     }
 }
 
-fun spokenDecision(text: String): Boolean? = when (
-    text.trim().lowercase(Locale.ROOT).trimEnd('.', '!', '?', ',').trim()
-) {
-    "yes", "yes please", "allow once" -> true
-    "no", "no thanks", "deny", "cancel" -> false
-    else -> null
+fun spokenDecision(text: String): Boolean? {
+    val words = text.trim().lowercase(Locale.ROOT)
+    // Recognizers can punctuate polite answers. Keep questions, ellipses and
+    // unfinished sentences out of the exact allowlist.
+    val phrase = when (words.lastOrNull()) {
+        '.', '!' -> words.dropLast(1).trimEnd()
+        else -> words
+    }
+    return when (phrase) {
+        "yes", "yes please", "yes, please", "allow once" -> true
+        "no", "no thanks", "no, thanks", "deny", "cancel" -> false
+        else -> null
+    }
 }
 
 internal fun Approval.prompt(): String {
