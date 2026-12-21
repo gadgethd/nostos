@@ -320,6 +320,27 @@ class CallUiTest {
         assertEquals(4, server.requestCount)
     }
 
+    @Test fun turningOffBriefRepliesPersistsAndOmitsTheVoiceInstruction() {
+        button("Conversations").performClick()
+        button("Settings").performClick()
+        tap("Voice & dictation")
+        text("Brief spoken replies").performScrollTo().assertIsOn().performClick().assertIsOff()
+        text("Save").performClick()
+        waitFor { !w.voiceSettings.briefReplies }
+        assertFalse(fixture.db.profiles().single().settings.voice.briefReplies)
+        button("Back").performClick()
+        assertEquals(0, server.requestCount)
+        enqueueTurn("Full answer")
+        button("Voice mode").performClick()
+        waitFor { audio.listening }
+        ui.runOnIdle { audio.speak() }
+        waitFor { w.voice.phase == Phase.Speaking }
+        server.takeRequest()
+        val messages = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages").objects()
+        assertEquals(listOf("user"), messages.map { it.str("role") })
+        assertEquals("", w.chat?.controls?.instructions)
+    }
+
     @Test fun twoHandsFreeTurnsRearmAndTypingStopsTheSession() {
         enqueueTurn("A short answer.")
         val long = "A longer reply stays visible below Beacon and remains readable after playback ends."
@@ -342,7 +363,12 @@ class CallUiTest {
             val upload = server.takeRequest()
             assertEquals("/demo/v1/audio/transcriptions", upload.path)
             assertTrue(upload.body.indexOf(audio.voicedFrame().toByteString()) >= 0)
-            assertEquals("/demo/v1/chat/completions", server.takeRequest().path)
+            val model = server.takeRequest()
+            assertEquals("/demo/v1/chat/completions", model.path)
+            val messages = JSONObject(model.body.readUtf8()).getJSONArray("messages").objects()
+            val system = messages.single { it.str("role") == "system" }
+            assertTrue(system.str("content").contains("one short sentence"))
+            assertEquals("", w.chat?.controls?.instructions)
             assertEquals("/demo/v1/audio/speech", server.takeRequest().path)
         }
         ui.onAllNodesWithContentDescription("Mute").onLast().performClick()
@@ -362,7 +388,9 @@ class CallUiTest {
         button("Send message").performClick()
         waitFor { !w.sending && w.messages.size == 6 }
         assertEquals(7, server.requestCount)
-        assertTrue(long in server.takeRequest().body.readUtf8())
+        val followUp = server.takeRequest().body.readUtf8()
+        assertTrue(long in followUp)
+        assertFalse(followUp.contains("one short sentence"))
         assertFalse(w.voice.active || audio.listening)
         assertNoMicStorage()
     }

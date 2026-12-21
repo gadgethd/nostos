@@ -137,7 +137,8 @@ class VoiceSession(
             val realtime = Realtime(transport)
             wire = realtime
             scope.launch {
-                realtime.connect(config.profile, settings, config.chat.controls.instructions, tools.specs)
+                val request = config.chat.forVoiceRequest(settings)
+                realtime.connect(config.profile, settings, request.controls.instructions, tools.specs)
                 realtime.restore(config.history)
                 connected = true
                 ready()

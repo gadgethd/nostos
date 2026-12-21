@@ -256,6 +256,7 @@ data class VoiceSettings(
     val serverDictation: Boolean = false, val showTranscript: Boolean = false,
     val listeningPreset: String = "Balanced", val defaultStt: Boolean = false,
     val cancelOnlyScope: String = "", val splitSpeechScope: String = "",
+    val briefReplies: Boolean = true,
 ) {
     fun prewarms(chat: Chat) = mode == VoiceMode.Turns && !chat.realtime &&
         PrewarmTarget(chat.profileId, chat.model) in prewarm
@@ -281,6 +282,7 @@ data class VoiceSettings(
         "voiceInterruptions" to voiceInterruptions, "streamSpeech" to streamSpeech,
         "pauseMs" to pauseMs, "unconfirmedLimitScope" to unconfirmedLimitScope, "serverDictation" to serverDictation,
         "cancelOnlyScope" to cancelOnlyScope, "splitSpeechScope" to splitSpeechScope,
+        "briefReplies" to briefReplies,
         "showTranscript" to showTranscript, "listeningPreset" to listeningPreset, "defaultStt" to defaultStt,
         "threshold" to vadThreshold, "transcription" to transcription, "rawPcm" to rawPcm, "chatAudio" to chatAudio, "defaultSpeech" to defaultSpeech,
         "reviewTranscript" to reviewTranscript,
@@ -298,7 +300,7 @@ data class VoiceSettings(
             j.optBoolean("serverDictation"), j.optBoolean("showTranscript"),
             j.str("listeningPreset", if (j.optInt("threshold", 700) == 700) "Balanced" else "Custom"),
             j.optBoolean("defaultStt", j.str("stt").isNotEmpty() && j.str("sttModel").isBlank() && !j.optBoolean("chatAudio")),
-            j.str("cancelOnlyScope"), j.str("splitSpeechScope"))
+            j.str("cancelOnlyScope"), j.str("splitSpeechScope"), j.optBoolean("briefReplies", true))
     }
 }
 

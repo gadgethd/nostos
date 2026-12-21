@@ -7,6 +7,16 @@ import dev.nostos.tools.DeviceMcp
 import java.util.Locale
 import kotlin.math.sqrt
 
+/** The voice hint belongs only to the outgoing call. Leave the stored chat and its text turns alone. */
+internal fun Chat.forVoiceRequest(settings: VoiceSettings): Chat {
+    if (!settings.briefReplies || controls.instructions.isNotBlank() || controls.schema.isNotBlank()) return this
+    return copy(controls = controls.copy(instructions =
+        "You are in a voice conversation. Answer naturally in the user's language. " +
+            "For simple questions, use one short sentence or just the requested word or number. " +
+            "Give more detail when asked or needed. Avoid Markdown in spoken replies."
+    ))
+}
+
 data class CallFailure(val stage: String, val status: Int?, val explanation: String, val service: Service?) {
     val title get() = if (status == 403) "$stage refused" else "$stage failed"
     // A separate status line stays visible while technical details are collapsed.

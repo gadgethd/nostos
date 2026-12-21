@@ -746,7 +746,8 @@ class Workspace(
             saved = true
             refresh()
             val result = withContext(Dispatchers.IO) {
-                ChatEngine(transport, dispatch).generate(endpoint, c, history.dropLast(1) + user.copy(choice = choice), pending, registry) { progress ->
+                val request = if (spoken) c.forVoiceRequest(endpoint.settings.voice) else c
+                ChatEngine(transport, dispatch).generate(endpoint, request, history.dropLast(1) + user.copy(choice = choice), pending, registry) { progress ->
                     received.set(progress.message)
                     scope.launch {
                         if (activeMessage == pending.id) {

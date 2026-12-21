@@ -139,8 +139,15 @@ fun VoiceSetup(w: Workspace) {
                     Rule()
                     Setting("Approval input", option(v.transcriptionRole())) { service = v.transcriptionRole() }
                 }
-            } else {
-                Panel {
+            }
+            Section("Conversation")
+            Panel {
+                Toggle("Brief spoken replies", v.briefReplies,
+                    "Ask for short answers unless you need detail. Custom instructions and JSON formats take priority.") {
+                    v = v.copy(briefReplies = it)
+                }
+                if (!realtime) {
+                    Rule()
                     Toggle("Review before sending", v.reviewTranscript, "Edit or discard each transcript before chat.") {
                         v = v.copy(reviewTranscript = it)
                     }

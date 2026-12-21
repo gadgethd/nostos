@@ -368,6 +368,7 @@ class VoiceTest {
                 session.start()
                 eventually { latest.phase == Phase.Ready }
                 assertEquals(listOf("session.update"),sent.map { it.str("type") })
+                assertTrue(sent.single().getJSONObject("session").str("instructions").contains("one short sentence"))
                 audio.autoDrain = false
                 session.push()
                 audio.audio()
