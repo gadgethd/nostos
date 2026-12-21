@@ -30,9 +30,12 @@ import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.*
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.nostos.*
 import dev.nostos.core.*
+import java.lang.ref.WeakReference
 
 /** Grant results are consumed once and only from the resumed activity which requested capture. */
 @Composable
@@ -96,6 +99,14 @@ private fun DictationRow(w: Workspace) {
     }
 }
 
+// An activity may be recreated with an edit in progress. Save only the position in
+// memory and check that the workspace still owns the very same draft. Neither a
+// temporary message nor the keyboard's composing span belongs in saved state.
+private class DraftCursor : ViewModel() {
+    data class Position(val id: String, val draft: WeakReference<String>, val range: TextRange, val focused: Boolean)
+    var paused: Position? = null
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = null,
@@ -116,12 +127,27 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
     // An externally populated draft (for example, dictation or a restored
     // branch) starts with the cursor after the text. Preserve IME composition
     // and user selection while typing. Never put a draft in saved instance state.
-    var editing by remember(c.id) { mutableStateOf(TextFieldValue(c.draft, TextRange(c.draft.length))) }
+    val cursor = viewModel { DraftCursor() }
+    val previous = remember(c.id) { cursor.paused?.takeIf { it.id == c.id && it.draft.get() === c.draft } }
+    var resumeFocus by remember(c.id) { mutableStateOf(previous?.focused == true) }
+    var editing by remember(c.id) {
+        mutableStateOf(TextFieldValue(c.draft, previous?.range ?: TextRange(c.draft.length)))
+    }
     val input = if (editing.text == c.draft) editing else TextFieldValue(c.draft, TextRange(c.draft.length))
     if (input != editing) SideEffect { editing = input }
     val start = microphoneAction({ denied = true }, { denied = false }) { w.startDictation() }
     val ime = WindowInsets.isImeVisible
     var hadIme by remember(c.id, dictation.active) { mutableStateOf(false) }
+    var keyboardDismissed by remember(c.id) { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        // A selection edit can be delivered just before pause, ahead of the next frame.
+        val value = editing
+        cursor.paused = w.chat?.takeIf { it.id == c.id && it.draft == value.text }?.let {
+            DraftCursor.Position(it.id, WeakReference(it.draft), value.selection,
+                focused && !keyboardDismissed && !picker && !dictation.active)
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { cursor.paused = null }
     val content = c.draft.isNotEmpty() || c.attachment != null
     val expanded = focused || content || quick
     val info = p.info(c.model)
@@ -140,17 +166,22 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
     }
     BackHandler(quick) { quick = false }
     LaunchedEffect(w.wantKeyboard, picker, dictation.active) {
-        if (w.wantKeyboard && !picker && !dictation.active) {
+        if ((w.wantKeyboard || resumeFocus) && !picker && !dictation.active) {
             withFrameNanos {}
             focus.requestFocus()
             keyboard?.show()
+            resumeFocus = false
             w.wantKeyboard = false
         }
     }
     LaunchedEffect(ime, focused, dictation.active) {
         // Collapse an empty composer on Back. A delayed hide from entering
         // dictation must not clear a new selection in the populated editor.
-        if (!ime && hadIme && !content && !picker && !quick && focused) manager.clearFocus()
+        if (ime || !focused) keyboardDismissed = false
+        else if (hadIme && !picker && !quick) {
+            keyboardDismissed = true
+            if (!content) manager.clearFocus()
+        }
         hadIme = ime && focused && !dictation.active
     }
     if (picker) ModelPicker(w, expand) {
@@ -216,7 +247,9 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
                     Box(Modifier.fillMaxWidth().animateContentSize().padding(5.dp)) {
                         BasicTextField(input, onValueChange = { next ->
                             val current = w.chat
-                            if (current?.id == c.id) {
+                            // Focus loss can deliver a final selection change from the old
+                            // editor after dictation or another action replaced the draft.
+                            if (current?.id == c.id && current.draft == editing.text) {
                                 if (next.text != current.draft) w.draft(next.text)
                                 if (next.text == w.chat?.draft) editing = next
                             }

@@ -6,8 +6,11 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.provider.Settings
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextRange
 import androidx.core.view.WindowCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -96,6 +99,38 @@ class WorkspaceFlowTest {
             assertEquals(entry.panel, w.chat?.panel)
             assertEquals(entry.panel, db.chat(entry.id)?.panel)
         }
+        assertEquals(0, first.requestCount + second.requestCount)
+    }
+
+    @Test fun rotatingWhileEditingPreservesTheSelectedWordForReplacement() {
+        val words = "Find the blue trail\nand the route back."
+        val selection = SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(9, 13))
+        draft().performClick().performTextInput(words)
+        draft().performTextInputSelection(TextRange(9, 13))
+        draft().assertIsFocused().assert(selection)
+        ui.activityRule.scenario.recreate()
+        draft().assertTextEquals(words).assert(selection).assertIsFocused()
+        draft().performTextInput("red")
+        draft().assertTextEquals("Find the red trail\nand the route back.")
+        assertEquals(0, first.requestCount + second.requestCount)
+    }
+
+    @Test fun pendingSelectionFromAnOldEditorCannotOverwriteTheUpdatedDraft() {
+        draft().performClick().performTextInput("Draft one")
+        val select = requireNotNull(draft().fetchSemanticsNode().config[SemanticsActions.SetSelection].action)
+        ui.runOnIdle {
+            // An external update and a final selection event from the old field
+            // can arrive in the same frame, before the new text is drawn.
+            w.draft("Draft two")
+            assertTrue(select(0, 5, true))
+            assertEquals("Draft two", w.chat?.draft)
+        }
+        draft().assertTextEquals("Draft two")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(9)))
+        ui.activityRule.scenario.recreate()
+        draft().performTextInput(" now")
+        draft().assertTextEquals("Draft two now")
+        waitFor { db.chat(saved.id)?.draft == "Draft two now" }
         assertEquals(0, first.requestCount + second.requestCount)
     }
 
@@ -231,10 +266,15 @@ class WorkspaceFlowTest {
         assertTrue(privateChat.temporary)
         text("Temporary").assertIsDisplayed()
         draft().performTextInput("Local until sent")
+        draft().performTextInputSelection(TextRange(5))
         ui.activityRule.scenario.recreate()
         draft().assertTextContains("Local until sent")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(5)))
+        draft().performTextInput(" only")
+        draft().assertTextEquals("Local only until sent")
         assertNull(db.chat(privateChat.id))
         assertTrue(db.list("Local until sent").isEmpty())
+        assertTrue(db.list("Local only until sent").isEmpty())
         assertEquals(0, first.requestCount + second.requestCount)
     }
 
