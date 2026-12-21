@@ -3,6 +3,7 @@ package dev.nostos
 import dev.nostos.core.*
 import dev.nostos.data.KeyEdits
 import dev.nostos.net.*
+import dev.nostos.ui.resultDetail
 import dev.nostos.voice.*
 import kotlinx.coroutines.*
 import okhttp3.mockwebserver.*
@@ -14,6 +15,21 @@ class ServerFormTest {
     private val base = Profile(name = "Example", base = "https://one.example/ai/v1", credential = "base",
         model = "Orion", settings = ProfileSettings(overrides = mapOf(
             Service.Models to RouteOverride("/list", credential = "index"))))
+
+    @Test fun testResultsKeepTheObservationAndShowEachStatusOnce() {
+        val check = Check(Service.Models, 1, "binding", true, "3 models returned")
+        assertEquals("Passed · 3 models returned", check.resultDetail())
+        for (note in listOf("", "Passed", " passed ")) {
+            assertEquals("Passed", check.copy(note = note).resultDetail())
+        }
+        for (status in listOf(401, 403, 413, 500)) {
+            val explanation = apiError(status).reason
+            assertEquals(explanation, check.copy(passed = false, status = status, note = explanation).resultDetail())
+        }
+        val unavailable = check.copy(passed = false, status = 404, note = apiError(404).reason)
+        assertEquals("Failed (404) · ${apiError(404).reason}", unavailable.resultDetail())
+        assertEquals("Refused (403)", unavailable.copy(status = 403, note = "").resultDetail())
+    }
 
     @Test fun rootPathsApplyToBareHostsAndNeverCarryAnEditedCredentialAcrossPaths() {
         for (host in listOf("one.example", "one.example/", "https://one.example", "https://one.example/")) {

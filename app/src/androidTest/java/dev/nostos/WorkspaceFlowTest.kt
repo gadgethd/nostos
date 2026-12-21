@@ -483,12 +483,13 @@ class WorkspaceFlowTest {
 
     @Test fun settingsArePassiveUntilRetestAndCancellingKeepsOnlyFinishedResults() {
         val owner = w.profile!!
-        val check = Check(Service.Speech, now(), owner.binding(Service.Speech), false, "Refused for this test.", 403)
+        val check = Check(Service.Speech, now(), owner.binding(Service.Speech), false, apiError(403).reason, 403)
         ui.runOnIdle { w.recordCheck(one.id, check) }
         openSettings()
         text("Speech · Refused (403)").assertExists()
         tap("View results")
         text("Studio · service tests").assertExists()
+        text("Sonata\n${apiError(403).reason}").assertExists()
         tap("Done")
         icon("Search settings").performClick()
         enter("Search settings", "Sonata")

@@ -24,6 +24,17 @@ fun Check.shortResult() = when {
     else -> "Failed"
 }
 
+/** Keep each observation and HTTP code readable once, including for screen readers. */
+internal fun Check.resultDetail(): String {
+    val summary = shortResult()
+    val observation = note.trim()
+    return when {
+        observation.isEmpty() || observation.equals(summary, ignoreCase = true) -> summary
+        !passed && status != null && ("(HTTP $status)" in observation || "($status)" in observation) -> observation
+        else -> "$summary · $observation"
+    }
+}
+
 fun List<Check>.lastTest(): String {
     val last = maxOfOrNull { it.at } ?: return "Not tested"
     if (now() - last in 0..59_999) return "Last test · just now"
@@ -132,7 +143,7 @@ fun TestControls(w: Workspace, p: Profile, keys: KeyEdits = KeyEdits(), only: Se
                 if (source != null && source.id != p.id) add(source.name)
                 if (role == Service.Speech && p.settings.voice.streamSpeech) add("Legacy speech socket only")
                 if (role != Service.Models && p.selection(role).isNotBlank()) add(p.selection(role))
-                add(record?.let { "${it.shortResult()} · ${it.note}" } ?: "Not tested")
+                add(record?.resultDetail() ?: "Not tested")
             }
             Line(title = role.label, detail = details.joinToString("\n"), danger = record?.passed == false,
                 end = if (only == null) ({
