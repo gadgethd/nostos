@@ -278,9 +278,15 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
                     Box(Modifier.fillMaxWidth().animateContentSize().padding(5.dp)) {
                         BasicTextField(input, onValueChange = { next ->
                             val current = w.chat
+                            // A keyboard can finish composing at the last drawn
+                            // caret after a selection moved, before the next frame.
+                            // Ignore only that stale span update. Keep text edits
+                            // and further movements within the same frame.
+                            val staleSpan = editing.selection != input.selection && next.selection == input.selection &&
+                                next.text == input.text && next.text == editing.text
                             // Focus loss can deliver a final selection change from the old
                             // editor after dictation or another action replaced the draft.
-                            if (current?.id == c.id && current.draft == editing.text) {
+                            if (!staleSpan && current?.id == c.id && current.draft == editing.text) {
                                 if (next.text != current.draft) w.draft(next.text)
                                 if (next.text == w.chat?.draft) editing = next
                             }

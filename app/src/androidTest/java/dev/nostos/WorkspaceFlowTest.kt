@@ -5,6 +5,7 @@ import android.app.Instrumentation
 import android.content.Intent
 import android.content.res.Configuration
 import android.provider.Settings
+import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -112,6 +113,52 @@ class WorkspaceFlowTest {
         draft().assertTextEquals(words).assert(selection).assertIsFocused()
         draft().performTextInput("red")
         draft().assertTextEquals("Find the red trail\nand the route back.")
+        assertEquals(0, first.requestCount + second.requestCount)
+    }
+
+    @Test fun aPendingKeyboardUpdateDoesNotUndoANewerSelection() {
+        val words = "Follow the blue road"
+        draft().performClick().performTextInput(words)
+        val field = draft().assertIsFocused().assertTextEquals(words)
+        val select = requireNotNull(field.fetchSemanticsNode().config[SemanticsActions.SetSelection].action)
+        ui.runOnIdle {
+            val info = EditorInfo()
+            val keyboard = requireNotNull(ui.activity.currentFocus?.onCreateInputConnection(info))
+            try {
+                assertEquals(words.length, info.initialSelStart)
+                assertTrue(select(11, 15, true))
+                // A keyboard can update its composing span using the old
+                // caret before Compose draws the user's selection.
+                assertTrue(keyboard.setComposingRegion(11, 15))
+                assertTrue(keyboard.setComposingRegion(16, 20))
+            } finally { keyboard.closeConnection() }
+        }
+        draft().assertTextEquals(words)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(11, 15)))
+        draft().performTextInput("red")
+        draft().assertTextEquals("Follow the red road")
+        waitFor { db.chat(saved.id)?.draft == "Follow the red road" }
+        assertEquals(0, first.requestCount + second.requestCount)
+    }
+
+    @Test fun keyboardCanComposeReplaceAndMoveBeforeTheNextFrame() {
+        draft().performClick().performTextInput("Take the blue road")
+        draft().assertTextEquals("Take the blue road").assertIsFocused()
+        ui.runOnIdle {
+            val keyboard = requireNotNull(ui.activity.currentFocus?.onCreateInputConnection(EditorInfo()))
+            try {
+                assertTrue(keyboard.finishComposingText())
+                assertTrue(keyboard.setSelection(9, 13))
+                assertTrue(keyboard.setComposingText("yell", 1))
+                assertTrue(keyboard.commitText("yellow", 1))
+                assertTrue(keyboard.setSelection(4, 4))
+            } finally { keyboard.closeConnection() }
+        }
+        draft().assertTextEquals("Take the yellow road")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(4)))
+        draft().performTextInput(" only")
+        draft().assertTextEquals("Take only the yellow road")
+        waitFor { db.chat(saved.id)?.draft == "Take only the yellow road" }
         assertEquals(0, first.requestCount + second.requestCount)
     }
 
@@ -266,8 +313,15 @@ class WorkspaceFlowTest {
         assertTrue(privateChat.temporary)
         text("Temporary").assertIsDisplayed()
         draft().performTextInput("Local until sent")
-        draft().performTextInputSelection(TextRange(5))
-        ui.activityRule.scenario.recreate()
+        val field = draft().assertTextEquals("Local until sent").assertIsFocused()
+        // Prove the move was accepted, then recreate before it can be drawn.
+        ui.mainClock.autoAdvance = false
+        try {
+            field.performSemanticsAction(SemanticsActions.SetSelection) { select ->
+                assertTrue(select(5, 5, true))
+            }
+            ui.activityRule.scenario.recreate()
+        } finally { ui.mainClock.autoAdvance = true }
         draft().assertTextContains("Local until sent")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(5)))
         draft().performTextInput(" only")
