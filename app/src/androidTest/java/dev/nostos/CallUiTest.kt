@@ -15,17 +15,22 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.nostos.core.*
+import dev.nostos.data.exportChat
 import dev.nostos.net.splitsSpeech
 import dev.nostos.voice.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import okhttp3.mockwebserver.MockResponse
 import okio.Buffer
+import okio.ByteString.Companion.encodeUtf8
+import okio.ByteString.Companion.toByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.TimeUnit
@@ -56,6 +61,34 @@ class CallUiTest {
         server.enqueue(reply("""{"text":"A short request"}"""))
         server.enqueue(answer(text))
         server.enqueue(speech())
+    }
+
+    /** Only read this test's synthetic database, sidecars, archive and export. */
+    private fun assertNoMicStorage() {
+        val name = checkNotNull(fixture.db.databaseName)
+        check(name.startsWith("fixture-"))
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val path = context.getDatabasePath(name)
+        val archive = File(context.noBackupFilesDir, "speech-$name")
+        val pcm = audio.voicedFrame()
+        // Check raw PCM and each possible Base64 alignment inside a longer packet.
+        val patterns = listOf(pcm.toByteString(0, 144)) +
+            List(3) { pcm.toByteString(it, 144).base64().encodeUtf8() }
+        fun verify(bytes: ByteArray) {
+            val data = bytes.toByteString()
+            assertTrue("Microphone sample was retained", patterns.none { data.indexOf(it) >= 0 })
+        }
+        assertTrue(path.isFile)
+        listOf("", "-wal", "-shm", "-journal").map { File(path.path + it) }
+            .filter { it.isFile }.forEach { verify(it.readBytes()) }
+        archive.listFiles().orEmpty().filter { it.isFile }.forEach { verify(it.readBytes()) }
+        val chat = checkNotNull(w.chat)
+        val messages = fixture.db.messages(chat.id)
+        val assistantIds = messages.filter { it.role == Role.Assistant }.map { it.id }
+        assertTrue(fixture.db.audio.entries().all { it.message in assistantIds })
+        val export = ByteArrayOutputStream()
+        exportChat(chat, messages, export)
+        verify(export.toByteArray())
     }
 
     private fun propose(id: String) {
@@ -161,6 +194,7 @@ class CallUiTest {
         assertFalse(audio.listening || w.voice.active)
         assertEquals(chat, w.chat?.id)
         assertEquals(0, server.requestCount)
+        assertNoMicStorage()
     }
 
     @Test fun backgroundingDuringSpeechDiscardsUnheardAudioAndNeverRearmsOnResume() {
@@ -180,6 +214,7 @@ class CallUiTest {
         assertTrue(w.messages.last().note.isNotBlank())
         assertTrue(w.recordings.none { !it.partial })
         assertEquals(3, server.requestCount)
+        assertNoMicStorage()
     }
 
     @Test fun replayUsesSavedFramesAndRemovingThemRequiresExplicitRegeneration() {
@@ -299,7 +334,9 @@ class CallUiTest {
         }
         assertEquals(6, server.requestCount)
         repeat(2) {
-            assertEquals("/demo/v1/audio/transcriptions", server.takeRequest().path)
+            val upload = server.takeRequest()
+            assertEquals("/demo/v1/audio/transcriptions", upload.path)
+            assertTrue(upload.body.indexOf(audio.voicedFrame().toByteString()) >= 0)
             assertEquals("/demo/v1/chat/completions", server.takeRequest().path)
             assertEquals("/demo/v1/audio/speech", server.takeRequest().path)
         }
@@ -322,6 +359,7 @@ class CallUiTest {
         assertEquals(7, server.requestCount)
         assertTrue(long in server.takeRequest().body.readUtf8())
         assertFalse(w.voice.active || audio.listening)
+        assertNoMicStorage()
     }
 
     @Test fun rejectedRealtimeStartsNoMicAndRetryIsAlwaysExplicit() {
@@ -431,6 +469,7 @@ class CallUiTest {
         assertEquals(id, w.chat?.id)
         assertTrue(w.messages.isEmpty())
         assertTrue(w.recordings.isEmpty())
+        assertNoMicStorage()
     }
 
     @Test fun dictationEditsOnlyTheDraftAndCalibrationCannotTransmit() {
@@ -635,12 +674,13 @@ internal class ManualAudio : VoiceDevice {
         opens++
         receiver = onFrame
     }
+    fun voicedFrame() = ByteArray(FRAME_SIZE) { index ->
+        if (index % 2 == 0) 0 else if (index % 100 > 50) 10 else -10
+    }
     fun speak(silence: Boolean = false, trailing: Int = 16) {
         val target = checkNotNull(receiver)
         repeat(18 + trailing) { frame ->
-            target(ByteArray(FRAME_SIZE) { index ->
-                if (frame >= 18 || silence || index % 2 == 0) 0 else if (index % 100 > 50) 10 else -10
-            })
+            target(if (frame < 18 && !silence) voicedFrame() else ByteArray(FRAME_SIZE))
         }
     }
     override fun silence() { receiver = null }
