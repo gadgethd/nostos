@@ -1,8 +1,6 @@
 package dev.nostos.ui
 
 import android.graphics.BitmapFactory
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -72,7 +70,7 @@ internal fun Modifier.newChatGesture(w: Workspace): Modifier = pointerInput(w, w
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ChatScreen(w: Workspace) {
+fun ChatScreen(w: Workspace, export: (Chat) -> Unit = rememberMarkdownExport(w)) {
     val c = w.chat
     val p = w.profile
     val home = w.messages.isEmpty()
@@ -81,9 +79,6 @@ fun ChatScreen(w: Workspace) {
     var actions by remember { mutableStateOf(false) }
     var controls by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf(false) }
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
-        if (uri != null) w.export(uri)
-    }
     fun voice() {
         if (!w.busy) {
             if (p == null) w.editProfile() else w.navigate(Page.Voice)
@@ -98,7 +93,8 @@ fun ChatScreen(w: Workspace) {
                 verticalAlignment = Alignment.CenterVertically) {
                 BubbleAction(Icons.AutoMirrored.Rounded.ShortText, "Conversations", !w.switching) { w.navigate(Page.History) }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    if (c?.temporary == true || !home && c != null) {
+                    val otherServer = p != null && p.id != w.prefs.selected
+                    if (c != null && (c.temporary || !home || otherServer)) {
                         Column(Modifier.clip(smallRound).clickable(enabled = !w.busy,
                             role = androidx.compose.ui.semantics.Role.Button,
                             onClickLabel = if (c.temporary) "Chat options" else "Choose model") {
@@ -108,8 +104,8 @@ fun ChatScreen(w: Workspace) {
                             Text(if (c.temporary) "Temporary" else c.model.ifBlank { "Choose model" },
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = fonts.titleMedium, color = if (c.temporary) colors.primary else colors.onSurface)
-                            if (!home && p != null && (w.profiles.size > 1 || p.id != w.prefs.selected || c.temporary))
-                                Text(if (c.temporary) c.model else p.name, style = fonts.bodySmall,
+                            if (p != null && (otherServer || !home && (w.profiles.size > 1 || c.temporary)))
+                                Text(if (c.temporary && !otherServer) c.model else p.name, style = fonts.bodySmall,
                                     color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -158,7 +154,7 @@ fun ChatScreen(w: Workspace) {
             }
         }
     }
-    if (actions && c != null) ChatActions(w, c, { actions = false }, { controls = true }) { save.launch("Nostos.md") }
+    if (actions && c != null) ChatActions(w, c, { actions = false }, { controls = true }) { export(c) }
     if (controls && c != null) ControlsSheet(w) { controls = false }
     if (models) ModelPicker(w) { models = false }
 }

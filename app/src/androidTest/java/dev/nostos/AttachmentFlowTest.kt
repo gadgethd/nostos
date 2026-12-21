@@ -44,11 +44,17 @@ class AttachmentFlowTest {
     private val intents = CopyOnWriteArrayList<Intent>()
     @Volatile private var next: Uri? = null
     @Volatile private var capture = false
+    @Volatile private var switchDuringExport = false
 
     private val picker = object : Instrumentation.ActivityMonitor() {
         override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
             if (intent.component?.className == MainActivity::class.java.name) return null
             intents += Intent(intent)
+            if (switchDuringExport && intent.action == Intent.ACTION_CREATE_DOCUMENT) {
+                // Simulate a chat switch while the system document picker owns the screen.
+                w.newChat()
+                w.draft("Unrelated conversation")
+            }
             if (capture && intent.action == MediaStore.ACTION_IMAGE_CAPTURE) {
                 val output = IntentCompat.getParcelableExtra(intent, MediaStore.EXTRA_OUTPUT, Uri::class.java)
                 checkNotNull(output)
@@ -168,6 +174,35 @@ class AttachmentFlowTest {
         icon("Remove attachment").performClick()
         assertNull(w.chat!!.attachment)
         assertEquals(0, server.requestCount)
+    }
+
+    @Test fun exportKeepsTheSelectedConversationWhenTheActiveChatChanges() {
+        val original = w.chat!!.id
+        answer("The last ferry leaves at dusk.")
+        draft().performTextInput("Ferry times")
+        icon("Send message").performClick()
+        waitFor { !w.sending && w.messages.lastOrNull()?.status == Status.Complete }
+        val output = file(".md")
+        next = uri(output)
+        switchDuringExport = true
+        icon("Chat options").performClick()
+        tap("Export Markdown")
+        waitFor { output.length() > 0 }
+        assertNotEquals(original, w.chat?.id)
+        assertEquals("Unrelated conversation", w.chat?.draft)
+        val markdown = output.readText()
+        assertTrue("Ferry times" in markdown && "The last ferry leaves at dusk." in markdown)
+        assertFalse("Unrelated conversation" in markdown)
+        switchDuringExport = false
+        val fromHistory = file(".md")
+        next = uri(fromHistory)
+        icon("Conversations").performClick()
+        icon("Actions for Ferry times").performClick()
+        tap("Export Markdown")
+        waitFor { fromHistory.length() > 0 }
+        assertEquals(markdown, fromHistory.readText())
+        assertEquals("Unrelated conversation", w.chat?.draft)
+        assertEquals(1, server.requestCount)
     }
 
     @Test fun documentMarkdownCopyExportAndRegenerationKeepTheOriginal() {

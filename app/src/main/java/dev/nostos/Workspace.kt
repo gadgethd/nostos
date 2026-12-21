@@ -364,7 +364,7 @@ class Workspace(
                 preferences(prefs.copy(welcomeDone = true, selected = if (use) saved.id else prefs.selected))
                 if (activeEditorId == editorId) {
                     draftServer = null
-                    if (use && (chat == null || isBlankChat())) newChat(saved)
+                    if (use) applyDefaultToHome(saved)
                     else if (saved.id == chat?.profileId && isBlankChat() && old?.model == chat?.model && old?.model != saved.model)
                         choose(saved, saved.model)
                     page = when {
@@ -438,12 +438,20 @@ class Workspace(
         if (busy || profiles.none { it.id == p.id }) return
         preferences(prefs.copy(selected = p.id))
         targetId = p.id
-        if (chat == null || isBlankChat()) {
-            val here = page
-            newChat(p)
-            page = here
-        }
+        val here = page
+        applyDefaultToHome(p)
+        page = here
         notify("${p.name} is now the default for new conversations.")
+    }
+    private fun applyDefaultToHome(p: Profile) {
+        // Choosing a server does not change a session's privacy or erase chat-specific settings.
+        val current = chat
+        if (current != null) {
+            val owner = profile ?: return
+            if (!isBlankChat() || current.parent.isNotEmpty() || current.model != owner.model ||
+                current.controls != defaults(owner)) return
+        }
+        newChat(p, temporary = current?.temporary ?: prefs.temporaryByDefault)
     }
 
     private fun isBlankChat() = chat?.let {
@@ -614,8 +622,8 @@ class Workspace(
             finally { cleanup(); attachmentLoading = false }
         }
     }
-    fun export(uri: Uri, id: String? = chat?.id) {
-        if (id == null || chat?.let { it.id == id && it.temporary } == true) return
+    fun export(uri: Uri, id: String) {
+        if (chat?.let { it.id == id && it.temporary } == true) return
         scope.launch(Dispatchers.IO) {
             try {
                 requireSafe(uri.scheme == "content", "Choose an Android document provider.")
@@ -1119,6 +1127,12 @@ class Workspace(
         val peers = profiles.map { if (it.id == owner.id) next else it }
         profiles = peers
         write { db.save(next); vault.forgetUnused(owner, peers) }
+    }
+
+    // Once the new temporary Home is empty, let Android Back leave the app.
+    val handlesTemporaryBack get() = chat?.temporary == true && (busy || !prefs.temporaryByDefault || !isBlankChat())
+    fun leaveTemporary() {
+        if (!busy && chat?.temporary == true) leavingTemporary(::endTemporary)
     }
 
     fun endTemporary() {

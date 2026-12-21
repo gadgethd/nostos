@@ -214,6 +214,79 @@ class WorkspaceFlowTest {
         }
     }
 
+    @Test fun switchingDefaultsPreservesThePrivacyChoiceBeforeTheFirstMessage() {
+        icon("Conversations").performClick()
+        icon("New chat options").performClick()
+        text("Temporary chat").performClick()
+        waitFor { w.chat?.temporary == true }
+        openSettings()
+        text("Switch").performClick()
+        tap("Set as default")
+        ui.onAllNodesWithText("Set as default").onLast().performClick()
+        waitFor { w.selected?.id == two.id }
+        icon("Back").performClick()
+        icon("Back").performClick()
+        val privateChat = requireNotNull(w.chat)
+        assertEquals(two.id, privateChat.profileId)
+        assertTrue(privateChat.temporary)
+        text("Temporary").assertIsDisplayed()
+        draft().performTextInput("Local until sent")
+        ui.activityRule.scenario.recreate()
+        draft().assertTextContains("Local until sent")
+        assertNull(db.chat(privateChat.id))
+        assertTrue(db.list("Local until sent").isEmpty())
+        assertEquals(0, first.requestCount + second.requestCount)
+    }
+
+    @Test fun endingOrBackingOutOfATemporaryChatRespectsTemporaryByDefault() {
+        ui.runOnIdle {
+            w.preferences(w.prefs.copy(temporaryByDefault = true))
+            w.newChat()
+            w.draft("First temporary draft")
+        }
+        val firstId = requireNotNull(w.chat).id
+        text("Temporary").assertIsDisplayed()
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        text("Cancel").performClick()
+        draft().assertTextContains("First temporary draft")
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        text("End chat").performClick()
+        waitFor { w.chat != null && w.chat?.id != firstId }
+        assertTrue(w.chat!!.temporary)
+        assertEquals("", w.chat!!.draft)
+        assertFalse("Android Back must still leave an empty Home", w.handlesTemporaryBack)
+        val secondId = w.chat!!.id
+        ui.runOnIdle { w.draft("Second temporary draft") }
+        icon("Chat options").performClick()
+        tap("End temporary chat")
+        text("End chat").performClick()
+        waitFor { w.chat != null && w.chat?.id != secondId }
+        assertTrue(w.chat!!.temporary)
+        assertNull(db.chat(firstId))
+        assertNull(db.chat(secondId))
+        assertTrue(w.prefs.lastChat.isEmpty())
+        icon("Conversations").performClick()
+        icon("New chat options").performClick()
+        text("Saved chat").performClick()
+        waitFor { w.chat?.temporary == false }
+        assertTrue(w.prefs.temporaryByDefault)
+        assertEquals(0, first.requestCount + second.requestCount)
+    }
+
+    @Test fun switchingDefaultsDoesNotEraseUnsentChatInstructions() {
+        ui.runOnIdle {
+            w.newChat()
+            w.change(w.chat!!.id) { it.copy(controls = it.controls.copy(instructions = "Stay on the marked path.")) }
+        }
+        val modified = requireNotNull(w.chat)
+        ui.runOnIdle { w.setDefault(two) }
+        assertEquals(two.id, w.selected?.id)
+        assertTrue("Changing the default lost chat-specific instructions", modified == w.chat)
+        assertEquals(one.id, w.profile?.id)
+        text("Studio").assertIsDisplayed()
+        assertEquals(0, first.requestCount + second.requestCount)
+    }
+
     @Test fun switchChangesOnlyNewChatsAndAssistantIncludingDisabledServices() {
         openSettings()
         text("Switch").performClick()

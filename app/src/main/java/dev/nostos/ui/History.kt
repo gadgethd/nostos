@@ -12,6 +12,7 @@ import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -42,18 +43,38 @@ private fun SoftenedThread(w: Workspace) {
     }
 }
 
+/** Keep just the chosen ID across recreation, even if a different chat opens behind the picker. */
+@Composable
+internal fun rememberMarkdownExport(w: Workspace): (Chat) -> Unit {
+    var pending by rememberSaveable { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        val id = pending
+        pending = null
+        if (uri != null) {
+            if (id != null) w.export(uri, id)
+            else w.notify("Export interrupted. Select the conversation again.")
+        }
+    }
+    return { chat ->
+        if (!chat.temporary && pending == null) {
+            pending = chat.id
+            try {
+                picker.launch("Nostos.md")
+            } catch (_: Exception) {
+                pending = null
+                w.notify("Couldn’t open a document picker. Check your file app.")
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun HistoryScreen(w: Workspace) {
+fun HistoryScreen(w: Workspace, export: (Chat) -> Unit) {
     var menu by remember { mutableStateOf<Chat?>(null) }
-    var exportId by remember { mutableStateOf<String?>(null) }
     var searching by remember { mutableStateOf(w.query.isNotEmpty()) }
     var newMenu by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
-        if (uri != null) w.export(uri, exportId)
-        exportId = null
-    }
     fun stopSearch() { searching = false; w.search("") }
     BackHandler(searching || w.archived) { if (searching) stopSearch() else w.search("", false) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -143,7 +164,7 @@ fun HistoryScreen(w: Workspace) {
         }
     }
     menu?.let { c ->
-        ChatActions(w, c, { menu = null }, export = { exportId = c.id; export.launch("Nostos.md") })
+        ChatActions(w, c, { menu = null }, export = { export(c) })
     }
 }
 
@@ -176,7 +197,7 @@ fun ChatActions(w: Workspace, c: Chat, close: () -> Unit, controls: (() -> Unit)
                 if (controls != null && !c.realtime) Line(Icons.Rounded.Tune, "Chat controls", enabled = !w.busy) { close(); controls() }
                 if (c.temporary) {
                     Line(Icons.Rounded.DeleteOutline, "End temporary chat", "Discards this session on the device. Servers may keep their own records.", enabled = !w.busy, danger = true) {
-                        close(); w.newChat(temporary = false)
+                        close(); w.leaveTemporary()
                     }
                 } else {
                 Line(Icons.Rounded.Edit, "Rename", enabled = !w.busy) { rename = true }

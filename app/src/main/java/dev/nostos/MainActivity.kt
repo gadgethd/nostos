@@ -90,9 +90,8 @@ fun NoticeHost(state: Workspace, modifier: Modifier = Modifier) {
 
 @Composable
 private fun Root(w: Workspace) {
-    BackHandler(w.ready && w.page == Page.Chat && w.chat?.temporary == true) {
-        if (!w.busy) w.newChat(temporary = false)
-    }
+    val export = rememberMarkdownExport(w)
+    BackHandler(w.ready && w.page == Page.Chat && w.handlesTemporaryBack, onBack = w::leaveTemporary)
     BackHandler(w.ready && w.page != Page.Chat && w.page != Page.Welcome) { w.back() }
     Box(Modifier.fillMaxSize().background(colors.surface).safeDrawingPadding().imePadding()) {
         if (!w.ready) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -107,8 +106,8 @@ private fun Root(w: Workspace) {
                 Page.Editor -> EndpointEditor(w)
                 Page.Endpoints -> Endpoints(w)
                 Page.Settings -> Settings(w)
-                Page.Chat -> if (!w.inAssistant) ChatScreen(w)
-                Page.History -> HistoryScreen(w)
+                Page.Chat -> if (!w.inAssistant) ChatScreen(w, export)
+                Page.History -> HistoryScreen(w, export)
                 Page.Voice -> if (!w.inAssistant) VoiceScreen(w)
                 Page.VoiceSetup -> VoiceSetup(w)
                 Page.Tools -> ToolSettings(w)
