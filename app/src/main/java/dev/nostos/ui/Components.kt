@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -108,18 +109,21 @@ private val RoleButton = androidx.compose.ui.semantics.Role.Button
 @Composable
 fun Toggle(title: String, value: Boolean, detail: String = "", enabled: Boolean = true, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp)
-        .then(Modifier.toggleSwitch(value, enabled, change)).padding(horizontal = 16.dp, vertical = 10.dp),
+        .toggleable(value, enabled, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = change)
+        .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = fonts.bodyLarge)
             if (detail.isNotEmpty()) Text(detail, style = fonts.bodySmall, color = colors.onSurfaceVariant)
         }
-        Switch(checked = value, onCheckedChange = null, enabled = enabled)
+        Switch(checked = value, onCheckedChange = null, enabled = enabled,
+            colors = SwitchDefaults.colors(
+                disabledCheckedThumbColor = colors.onPrimary,
+                disabledCheckedTrackColor = colors.primary.copy(alpha = .48f),
+                disabledUncheckedThumbColor = colors.onSurfaceVariant.copy(alpha = .45f),
+                disabledUncheckedBorderColor = colors.onSurfaceVariant.copy(alpha = .35f)))
     }
 }
-private fun Modifier.toggleSwitch(value: Boolean, enabled: Boolean, change: (Boolean) -> Unit) =
-    this.semantics(mergeDescendants = true) { stateDescription = if (value) "On" else "Off" }
-        .clickable(enabled, role = androidx.compose.ui.semantics.Role.Switch) { change(!value) }
 
 @Composable
 fun RevealResult(message: String, content: @Composable () -> Unit) {

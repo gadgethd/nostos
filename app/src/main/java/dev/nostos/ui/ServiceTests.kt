@@ -1,6 +1,7 @@
 package dev.nostos.ui
 
 import android.text.format.DateUtils
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -31,7 +32,7 @@ fun List<Check>.lastTest(): String {
 }
 
 @Composable
-fun StatusSummary(w: Workspace, p: Profile) {
+fun StatusSummary(w: Workspace, p: Profile, onFailure: ((Service) -> Unit)? = null) {
     val checks = p.currentChecks(w.profiles)
     val enabled = p.checkRoles()
     Caption(checks.lastTest())
@@ -41,8 +42,14 @@ fun StatusSummary(w: Workspace, p: Profile) {
         Spacer(Modifier.height(10.dp))
         val passed = checks.filter(Check::passed)
         if (passed.isNotEmpty()) ResultLine(true, passed.joinToString { it.service.label } + " passed")
-        checks.filterNot(Check::passed).forEach {
-            ResultLine(false, "${it.service.label} · ${it.shortResult()}")
+        checks.filterNot(Check::passed).forEach { check ->
+            val message = "${check.service.label} · ${check.shortResult()}"
+            if (onFailure == null) ResultLine(false, message)
+            else Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Check settings") { onFailure(check.service) }
+                .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { ResultLine(false, message) }
+                Icon(Icons.Rounded.ChevronRight, null, tint = colors.onSurfaceVariant)
+            }
         }
         val remaining = enabled.filter { s -> checks.none { it.service == s } }
         if (remaining.isNotEmpty()) Caption("Not tested · " + remaining.joinToString { p.roleTitle(it) })
@@ -61,7 +68,8 @@ private fun ResultLine(pass: Boolean, message: String) {
 
 /** A test job exists only while this sheet or page is visible. Closing it cancels its socket too. */
 @Composable
-fun TestControls(w: Workspace, p: Profile, keys: KeyEdits = KeyEdits(), only: Service? = null, done: (Check) -> Unit) {
+fun TestControls(w: Workspace, p: Profile, keys: KeyEdits = KeyEdits(), only: Service? = null,
+                 repeatConfigured: Boolean = false, done: (Check) -> Unit) {
     val scope = rememberCoroutineScope()
     var job by remember { mutableStateOf<Job?>(null) }
     var status by remember { mutableStateOf("") }
@@ -99,6 +107,8 @@ fun TestControls(w: Workspace, p: Profile, keys: KeyEdits = KeyEdits(), only: Se
         job = work
         work.start()
     }
+    // Only set by the explicit Test again action. A normal settings or results visit is passive.
+    LaunchedEffect(Unit) { if (repeatConfigured && !w.busy) test(roles) }
     Caption(if (only == Service.Models) "Reads the model list. No inference."
         else "Tests send short synthetic samples to the listed services. They can use server resources. Your chats, tools and microphone stay out of the test.")
     if (job != null) {
@@ -133,9 +143,9 @@ fun TestControls(w: Workspace, p: Profile, keys: KeyEdits = KeyEdits(), only: Se
 }
 
 @Composable
-fun TestSheet(w: Workspace, p: Profile, close: () -> Unit) {
+fun TestSheet(w: Workspace, p: Profile, repeatConfigured: Boolean = false, close: () -> Unit) {
     Sheet("${p.name} · service tests", close) {
-        TestControls(w, p) { w.recordCheck(p.id, it) }
+        TestControls(w, p, repeatConfigured = repeatConfigured) { w.recordCheck(p.id, it) }
         TextButton(close, Modifier.align(Alignment.End)) { Text("Done") }
     }
 }

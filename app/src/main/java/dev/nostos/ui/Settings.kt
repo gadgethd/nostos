@@ -55,6 +55,7 @@ private fun Overview(w: Workspace) {
     var search by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var tests by remember { mutableStateOf(false) }
+    var retest by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     fun leaveSearch() { search = false; query = "" }
     BackHandler(search, ::leaveSearch)
@@ -111,13 +112,25 @@ private fun Overview(w: Workspace) {
             } else Panel {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(server.name, style = fonts.titleLarge, modifier = Modifier.weight(1f))
+                        Text(server.name, style = fonts.titleLarge,
+                            modifier = Modifier.weight(1f).clickable(onClickLabel = "Edit server") { w.editProfile(server) })
                         TextButton({ w.navigate(Page.Endpoints) }) { Text("Switch") }
                     }
-                    StatusSummary(w, server)
+                    StatusSummary(w, server) { role ->
+                        when (role) {
+                            Service.Models -> { w.editProfile(server); w.editor().go(FormPage.Address) }
+                            Service.Chat, Service.Responses -> {
+                                if (role == server.protocol.service) w.editProfile(server, role)
+                                else { w.editProfile(server); w.editor().go(FormPage.Routes) }
+                            }
+                            else -> w.editProfile(server, role)
+                        }
+                    }
+                    val checked = server.currentChecks(w.profiles).isNotEmpty()
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton({ tests = true }) { Text(if (server.currentChecks(w.profiles).isEmpty()) "Test services" else "View results") }
-                        TextButton({ w.editProfile(server) }) { Text("Edit server") }
+                        TextButton({ tests = true }) { Text(if (checked) "View results" else "Test services") }
+                        if (checked) TextButton({ retest = true; tests = true }, enabled = !w.busy) { Text("Test again") }
+                        else TextButton({ w.editProfile(server) }) { Text("Edit server") }
                     }
                 }
             }
@@ -125,7 +138,7 @@ private fun Overview(w: Workspace) {
             LinkGroup(main.drop(3))
         }
     }
-    if (tests && server != null) TestSheet(w, server) { tests = false }
+    if (tests && server != null) TestSheet(w, server, retest) { tests = false; retest = false }
 }
 
 @Composable

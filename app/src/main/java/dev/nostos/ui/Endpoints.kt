@@ -252,7 +252,13 @@ fun EndpointEditor(w: Workspace) {
                             if (f.isNew && !f.separate) Caption("Voice is optional. You can set it up later.")
                             val checks = p.currentChecks(w.profiles)
                             if (checks.isNotEmpty()) Panel {
-                                Column(Modifier.padding(16.dp)) { StatusSummary(w, p) }
+                                Column(Modifier.padding(16.dp)) {
+                                    StatusSummary(w, p) { role ->
+                                        if (role == Service.Models) f.go(FormPage.Address)
+                                        else if (role in listOf(Service.Chat, Service.Responses) && role != p.protocol.service) routesFrom()
+                                        else f.role(role)
+                                    }
+                                }
                             }
                             Secondary("Test services") { checked { f.profile = it; f.go(FormPage.Tests) } }
                             val voiceOnly = p.model.isBlank() && p.settings.voice.realtimeModel.isNotBlank()
