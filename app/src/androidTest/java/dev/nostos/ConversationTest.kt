@@ -103,7 +103,7 @@ class ConversationTest {
             val option = { label: String, time: String ->
                 obj("label" to label, "value" to time, "detail" to "Walk along the shore")
             }
-            val panel = obj("title" to "Two routes", "markdown" to "**Pick** a path.",
+            val panel = obj("title" to "Two routes", "markdown" to "**Pick** a path.", "highlight" to "Quay",
                 "choices" to JSONArray().put(option("Quay","12 minutes")).put(option("Pier","20 minutes")))
             val display = obj("type" to "function","index" to 0,"id" to "view",
                 "function" to obj("name" to "show_panel","arguments" to panel.toString()))
@@ -128,6 +128,9 @@ class ConversationTest {
                 ui.onAllNodesWithContentDescription("Send message").onLast().performClick()
                 await(hasText("Here are two options."))
                 val selected = hasText("Pier") and isSelectable()
+                ui.onAllNodes(hasText("Quay") and isSelectable()).onLast().performScrollTo().assertIsNotSelected()
+                ui.onAllNodes(selected).onLast().assertIsNotSelected()
+                assertTrue(workspace.chat?.panel?.choice().isNullOrEmpty())
                 ui.onAllNodes(selected).onLast().performScrollTo().performClick()
                 await(hasText("20 minutes"))
                 button("Assistant options").performClick()

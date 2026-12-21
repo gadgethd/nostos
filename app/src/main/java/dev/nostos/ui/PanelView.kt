@@ -89,18 +89,21 @@ fun PanelView(data: PanelData, modifier: Modifier = Modifier, overlay: Boolean =
               onChoice: ((String) -> Unit)? = null) {
     var local by remember(data) { mutableStateOf("") }
     val choice = if (onChoice != null) selected else local
-    val current = data.choices.find { it.label == choice }
+    val picked = data.choices.find { it.label == choice }
+    val current = picked
         ?: data.choices.find { it.label == data.highlight } ?: data.choices.firstOrNull()
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (title) Text(data.title, style = fonts.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
         Markdown(data.markdown)
         if (current != null) {
-            PanelChoices(data.choices, current) { label ->
+            // A model's highlight is a preview, never a checked radio button.
+            PanelChoices(data.choices, picked) { label ->
                 if (onChoice != null) onChoice(label) else local = label
             }
             AnimatedContent(current, label = "Selected details") { item ->
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(item.label, style = fonts.labelLarge, color = colors.onSurfaceVariant)
+                    Text(if (picked == null) "Preview · ${item.label}" else item.label,
+                        style = fonts.labelLarge, color = colors.onSurfaceVariant)
                     if (item.value.isNotBlank()) Text(item.value, style = fonts.headlineMedium, color = colors.primary)
                     if (item.detail.isNotBlank()) Text(item.detail, style = fonts.bodyMedium)
                 }
@@ -109,7 +112,7 @@ fun PanelView(data: PanelData, modifier: Modifier = Modifier, overlay: Boolean =
         val max = data.bars.maxOfOrNull { it.value } ?: 0.0
         data.bars.forEach { bar ->
             val value = BigDecimal.valueOf(bar.value).stripTrailingZeros().toPlainString() + " " + bar.unit
-            val active = bar.label == current?.label
+            val active = bar.label == picked?.label
             Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(bar.label, Modifier.weight(1f), style = fonts.bodyMedium)
@@ -119,7 +122,7 @@ fun PanelView(data: PanelData, modifier: Modifier = Modifier, overlay: Boolean =
                 Spacer(Modifier.height(6.dp))
                 Box(Modifier.fillMaxWidth().height(7.dp).background(colors.surfaceContainerHighest, CircleShape)) {
                     if (max > 0) Box(Modifier.fillMaxWidth((bar.value / max).toFloat()).fillMaxHeight()
-                        .background(if (active || current == null) colors.primary else colors.onSurfaceVariant, CircleShape))
+                        .background(if (active || picked == null) colors.primary else colors.onSurfaceVariant, CircleShape))
                 }
             }
         }
@@ -134,7 +137,7 @@ fun PanelView(data: PanelData, modifier: Modifier = Modifier, overlay: Boolean =
 
 /** Use a compact segment for short names. Never truncate the distinction between two options. */
 @Composable
-private fun PanelChoices(options: List<Option>, selected: Option, choose: (String) -> Unit) {
+private fun PanelChoices(options: List<Option>, selected: Option?, choose: (String) -> Unit) {
     val measurer = rememberTextMeasurer()
     val style = fonts.titleSmall
     BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()

@@ -67,10 +67,12 @@ private fun AnnotatedString.Builder.inlines(node: Node, palette: ColorScheme, de
 @Composable
 fun Markdown(source: String, modifier: Modifier = Modifier) {
     if (source.isEmpty()) return
-    val parsed by produceState<Node?>(null, source) {
-        value = if (source.length < 6000) parser.parse(source) else withContext(Dispatchers.Default) { parser.parse(source) }
-    }
-    val document = parsed
+    // Short replies already parse on the main thread. Remember them during
+    // composition so reopening a chat doesn't first paint unformatted markup.
+    val document = if (source.length < 6000) remember(source) { parser.parse(source) }
+    else produceState<Node?>(null, source) {
+        value = withContext(Dispatchers.Default) { parser.parse(source) }
+    }.value
     SelectionContainer(modifier) {
         if (document == null) Text(source, style = fonts.bodyLarge)
         else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
