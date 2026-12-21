@@ -191,7 +191,7 @@ private class Track(scope: CoroutineScope, private val firstFrame: () -> Unit,
     private var track: AudioTrack? = null
     private var format: Pcm? = null
     private var elapsed = 0
-    override val playedMs: Int get() = synchronized(lock) { measured() }
+    override val playedMs: Int get() = synchronized(lock) { if (stopped.get()) elapsed else measured() }
     private fun measured(): Int {
         val rate = format?.rate ?: return elapsed
         val frames = track?.playbackHeadPosition ?: return elapsed
@@ -210,7 +210,13 @@ private class Track(scope: CoroutineScope, private val firstFrame: () -> Unit,
                 lastWrite = System.nanoTime()
                 val player = synchronized(lock) {
                     if (stopped.get()) throw CancellationException()
-                    val audio = track ?: build(pcm).also { track = it; format = pcm; it.play() }
+                    val audio = track ?: build(pcm).also {
+                        track = it
+                        format = pcm
+                        // A short utterance need not fill the entire hardware buffer before it can play.
+                        it.setStartThresholdInFrames(minOf(it.bufferCapacityInFrames, pcm.rate / 25))
+                        it.play()
+                    }
                     requireSafe(format == pcm, "Speech format changed during playback.")
                     audio
                 }
@@ -225,6 +231,10 @@ private class Track(scope: CoroutineScope, private val firstFrame: () -> Unit,
                         delay(5)
                     }
                 }
+            }
+            // Release even a final fragment shorter than our 40 ms startup cushion.
+            synchronized(lock) {
+                if (!stopped.get()) track?.setStartThresholdInFrames(1)
             }
             val drained = withTimeoutOrNull(6_000) {
                 while (isActive && !stopped.get()) {
@@ -242,7 +252,8 @@ private class Track(scope: CoroutineScope, private val firstFrame: () -> Unit,
         } finally {
             onset.cancel()
             synchronized(lock) {
-                elapsed = measured()
+                // interrupt() already sampled the head before flush() reset the hardware cursor.
+                if (!stopped.get()) elapsed = measured()
                 runCatching { track?.pause() }
                 runCatching { track?.flush() }
                 track?.release()
