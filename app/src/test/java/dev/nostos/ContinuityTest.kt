@@ -81,6 +81,6 @@ class ContinuityTest {
         assertThrows(Problem::class.java) {
             Requests.build(textOnly, Chat(profileId = textOnly.id, model = textOnly.model), listOf(photo), emptyList())
         }
-        assertFalse(VoiceSettings(realtime = "old", allowUnconfirmedLimit = true).selectRealtime("new").allowUnconfirmedLimit)
+        assertTrue(VoiceSettings(realtime = "old", unconfirmedLimitScope = "scope").selectRealtime("new").unconfirmedLimitScope.isEmpty())
     }
 }

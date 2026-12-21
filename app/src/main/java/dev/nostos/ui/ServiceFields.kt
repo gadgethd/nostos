@@ -67,7 +67,7 @@ fun ServiceFields(
     } else if (realtime) {
         Caption("A two-way voice conversation over one WebSocket. Choose a conversational audio model.")
         CatalogField(w, server, role, "Realtime model", v.realtimeModel, refresh = refresh) {
-            if (it != v.realtimeModel) change(provider(server.id).copy(realtimeModel = it.take(384), realtimeVoice = "", allowUnconfirmedLimit = false))
+            if (it != v.realtimeModel) change(provider(server.id).copy(realtimeModel = it.take(384), realtimeVoice = "", unconfirmedLimitScope = ""))
         }
         CatalogField(w, server, role, "Realtime voice", v.realtimeVoice, "Server default",
             voiceFor = v.realtimeModel, refresh = refresh) { change(provider(server.id).copy(realtimeVoice = it.take(120))) }
@@ -75,10 +75,12 @@ fun ServiceFields(
             supporting = "Only if this Realtime service supports input transcripts.") {
             change(provider(server.id).copy(transcription = it.take(384)))
         }
+        val scope = remember(server, v.realtime, v.realtimeModel) { server.limitScope(v) }
         Panel {
-            Toggle("Allow unconfirmed context limit", v.allowUnconfirmedLimit,
-                "Some services omit the trimming setting. If enabled they may shorten context without warning. Explicit automatic trimming is still blocked.") {
-                change(v.copy(allowUnconfirmedLimit = it))
+            Toggle("Allow unconfirmed context limit", scope.isNotEmpty() && v.unconfirmedLimitScope == scope,
+                "Applies only to this model and route. The server may shorten context without warning. Explicit automatic trimming is still blocked.",
+                enabled = scope.isNotEmpty()) {
+                change(v.copy(unconfirmedLimitScope = if (it) scope else ""))
             }
         }
     } else {

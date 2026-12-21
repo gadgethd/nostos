@@ -72,7 +72,7 @@ class Realtime(private val transport: Transport) {
                 val event = next()
                 if (event.str("type") == "session.updated") session = event.getJSONObject("session")
             }
-            confirm(session, settings.allowUnconfirmedLimit)
+            confirm(session, profile.acceptsMissingLimit(settings))
             true
         }
         requireSafe(ready == true, "No Realtime session confirmation. Check the endpoint and model.")
@@ -132,8 +132,11 @@ class Realtime(private val transport: Transport) {
             } == true
             requireSafe(ok(input) && ok(out), "Realtime requires PCM16 mono at 24 kHz in both directions.")
             requireSafe(input?.has("turn_detection") == true && input.isNull("turn_detection"), "Server did not accept manual turn control.")
-            requireSafe(session.str("truncation") == "disabled" || (!session.has("truncation") && allowUnconfirmedLimit),
-                "Server did not confirm that automatic context trimming is off. Session refused.")
+            if (!session.has("truncation")) {
+                requireSafe(allowUnconfirmedLimit,
+                    "The server didn’t confirm whether it trims older messages. Review “Allow unconfirmed context limit” in Realtime settings before deciding whether to continue.")
+            } else requireSafe(session.str("truncation") == "disabled",
+                "The server didn’t accept the request to keep the full context. Choose a model that supports disabling automatic trimming.")
         }
     }
 }

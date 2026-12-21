@@ -10,6 +10,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RoutesTest {
+    @Test fun acceptingAnOmittedLimitIsBoundToOneRealtimeModelAndRoute() {
+        val p = Profile(base = "https://voice.example/v1")
+        val v = VoiceSettings(realtime = p.id, realtimeModel = "Call")
+        val allowed = VoiceSettings.read(v.copy(unconfirmedLimitScope = p.limitScope(v)).json())
+        assertFalse(p.acceptsMissingLimit(v))
+        assertTrue(p.acceptsMissingLimit(allowed))
+        assertFalse(p.acceptsMissingLimit(allowed.copy(realtimeModel = "Other")))
+        assertFalse(p.copy(id = "another").acceptsMissingLimit(allowed))
+        assertFalse(p.copy(base = "https://other.example/v1").acceptsMissingLimit(allowed))
+        val changed = p.copy(settings = ProfileSettings(overrides = mapOf(Service.Realtime to RouteOverride("/calls"))))
+        assertFalse(changed.acceptsMissingLimit(allowed))
+        assertNotEquals(p.binding(Service.Realtime, v), p.binding(Service.Realtime, allowed))
+    }
+
     @Test fun credentialsAndCatalogAreScopedToExactRoute() = runBlocking {
         MockWebServer().use { primary -> MockWebServer().use { secondary ->
             val base = primary.profile().copy(credential = "main", gatewayCatalogs = true)

@@ -36,7 +36,7 @@ fun Profile.binding(service: Service, voice: VoiceSettings = settings.voice): St
         Service.Chat, Service.Responses -> listOf(model, stream, usage, settings.templateOptions)
         Service.Transcription, Service.ChatAudio -> listOf(voice.sttModel, voice.chatAudio, voice.defaultStt)
         Service.Speech -> listOf(voice.ttsModel, voice.ttsVoice, voice.rawPcm, voice.streamSpeech, voice.defaultSpeech)
-        Service.Realtime -> listOf(voice.realtimeModel, voice.realtimeVoice, voice.transcription, voice.allowUnconfirmedLimit)
+        Service.Realtime -> listOf(voice.realtimeModel, voice.realtimeVoice, voice.transcription, acceptsMissingLimit(voice))
         else -> listOf(gatewayCatalogs)
     }
     val bytes = JSONArray(listOf(id, service.name, route.url.toString(), route.credential, route.scope.plain,
@@ -67,6 +67,17 @@ fun Profile.destinationId(service: Service): String {
     val value = JSONArray(listOf(id, route.scope.base, route.credential)).toString()
     return MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
 }
+
+/** An exception granted to one server cannot follow a model onto a new WebSocket route. */
+fun Profile.limitScope(voice: VoiceSettings): String {
+    if (voice.realtime != id || !voice.realtimeModel.trim().validId()) return ""
+    val url = runCatching { resolve(Service.Realtime).url.toString() }.getOrNull() ?: return ""
+    val value = JSONArray(listOf(id, url, voice.realtimeModel.trim())).toString()
+    return MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+fun Profile.acceptsMissingLimit(voice: VoiceSettings): Boolean =
+    voice.unconfirmedLimitScope.isNotEmpty() && voice.unconfirmedLimitScope == limitScope(voice)
 
 fun VoiceSettings.validate() {
     requireSafe(listOf(sttModel, ttsModel, realtimeModel, transcription).all { it.isEmpty() || it.validId() },
