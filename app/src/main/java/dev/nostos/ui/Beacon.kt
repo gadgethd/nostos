@@ -14,27 +14,21 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import dev.nostos.R
 import dev.nostos.voice.Phase
 import dev.nostos.voice.VoiceUi
 import kotlinx.coroutines.delay
@@ -43,9 +37,7 @@ import kotlin.math.*
 
 @Composable
 fun Mark(size: Dp = 36.dp) {
-    Box(Modifier.size(size).clip(CircleShape).background(Ink), contentAlignment = Alignment.Center) {
-        Image(painterResource(R.drawable.mark), null, modifier = Modifier.requiredSize(size * 1.18f))
-    }
+    Beacon(Modifier.size(size), live = false)
 }
 
 @Composable
@@ -109,7 +101,7 @@ fun Beacon(
     val entering = remember { moving && (launch || arrive) }
     val reveal = remember { Animatable(if (entering) 0f else 1f) }
     LaunchedEffect(entering) {
-        if (entering) reveal.animateTo(1f, tween(if (launch) 820 else 440, easing = FastOutSlowInEasing))
+        if (entering) reveal.animateTo(1f, tween(if (launch) 520 else 440, easing = if (launch) LinearOutSlowInEasing else FastOutSlowInEasing))
     }
     LaunchedEffect(moving, lifecycle, weave) {
         if (!moving) return@LaunchedEffect
@@ -133,26 +125,22 @@ fun Beacon(
             }
         }
     }
-    Box(modifier, contentAlignment = Alignment.Center) {
+    val transition = if (launch) LocalLaunchTransition.current else null
+    val target = if (transition == null) modifier else modifier.onGloballyPositioned {
+        transition.destination = it.boundsInWindow()
+    }
+    Box(target, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize().graphicsLayer {
             // Keep additive copper highlights inside the symbol, even on a white background.
             compositingStrategy = CompositingStrategy.Offscreen
             val progress = reveal.value
-            alpha = (if (launch) progress else .85f + .15f * progress) * if (weave == Weave.Quiet) .64f else 1f
+            alpha = (if (launch) 1f else .85f + .15f * progress) * if (weave == Weave.Quiet) .64f else 1f
             rotationZ = if (moving) angle.rotation else 0f
-            scaleX = (.11f + .89f * progress) * if (moving) angle.breath else 1f
+            val unfold = if (launch) .89f + .11f * progress else .11f + .89f * progress
+            scaleX = unfold * if (moving) angle.breath else 1f
             scaleY = scaleX
         }) {
             angle.render(drawContext.canvas.nativeCanvas, size.width, size.height, weave, moving)
-        }
-        if (entering && launch && reveal.value < 1f) {
-            Box(Modifier.fillMaxSize(.53f).graphicsLayer {
-                alpha = (1f - reveal.value * 1.65f).coerceAtLeast(0f)
-                scaleX = 1f - .85f * reveal.value
-                scaleY = scaleX
-            }.clip(CircleShape).background(Ink), contentAlignment = Alignment.Center) {
-                Image(painterResource(R.drawable.mark), null, Modifier.fillMaxSize())
-            }
         }
     }
 }
@@ -265,4 +253,14 @@ private class Strands {
         c.drawCircle(0f, 0f, 1f, fill)
         c.restore()
     }
+}
+
+/** Render the same resting frame as the live artwork inside Android’s adaptive-icon safe zone. */
+internal fun drawLauncherBeacon(canvas: android.graphics.Canvas) {
+    val side = min(canvas.width, canvas.height).toFloat()
+    val span = side * 80f / 108f
+    canvas.save()
+    canvas.translate((canvas.width - span) / 2f, (canvas.height - span) / 2f)
+    Strands().render(canvas, span, span, Weave.Rest, live = false)
+    canvas.restore()
 }

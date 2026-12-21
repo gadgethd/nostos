@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android applies the wallpaper-derived foreground colour to this alpha mask. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#22FFFFFF" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.6"
+        android:pathData="M54,24 a30,30 0,1 1,0,60 a30,30 0,1 1,0,-60" />
+    <group android:pivotX="54" android:pivotY="54" android:rotation="-14">
+        <path android:fillColor="#18FFFFFF" android:strokeColor="#EAFFFFFF" android:strokeWidth="2.4"
+            android:pathData="M24,54 a30,15 0,1 1,60,0 a30,15 0,1 1,-60,0" />
+        <path android:fillColor="#18FFFFFF" android:strokeColor="#EAFFFFFF" android:strokeWidth="2.4"
+            android:pathData="M54,24 a15,30 0,1 1,0,60 a15,30 0,1 1,0,-60" />
+    </group>
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M54,48 a6,6 0,1 1,0,12 a6,6 0,1 1,0,-12" />
+</vector>

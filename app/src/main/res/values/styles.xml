@@ -1,9 +1,9 @@
 <resources>
     <string name="app_name">Nostos</string>
-    <color name="icon_ink">#163553</color>
+    <color name="icon_ink">#110B08</color>
     <style name="Theme.Nostos" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowSplashScreenBackground">@color/icon_ink</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/launcher_beacon</item>
         <item name="android:fontFamily">sans</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>

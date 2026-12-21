@@ -33,6 +33,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Start local recovery alongside Compose startup. Draw the first real page
         // straight after Android's splash, with a bounded wait for slower storage.
+        val transition = LaunchTransition(this)
         val workspace = state
         if (!workspace.ready) {
             val decor = window.decorView
@@ -58,7 +59,9 @@ class MainActivity : ComponentActivity() {
                         if (privacy) window.addFlags(flag) else window.clearFlags(flag)
                     }
                 }
-                Root(workspace)
+                CompositionLocalProvider(LocalLaunchTransition provides transition) {
+                    Root(workspace)
+                }
             }
         }
     }

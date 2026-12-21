@@ -18,7 +18,6 @@ import androidx.core.view.WindowCompat
 import dev.nostos.core.Appearance
 import dev.nostos.core.Preferences
 
-val Ink = Color(0xff163553)
 val Night = Color(0xff171618)
 val Foam = Color(0xfffaf5ed)
 val Sun = Color(0xffffb979)
