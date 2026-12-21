@@ -57,8 +57,9 @@ fun apiError(status: Int, json: JSONObject? = null): Problem {
         status in 300..399 -> "Redirect refused. Enter the final server address directly."
         status == 401 -> "Authentication required (HTTP 401). Check the credential for this service."
         status == 403 -> "The server refused this request (HTTP 403). Check the route, model and access policy."
-        status == 413 || ("context" in error && ("length" in error || "limit" in error || "window" in error)) ->
+        "context" in error && ("length" in error || "limit" in error || "window" in error) ->
             "Context limit reached. Start a new chat or edit a branch. History is intact."
+        status == 413 -> "Request too large (HTTP 413). Try a shorter message or recording, or a smaller attachment."
         missing ->
             "This route is unavailable. Check the base path and protocol."
         status == 429 -> "Server rate limit reached. Wait before trying again."

@@ -146,6 +146,18 @@ class WireTest {
         assertTrue(apiError(400, obj("error" to "maximum context length")).reason.contains("Context limit"))
     }
 
+    @Test fun uploadSizeAloneDoesNotDiagnoseAContextOrMemoryProblem() {
+        for (error in listOf(null, obj("error" to "File is larger than allowed"),
+            obj("error" to obj("message" to "payload too large", "request" to "out of memory")))) {
+            val rejected = apiError(413, error)
+            assertEquals(413, rejected.status)
+            assertTrue(rejected.reason.startsWith("Request too large"))
+            assertFalse(rejected.reason.contains("memory") || rejected.reason.contains("Context"))
+        }
+        assertTrue(apiError(413, obj("error" to obj("code" to "context_length_exceeded")))
+            .reason.startsWith("Context limit"))
+    }
+
     @Test fun memoryErrorsIgnoreEchoedDataAndRedactDiagnostics() {
         val details = obj("message" to "Worker unavailable", "request" to "GPU out of memory")
         assertEquals("Server error (500). Check service availability.", apiError(500, obj("error" to details)).reason)
