@@ -580,7 +580,7 @@ class CallUiTest {
             assertEquals(listOf("transcriptions", "completions", "speech", "transcriptions", "completions", "speech"),
                 requests.map { it.path?.substringAfterLast('/') })
             val prompt = JSONObject(requests[2].body.readUtf8()).str("input")
-            assertEquals("May I calculate the expression on screen? Say yes or no, or tap to choose.", prompt)
+            assertEquals("Calculate what's shown? Yes or no?", prompt)
             val continuation = JSONObject(requests[4].body.readUtf8()).getJSONArray("messages").objects()
             val receipt = continuation.last()
             assertEquals(id, receipt.str("tool_call_id"))
