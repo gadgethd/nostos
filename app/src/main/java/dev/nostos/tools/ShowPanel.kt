@@ -18,9 +18,10 @@ object ShowPanel {
     private fun string(max: Int) = obj("type" to "string", "maxLength" to max)
     private fun required(vararg fields: String) = JSONArray(fields.toList())
     val spec get() = FunctionSpec(NAME,
-        "Display a rich reference panel while answering. Use for comparisons, tables, steps or interactive options. " +
-            "Use Markdown for the body with optional choices for local radio buttons or bars with a common unit for a comparison chart. " +
-            "Only an explicit selection accompanies the next user turn. Give a brief spoken or text answer after the tool result.",
+        "Use only when the user asks for a panel or when a visual comparison, table, long checklist or interactive choice helps. " +
+            "Answer greetings, simple questions and short requests directly without this tool. Show one panel per answer. " +
+            "Use Markdown for the body, optional choices for radio buttons or bars with a common unit for a chart. " +
+            "Only an explicit selection accompanies the next user turn. Finish with a brief spoken or text answer.",
         obj("type" to "object", "additionalProperties" to false,
             "properties" to obj(
                 "title" to string(100),
