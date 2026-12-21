@@ -20,6 +20,7 @@ import androidx.core.net.toUri
 import dev.nostos.*
 import dev.nostos.Section as PrefPage
 import dev.nostos.core.*
+import dev.nostos.data.recordingsToRemove
 import dev.nostos.net.*
 import java.util.Locale
 
@@ -210,7 +211,9 @@ private fun Privacy(w: Workspace) {
             }
             Rule()
             Line(Icons.Rounded.DeleteOutline, "Delete saved audio", enabled = count > 0 && !w.busy, danger = true) {
-                w.confirm("Delete all saved audio?", "This removes $count assistant recordings (${usage(w.audioBytes)}). Transcripts and attachments stay. Generating new speech contacts your server.", "Delete", w::deleteAudio)
+                val clips = if (count == 1) "1 assistant recording" else "$count assistant recordings"
+                w.confirm("Delete all saved audio?", "This removes $clips (${usage(w.audioBytes)}). " +
+                    "Transcripts and attachments stay. Generating new speech contacts your server.", "Delete", w::deleteAudio)
             }
         }
         Field("Audio limit (MiB)", limit, keyboard = KeyboardType.Number,
@@ -219,14 +222,14 @@ private fun Privacy(w: Workspace) {
         }
         Primary("Apply limit", enabled = newLimit != null && dirty && !w.busy) {
             if (newLimit != null) {
-                var total = w.audioBytes
-                val expired = w.recordings.takeWhile {
-                    val drop = total > newLimit * 1048576L
-                    if (drop) total -= it.bytes
-                    drop
-                }
+                val expired = recordingsToRemove(w.recordings, newLimit * 1_048_576L)
                 if (expired.isEmpty()) w.audioQuota(newLimit)
-                else w.confirm("Lower audio limit?", "This removes the oldest ${expired.size} recordings (${usage(w.audioBytes - total)}). Messages, transcripts and attachments stay.", "Apply and remove") { w.audioQuota(newLimit) }
+                else {
+                    val clips = if (expired.size == 1) "the oldest recording" else "the ${expired.size} oldest recordings"
+                    val size = usage(expired.sumOf { it.bytes })
+                    w.confirm("Lower audio limit?", "This removes $clips ($size). Messages, transcripts and attachments stay.",
+                        "Apply and remove") { w.audioQuota(newLimit) }
+                }
             }
         }
         Caption("Original assistant speech plays offline. Regenerating missing speech sends the transcript to your selected service. Microphone audio isn’t saved.")

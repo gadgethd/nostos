@@ -14,6 +14,16 @@ data class Recording(val message: String, val saved: Long, val format: Pcm, val 
     val durationMs get() = bytes * 1000 / (format.rate * format.frameBytes)
 }
 
+/** Use the same oldest-first order for the confirmation and the archive operation. */
+fun recordingsToRemove(oldestFirst: List<Recording>, limitBytes: Long): List<Recording> {
+    var excess = oldestFirst.sumOf { it.bytes } - limitBytes.coerceAtLeast(0L)
+    return oldestFirst.takeWhile {
+        if (excess <= 0) return@takeWhile false
+        excess -= it.bytes
+        true
+    }
+}
+
 /**
  * Assistant PCM16 only. The database and each private file are independently
  * atomic. A crash between commits leaves an unreferenced file for recover().
@@ -45,13 +55,7 @@ class AudioArchive(context: Context, dbName: String, private val history: Histor
     }
 
     fun trim(limit: Long) {
-        val current = entries()
-        var total = current.sumOf { it.bytes }
-        for (entry in current) {
-            if (total <= limit.coerceAtLeast(0)) break
-            remove(entry.message)
-            total -= entry.bytes
-        }
+        for (entry in recordingsToRemove(entries(), limit)) remove(entry.message)
     }
 
     fun remove(id: String) {
