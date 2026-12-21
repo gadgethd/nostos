@@ -24,6 +24,8 @@ Open **Test services** or run an individual check during setup. These optional r
 
 The optional **Legacy speech socket** replaces the HTTP speech request only when explicitly selected. It sends finished text for synthesis and does not create a Realtime conversation. There is no automatic retry via another model, service or protocol. See [voice checks](testing.md#turn-based-voice).
 
+Realtime service checks cannot establish how an interruption will be handled. To verify it, interrupt a spoken reply mid-sentence, then ask another question. A server can accept `response.cancel` and reject `conversation.item.truncate`. **Cancel without trimming** is a separate, default-off setting for that case. Enable it only if you accept the possibility that later replies may depend on unheard words. Turn it off when the server confirms audio trimming. See [privacy](privacy.md).
+
 ## Historical compatibility records
 
 The tables below describe earlier releases and test configurations. They do not predict the state of a current gateway. A past WebSocket refusal, in particular, does not establish why another server or a newer build might fail.

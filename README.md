@@ -38,7 +38,7 @@ To try this branch, [build it locally](#build) and install `app/build/outputs/ap
 - **Dictate** with the composer microphone to fill an editable draft. Nostos requests Android’s on-device recognizer by default. If unavailable, you can type or explicitly select your transcription server in **Voice & dictation**.
 - **Continue** in the same conversation when moving between voice and text. Tap your message to edit in a branch. Copy a code block, regenerate a reply, inspect token counts or export Markdown. Text, attachments and local drafts stay available offline.
 - **Find earlier chats** in Conversations. Search, pin, rename or archive locally. Swipe up on Home or an idle composer to start fresh. Open the arrow beside **New chat** for a temporary conversation. It stays in memory across voice and text until ended.
-- **Use a panel** to compare a table, chart or choices. Selecting an option changes the local view. The latest explicit selection goes with your next message once. Tapping an option alone sends nothing.
+- **Use a panel** to compare options. Only your last choice goes with your next spoken or typed message. Uncheck **Include this choice with my next message** to keep it local, or check it again to reuse it. Tapping an option alone sends nothing. You can still inspect a dismissed panel in the original reply.
 
 ## Voice and the Android assistant
 
@@ -49,6 +49,8 @@ Home keeps the microphone off. Tap Beacon or the waveform to enter voice. Choose
 | Turn-based | The transcription service receives the utterance. The selected chat model receives text, then the speech service reads the final answer. Review transcripts or enable one small, separate chat pre-warm request per call. |
 | Realtime | One explicitly selected WebSocket service handles audio both ways. It needs compatible session settings and audio events. A failed connection stops the call and shows the failed step. |
 | Streaming speech | WAV playback starts as data arrives. An optional legacy speech socket is available on compatible gateways for turn-based output. |
+
+Realtime normally asks the server to remove the part of a reply you didn’t hear. If your server supports cancellation alone, you can enable **Cancel without trimming** for that model and route. The server may then use unheard words in later replies. See [Realtime privacy and compatibility](docs/privacy.md).
 
 **Pause & sensitivity** includes a local microphone check. The microphone controls in a call show the audio route, captions and transcript. When original assistant audio is saved you can replay it offline. Set a size limit in **Privacy & data** to remove the oldest recordings first. Regenerating missing audio asks before contacting the speech service. Nostos does not archive microphone recordings.
 
