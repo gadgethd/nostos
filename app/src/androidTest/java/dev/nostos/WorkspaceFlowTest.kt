@@ -3,19 +3,24 @@ package dev.nostos
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.content.res.Configuration
 import android.provider.Settings
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.view.WindowCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.nostos.core.*
 import dev.nostos.net.*
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** Real navigation across two unrelated, isolated loopback origins. */
@@ -64,6 +69,85 @@ class WorkspaceFlowTest {
         ui.runOnIdle { w.stop(); w.pauseAudio() }
         first.shutdown()
         second.shutdown()
+    }
+
+    @Test fun themeControlsPersistAcrossRecreationAndUpdateSystemBarContrastOffline() {
+        draft().performTextReplacement("A local draft")
+        openSettings()
+        tap("Appearance")
+        fun checkTheme(mode: Appearance) {
+            text(mode.label).assertIsSelected()
+            waitFor { w.prefs.appearance == mode && db.preferences().appearance == mode }
+            ui.runOnIdle {
+                val activity = ui.activity
+                val night = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                val light = mode == Appearance.Light ||
+                    (mode == Appearance.System && night != Configuration.UI_MODE_NIGHT_YES)
+                val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                assertEquals(light, bars.isAppearanceLightStatusBars)
+                assertEquals(light, bars.isAppearanceLightNavigationBars)
+            }
+        }
+        tap("Dark")
+        checkTheme(Appearance.Dark)
+        ui.activityRule.scenario.recreate()
+        checkTheme(Appearance.Dark)
+        tap("Light")
+        checkTheme(Appearance.Light)
+        val before = w.prefs.dynamic
+        tap("Dynamic colour")
+        waitFor { db.preferences().dynamic != before }
+        tap("System")
+        checkTheme(Appearance.System)
+        assertEquals("A local draft", w.chat?.draft)
+        assertEquals(0, first.requestCount + second.requestCount)
+    }
+
+    @Test fun aContextErrorAndAnInterruptedStreamKeepHistoryAndTheNextDraft() {
+        val sent = CountDownLatch(1)
+        val respond = CountDownLatch(1)
+        first.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.sequenceNumber == 0 && sent.count > 0) {
+                    sent.countDown()
+                    if (!respond.await(20, TimeUnit.SECONDS)) return MockResponse().setResponseCode(504)
+                    return MockResponse().setHeader("Content-Type", "application/json")
+                        .setBody("""{"error":{"code":"context_length_exceeded","message":"synthetic diagnostic"}}""")
+                }
+                return MockResponse().setHeader("Content-Type", "text/event-stream")
+                    .setChunkedBody("data: {\"choices\":[{\"delta\":{\"content\":\"Part of the route\"}}]}\n\n", 5)
+            }
+        }
+        draft().performTextReplacement("Continue the walk")
+        icon("Send message").performClick()
+        try {
+            assertTrue(sent.await(10, TimeUnit.SECONDS))
+            icon("Stop response").assertExists()
+            draft().performTextReplacement("A separate question")
+        } finally {
+            respond.countDown()
+        }
+        waitFor { !w.sending && w.messages.last().status == Status.Failed }
+        assertEquals(4, w.messages.size)
+        assertTrue(w.messages.last().note.startsWith("Context limit reached"))
+        assertFalse(w.messages.last().note.contains("synthetic diagnostic"))
+        ui.onNodeWithText("Context limit reached", substring = true).assertExists()
+        draft().assertTextEquals("A separate question")
+        assertEquals(1, first.requestCount)
+        icon("Send message").performClick()
+        waitFor { !w.sending && w.messages.size == 6 }
+        val partial = w.messages.last()
+        assertEquals(Status.Failed, partial.status)
+        assertEquals("Part of the route", partial.text)
+        assertTrue(partial.note.startsWith("Stream ended before completion"))
+        text(partial.text).assertExists()
+        waitFor { db.messages(saved.id).lastOrNull()?.note == partial.note }
+        val stored = db.messages(saved.id)
+        assertEquals(listOf("Which path?", "Continue the walk", "A separate question"),
+            stored.filter { it.role == Role.User }.map { it.text })
+        assertEquals("Part of the route", stored.last().text)
+        assertEquals(2, first.requestCount)
+        assertEquals(0, second.requestCount)
     }
 
     @Test fun assistantSetupOpensSettingsAndNeverTreatsAnActivityResultAsARoleGrant() {
