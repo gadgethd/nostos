@@ -45,27 +45,33 @@ done
 [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
 [[ "$(adb emu avd name | tr -d '\r' | head -n 1)" == "$device" ]]
 [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == "$ANDROID_TEST_API" ]]
-adb shell input keyevent 82
-for key in window_animation_scale transition_animation_scale animator_duration_scale; do
-  adb shell settings put global "$key" 0
-done
-adb shell settings put system screen_off_timeout 1800000
-adb shell settings put secure show_ime_with_hard_keyboard 0
-# sys.boot_completed can be set while FallbackHome is still replacing the lock
-# screen. Don't start entering the server address until the real launcher owns focus.
-adb shell wm dismiss-keyguard
+# On a first boot FallbackHome and System UI can still be starting, even
+# after sys.boot_completed. Only retry idempotent emulator preparation.
+prepare_display() {
+  adb shell wm dismiss-keyguard || return 1
+  local key
+  for key in window_animation_scale transition_animation_scale animator_duration_scale; do
+    adb shell settings put global "$key" 0 || return 1
+  done
+  adb shell settings put system screen_off_timeout 1800000 || return 1
+  adb shell settings put secure show_ime_with_hard_keyboard 0 || return 1
+  [[ "$(adb shell settings get secure show_ime_with_hard_keyboard | tr -d '\r')" == 0 ]] &&
+    [[ "$(adb shell settings get system screen_off_timeout | tr -d '\r')" == 1800000 ]]
+}
+prepared=0
 ready=0
-for attempt in {1..90}; do
+for attempt in {1..120}; do
   kill -0 "$avd_pid"
-  if adb shell dumpsys window displays | grep -i 'mCurrentFocus=.*launcher' >/dev/null; then
+  if (( !prepared )) && prepare_display; then prepared=1; fi
+  if (( prepared )) && adb shell dumpsys window displays | grep -i 'mCurrentFocus=.*launcher' >/dev/null; then
     ready=$((ready + 1))
-    if (( ready >= 4 )); then break; fi
+    if (( ready >= 8 )); then break; fi
   else
     ready=0
   fi
   sleep 2
 done
-(( ready >= 4 )) || { echo "The emulator launcher never became ready." >&2; exit 1; }
+(( ready >= 8 )) || { echo "Emulator display settings or launcher never became ready." >&2; exit 1; }
 python3 -u tools/fixture.py --port "$port" &
 fixture_pid=$!
 for attempt in {1..30}; do
@@ -79,61 +85,7 @@ python3 -u tools/device_smoke.py --debug --port "$port" app/build/outputs/apk/de
 [[ "$(adb devices | awk 'NR>1 && NF {print $1}')" == "$ANDROID_SERIAL" ]]
 # Exercise the system shortcut on this job's disposable, audio-disabled emulator.
 # The reverse mapping has been removed. No microphone samples leave the AVD.
-python3 -u - <<'PY'
-from tools import device_smoke as ui
-import os
-import time
-
-expected = "nostos-ci-" + os.environ["ANDROID_TEST_API"]
-if ui.shell("getprop", "ro.kernel.qemu") != "1" or ui.adb("emu", "avd", "name").splitlines()[0] != expected.encode():
-    raise SystemExit("Assistant checks require the isolated CI emulator.")
-ui.PACKAGE = package = "dev.nostos.debug"
-role = "android.app.role.ASSISTANT"
-permission = "android.permission.RECORD_AUDIO"
-holder = ui.shell("cmd", "role", "get-role-holders", role)
-
-def wait_for(label, satisfied):
-    end = time.monotonic() + 25
-    while time.monotonic() < end:
-        if satisfied():
-            return
-        time.sleep(.35)
-    raise SystemExit("Assistant shortcut did not reach " + label)
-
-def home():
-    return any("launcher" in row.lower() for row in ui.shell("dumpsys", "window", "displays").splitlines()
-               if "mCurrentFocus=" in row)
-
-def capturing():
-    return "(running)" in ui.shell("cmd", "appops", "get", package, "RECORD_AUDIO")
-
-try:
-    ui.shell("cmd", "role", "add-role-holder", role, package)
-    wait_for("role selected", lambda: ui.shell("cmd", "role", "get-role-holders", role) == package)
-    ui.shell("pm", "grant", package, permission)
-    ui.shell("input", "keyevent", "HOME")
-    wait_for("launcher", home)
-    if capturing():
-        raise SystemExit("The permission grant must not start recording.")
-    for switch_to_text in (False, True):
-        ui.shell("input", "keyevent", "KEYCODE_ASSIST")
-        ui.point("Listening", timeout=30)
-        wait_for("audio capture", capturing)
-        if switch_to_text:
-            ui.hit("Assistant options")
-            ui.hit("Type a message")
-            wait_for("microphone off while typing", lambda: not capturing())
-        ui.hit("Close assistant" if switch_to_text else "End call and dismiss")
-        wait_for("original launcher with microphone off", lambda: home() and not capturing())
-    print("Android shortcut, hands-free, switch to typing and dismissal passed.")
-finally:
-    ui.shell("pm", "revoke", package, permission)
-    if holder:
-        ui.shell("cmd", "role", "add-role-holder", role, holder)
-    else:
-        ui.shell("cmd", "role", "remove-role-holder", role, package)
-    wait_for("original role restored", lambda: ui.shell("cmd", "role", "get-role-holders", role) == holder)
-PY
+python3 -u tools/ci_assistant.py
 adb shell settings put secure show_ime_with_hard_keyboard 1
 ./gradlew --no-daemon --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
   :app:connectedDebugAndroidTest
