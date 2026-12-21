@@ -113,6 +113,33 @@ class RealtimeUiTest {
         assertFalse(audio.listening)
     }
 
+    @Test fun checkedOptionCanBeWithheldAndIncludedAgainWithoutChangingTheSelection() {
+        fun inclusion() = ui.onNode(hasText("Include this choice with my next message") and isToggleable())
+        begin()
+        turn()
+        inclusion().assertDoesNotExist()
+        choose("Oak")
+        inclusion().assertIsOn().performScrollTo().performClick()
+        inclusion().assertIsOff()
+        ui.onNode(hasText("Oak") and isSelectable()).assertIsSelected()
+        assertEquals("", w.chat!!.panel!!.choice())
+        turn()
+        assertEquals(1, peer.items.size) // Only the original display receipt.
+        repeat(2) { index ->
+            inclusion().assertIsOff().performScrollTo().performClick()
+            inclusion().assertIsOn()
+            assertEquals(1 + index, peer.items.size)
+            turn()
+            inclusion().assertIsOff()
+            val selection = peer.items.last().getJSONArray("content").getJSONObject(0).str("text")
+            assertEquals("Oak", JSONObject(selection.substringAfter('\n')).str("label"))
+            assertEquals(2 + index, peer.items.size)
+        }
+        assertEquals(0, chat.requestCount)
+        icon("End call").performClick()
+        waitFor { !w.voice.active && !audio.listening }
+    }
+
     @Test fun collapsedSelectionStaysLocalAndDismissingAReplacementDropsItsChoice() {
         peer.replacePanel = true
         begin()

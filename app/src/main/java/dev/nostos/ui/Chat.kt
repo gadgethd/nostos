@@ -261,7 +261,7 @@ fun MessageView(w: Workspace, m: Message, compact: Boolean) {
                             if (summary) Text(m.summary, Modifier.padding(16.dp), style = fonts.bodyMedium)
                         }
                     }
-                    m.cards.forEach { ToolTile(it) }
+                    m.cards.forEach { ToolTile(it, active = w.chat?.panel?.card == it) }
                     if (m.text.isNotEmpty()) Markdown(m.text)
                     if (m.note.isNotBlank()) Hint(m.note, error = m.status == Status.Failed, warning = m.status == Status.Interrupted)
                     if (recording != null && recording.partial) Caption("Partial recording · ${recording.durationMs / 1000} s")
@@ -330,8 +330,8 @@ fun MessageView(w: Workspace, m: Message, compact: Boolean) {
         "Regenerate", { retry = false }) { w.branch(m, retry = true) }
 }
 @Composable
-fun ToolTile(card: ToolCard) {
-    var expanded by remember { mutableStateOf(false) }
+private fun ToolTile(card: ToolCard, active: Boolean) {
+    var expanded by remember(card.id) { mutableStateOf(false) }
     val panel = remember(card) { dev.nostos.tools.ShowPanel.from(card) }
     val page = remember(card) { PageExcerpt.restore(card) }
     val title = when {
@@ -384,6 +384,12 @@ fun ToolTile(card: ToolCard) {
                     if (expanded) "Hide tool details" else "Inspect tool call")
             }
             if (expanded) {
+                // A dismissed or superseded card is still readable offline. Only the
+                // current conversation panel can attach a choice to an outgoing turn.
+                if (panel != null && !active) {
+                    PanelView(panel, Modifier.padding(top = 12.dp), title = false)
+                    HorizontalDivider(Modifier.padding(top = 12.dp), color = colors.outlineVariant)
+                }
                 SelectionContainer {
                     Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Call · " + card.id, style = fonts.bodySmall)

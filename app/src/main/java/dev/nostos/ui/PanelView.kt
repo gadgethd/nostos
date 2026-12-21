@@ -5,6 +5,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -65,6 +66,11 @@ internal fun PanelShortcut(w: Workspace, modifier: Modifier = Modifier) {
 fun ActivePanel(w: Workspace, inline: Boolean = false) {
     val state = w.chat?.panel ?: return
     val data = remember(state.card) { state.data } ?: return
+    if (w.chat?.archived == true) {
+        // The saved selection remains intact while browsing an archived chat.
+        PanelView(data, Modifier.padding(16.dp), selected = state.selected)
+        return
+    }
     val compact = state.collapsed
     Surface(Modifier.fillMaxWidth(), shape = panelRound, color = colors.surfaceContainerLowest) {
         Column(Modifier.padding(bottom = if (compact) 0.dp else 16.dp)) {
@@ -78,16 +84,18 @@ fun ActivePanel(w: Workspace, inline: Boolean = false) {
                 Glyph(Icons.Rounded.Close, "Dismiss panel") { w.panel { null } }
             }
             if (!compact) PanelView(data, Modifier.padding(horizontal = 16.dp), title = false,
-                selected = state.selected, pending = state.pending, onChoice = { label -> w.panel { it?.pick(label) } })
+                selected = state.selected, pending = state.pending, onChoice = { label, include ->
+                    if (w.chat?.panel?.card == state.card) w.panel { it?.pick(label, include) }
+                })
         }
     }
 }
 
 @Composable
-fun PanelView(data: PanelData, modifier: Modifier = Modifier, overlay: Boolean = false,
-              title: Boolean = true, selected: String = "", pending: Boolean = false,
-              onChoice: ((String) -> Unit)? = null) {
-    var local by remember(data) { mutableStateOf("") }
+internal fun PanelView(data: PanelData, modifier: Modifier = Modifier, title: Boolean = true,
+                       selected: String = "", pending: Boolean = false,
+                       onChoice: ((String, Boolean) -> Unit)? = null) {
+    var local by remember(data, selected) { mutableStateOf(selected) }
     val choice = if (onChoice != null) selected else local
     val picked = data.choices.find { it.label == choice }
     val current = picked
@@ -98,7 +106,7 @@ fun PanelView(data: PanelData, modifier: Modifier = Modifier, overlay: Boolean =
         if (current != null) {
             // A model's highlight is a preview, never a checked radio button.
             PanelChoices(data.choices, picked) { label ->
-                if (onChoice != null) onChoice(label) else local = label
+                if (onChoice != null) onChoice(label, true) else local = label
             }
             AnimatedContent(current, label = "Selected details") { item ->
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -126,12 +134,22 @@ fun PanelView(data: PanelData, modifier: Modifier = Modifier, overlay: Boolean =
                 }
             }
         }
-        if (current != null) Text(when {
-            onChoice == null -> "Local preview"
-            pending -> "Your choice will go with your next message."
-            choice.isEmpty() -> "Tap a choice to include it with your next message."
-            else -> "Choose again to include it with another message."
-        }, style = fonts.bodySmall, color = colors.onSurfaceVariant)
+        if (current != null) {
+            if (onChoice == null || picked == null) {
+                Text(if (onChoice == null) "Preview only · Choices stay here" else "Tap a choice to include it with your next message.",
+                    style = fonts.bodySmall, color = colors.onSurfaceVariant)
+            } else {
+                // A selected radio button can lose its click action in Android accessibility.
+                // Reuse or withhold the selection without switching to a different option.
+                Row(Modifier.fillMaxWidth().clip(smallRound)
+                    .toggleable(pending, role = Role.Checkbox, onValueChange = { onChoice(picked.label, it) })
+                    .heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Checkbox(checked = pending, onCheckedChange = null)
+                    Text("Include this choice with my next message", style = fonts.bodyMedium)
+                }
+            }
+        }
     }
 }
 

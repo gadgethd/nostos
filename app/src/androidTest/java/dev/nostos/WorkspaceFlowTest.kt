@@ -71,6 +71,34 @@ class WorkspaceFlowTest {
         second.shutdown()
     }
 
+    @Test fun archivedAndDismissedPanelsCanBeExploredWithoutSendingOrChangingTheSavedSelection() {
+        val card = ToolCard("route", "show_panel", """{"title":"Path","markdown":"Two walks","choices":[
+            {"label":"Park","value":"Short","detail":"Easy walk"},
+            {"label":"Hill","value":"Long","detail":"More steps"}]}""", stage = "Completed")
+        val panel = PanelState(card).pick("Park").copy(collapsed = true)
+        val archived = Chat(profileId = one.id, model = one.model, title = "Walks", archived = true, panel = panel)
+        val dismissed = Chat(profileId = one.id, model = one.model, title = "Other walks")
+        for (entry in listOf(archived, dismissed)) {
+            db.create(entry, listOf(Message(role = Role.Assistant, text = "Try these.", cards = listOf(card))))
+            ui.runOnIdle { w.open(entry.id) }
+            waitFor { w.chat?.id == entry.id && !w.switching }
+            if (entry.archived) {
+                text("Restore conversation").assertIsDisplayed()
+                ui.onNode(hasText("Park") and isSelectable()).assertIsSelected()
+            } else {
+                icon("Inspect tool call").performScrollTo().performClick()
+            }
+            icon("Dismiss panel").assertDoesNotExist()
+            ui.onNode(hasText("Hill") and isSelectable()).performScrollTo().performClick()
+            text("More steps").performScrollTo().assertIsDisplayed()
+            text("Preview only · Choices stay here").performScrollTo().assertIsDisplayed()
+            text("Include this choice with my next message").assertDoesNotExist()
+            assertEquals(entry.panel, w.chat?.panel)
+            assertEquals(entry.panel, db.chat(entry.id)?.panel)
+        }
+        assertEquals(0, first.requestCount + second.requestCount)
+    }
+
     @Test fun themeControlsPersistAcrossRecreationAndUpdateSystemBarContrastOffline() {
         draft().performTextReplacement("A local draft")
         openSettings()

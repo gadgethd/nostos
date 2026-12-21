@@ -10,9 +10,9 @@ data class PanelState(
 ) {
     val data get() = ShowPanel.from(card)
 
-    fun pick(label: String): PanelState {
+    fun pick(label: String, include: Boolean = true): PanelState {
         if (data?.choices?.none { it.label == label } != false) return this
-        return copy(selected = label, pending = true)
+        return copy(selected = label, pending = include)
     }
     fun update(replacement: ToolCard): PanelState {
         val next = ShowPanel.from(replacement) ?: return this
