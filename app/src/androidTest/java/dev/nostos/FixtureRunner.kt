@@ -2,6 +2,7 @@ package dev.nostos
 
 import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.AndroidJUnitRunner
 import dev.nostos.core.uid
@@ -54,8 +55,13 @@ class FixtureRunner : AndroidJUnitRunner() {
     override fun newApplication(cl: ClassLoader?, className: String?, context: Context?): Application =
         super.newApplication(cl, FixtureApplication::class.java.name, context)
 
-    override fun onDestroy() {
-        (targetContext.applicationContext as? FixtureApplication)?.cleanUp()
-        super.onDestroy()
+    // Android may terminate the instrumentation process without calling onDestroy.
+    // Close only stores created by this invocation, before handing its result to Android.
+    override fun finish(resultCode: Int, results: Bundle?) {
+        try {
+            (targetContext.applicationContext as? FixtureApplication)?.cleanUp()
+        } finally {
+            super.finish(resultCode, results)
+        }
     }
 }
