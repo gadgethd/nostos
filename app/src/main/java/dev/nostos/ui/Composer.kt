@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.dp
@@ -112,9 +113,15 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
     var returnFocus by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf(false) }
     val dictation = w.dictation
+    // An externally populated draft (for example, dictation or a restored
+    // branch) starts with the cursor after the text. Preserve IME composition
+    // and user selection while typing. Never put a draft in saved instance state.
+    var editing by remember(c.id) { mutableStateOf(TextFieldValue(c.draft, TextRange(c.draft.length))) }
+    val input = if (editing.text == c.draft) editing else TextFieldValue(c.draft, TextRange(c.draft.length))
+    if (input != editing) SideEffect { editing = input }
     val start = microphoneAction({ denied = true }, { denied = false }) { w.startDictation() }
     val ime = WindowInsets.isImeVisible
-    var hadIme by remember { mutableStateOf(false) }
+    var hadIme by remember(c.id, dictation.active) { mutableStateOf(false) }
     val content = c.draft.isNotEmpty() || c.attachment != null
     val expanded = focused || content || quick
     val info = p.info(c.model)
@@ -140,9 +147,11 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
             w.wantKeyboard = false
         }
     }
-    LaunchedEffect(ime) {
-        if (!ime && hadIme && !picker && !quick && focused) manager.clearFocus()
-        hadIme = ime
+    LaunchedEffect(ime, focused, dictation.active) {
+        // Collapse an empty composer on Back. A delayed hide from entering
+        // dictation must not clear a new selection in the populated editor.
+        if (!ime && hadIme && !content && !picker && !quick && focused) manager.clearFocus()
+        hadIme = ime && focused && !dictation.active
     }
     if (picker) ModelPicker(w, expand) {
         picker = false
@@ -205,7 +214,13 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
                 Surface(Modifier.fillMaxWidth().then(gesture), shape = RoundedCornerShape(29.dp), color = colors.surfaceContainerHigh,
                     shadowElevation = if (LocalDark.current) 0.dp else 1.dp) {
                     Box(Modifier.fillMaxWidth().animateContentSize().padding(5.dp)) {
-                        BasicTextField(c.draft, w::draft,
+                        BasicTextField(input, onValueChange = { next ->
+                            val current = w.chat
+                            if (current?.id == c.id) {
+                                if (next.text != current.draft) w.draft(next.text)
+                                if (next.text == w.chat?.draft) editing = next
+                            }
+                        },
                             modifier = Modifier.fillMaxWidth().then(
                                 if (singleRow) Modifier.padding(start = (48 * leftSlots + 4).dp, end = 52.dp)
                                 else Modifier.padding(horizontal = if (expanded) 14.dp else 49.dp)

@@ -75,8 +75,12 @@ class ConversationTest {
             assertEquals("native-action",tool.str("tool_call_id"))
             assertEquals("42",tool.str("content"))
             button("Message").performTextInput("A saved draft")
+            ui.onNodeWithTag("draft").assertTextEquals("A saved draft")
+            assertEquals("A saved draft", fixture.w.chat?.draft)
             ui.activityRule.scenario.recreate()
-            await(hasText("A saved draft"))
+            await(hasTestTag("draft"))
+            ui.onNodeWithTag("draft").assertTextEquals("A saved draft")
+            assertEquals("A saved draft", fixture.w.chat?.draft)
             button("Conversations").performClick()
             await(hasContentDescription("Search chats"))
             button("Search chats").performClick()
@@ -120,6 +124,12 @@ class ConversationTest {
                 for (label in listOf("Assistant options", "Close assistant")) {
                     button(label).assertHasClickAction().assertIsDisplayed()
                 }
+                val display = ui.activity.resources.displayMetrics
+                val fullScreen = SemanticsMatcher("full-screen backdrop") {
+                    val bounds = it.boundsInRoot
+                    bounds.width >= display.widthPixels * .95f && bounds.height >= display.heightPixels * .9f
+                }
+                ui.onAllNodes(fullScreen and hasClickAction()).assertCountEquals(0)
                 ui.onNodeWithText("Ignored context").assertDoesNotExist()
                 button("Assistant options").performClick()
                 await(hasText("Type a message"))

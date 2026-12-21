@@ -7,8 +7,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -307,6 +309,61 @@ class CallUiTest {
         assertTrue(w.messages.isEmpty())
     }
 
+    @Test fun handsFreeNeverParsesEchoedSpeechAsAMemoryDiagnostic() {
+        server.enqueue(reply("""{"error":{"message":"Worker unavailable","request":"CUDA out of memory"}}""")
+            .setResponseCode(503))
+        button("Voice mode").performClick()
+        waitFor { audio.listening }
+        ui.runOnIdle { audio.speak() }
+        waitFor { w.voice.failure != null }
+        text("Transcription failed").assertExists()
+        text("HTTP 503").assertExists()
+        text("Server error. Check service availability.").assertExists()
+        tap("Technical details")
+        text("HTTP · Transcription\nHands-free").assertExists()
+        ui.onAllNodesWithText("memory", substring = true).assertCountEquals(0)
+        assertFalse(w.voice.active || audio.listening)
+        assertTrue(w.messages.isEmpty() && w.recordings.isEmpty())
+        assertEquals(1, server.requestCount)
+        assertEquals("/demo/v1/audio/transcriptions", server.takeRequest().path)
+        tap("Retry")
+        waitFor { audio.listening }
+        assertEquals(1, server.requestCount)
+        button("End call").performClick()
+        assertFalse(audio.listening)
+    }
+
+    @Test fun pushToTalkReportsAnExplicitSpeechAllocationErrorAndKeepsTheAnswer() {
+        ui.runOnIdle { w.saveVoice(owner, turns.copy(handsFree = false)) }
+        server.enqueue(reply("""{"text":"Which way?"}"""))
+        server.enqueue(answer("Take the path through the garden."))
+        server.enqueue(reply("""{"error":{"code":"cuda_out_of_memory","message":"private diagnostic"}}""")
+            .setResponseCode(500))
+        button("Voice mode").performClick()
+        button("Start call").performClick()
+        waitFor { w.voice.phase == Phase.Ready }
+        button("Hold to talk").performTouchInput { down(center) }
+        waitFor { audio.listening }
+        ui.runOnIdle { audio.speak(trailing = 0) }
+        button("Finish speaking").performTouchInput { up() }
+        waitFor { w.voice.failure != null }
+        text("Speech synthesis failed").assertExists()
+        text("HTTP 500").assertExists()
+        text("The service reported a GPU memory allocation failure.").assertExists()
+        tap("Technical details")
+        ui.onAllNodesWithText("private diagnostic", substring = true).assertCountEquals(0)
+        assertFalse(audio.listening || w.voice.active)
+        assertEquals(Service.Speech, w.voice.failure?.service)
+        assertEquals(3, server.requestCount)
+        assertEquals(listOf("audio/transcriptions", "chat/completions", "audio/speech"),
+            List(3) { server.takeRequest().path!!.removePrefix("/demo/v1/") })
+        tap("Dismiss")
+        button("Back to chat").performClick()
+        text("Take the path through the garden.").assertExists()
+        assertTrue(w.recordings.isEmpty())
+        assertEquals(3, server.requestCount)
+    }
+
     @Test fun holdCancelQuietReleaseAndRejectedTranscriptionKeepTheThread() {
         ui.runOnIdle { w.saveVoice(owner, turns.copy(handsFree = false)) }
         server.enqueue(MockResponse().setResponseCode(403))
@@ -345,8 +402,16 @@ class CallUiTest {
         button("Dictate message").performClick()
         waitFor { audio.listening }
         ui.runOnIdle { audio.speak() }
-        waitFor { !w.dictation.active && w.chat?.draft == "a second phrase" }
+        waitFor { !w.dictation.active && !w.wantKeyboard && w.chat?.draft == "a second phrase" }
         assertTrue(w.messages.isEmpty())
+        field.assertIsFocused()
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange("a second phrase".length)))
+        field.performTextInput(" goes here")
+        field.assertTextEquals("a second phrase goes here")
+        field.performTextInputSelection(TextRange(2, 8))
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(2, 8)))
+        field.performTextInput("better")
+        field.assertTextEquals("a better phrase goes here")
         field.performTextReplacement("a corrected phrase")
         assertEquals(1, server.requestCount)
         assertEquals("/demo/v1/audio/transcriptions", server.takeRequest().path)
