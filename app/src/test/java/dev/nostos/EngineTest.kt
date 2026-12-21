@@ -48,6 +48,28 @@ class EngineTest {
         listOf(Message(role = Role.User, text = "Calculate this")),
         Message(role = Role.Assistant, status = Status.Writing), tools, progress)
 
+    @Test fun rejectionOfAnUnsentTokenFieldDoesNotCauseAProtocolSwitchOrRetry() = runBlocking {
+        MockWebServer().use { server ->
+            val p = server.profile(Protocol.Responses)
+            val body = obj("error" to obj("code" to "unknown_parameter", "param" to "max_tokens",
+                "message" to "Private server detail"))
+            server.enqueue(mockJson(body).setResponseCode(400))
+            val issue = runCatching { ask(p) }.exceptionOrNull() as Problem
+            assertEquals(400, issue.status)
+            assertEquals("The server rejected max_tokens (HTTP 400). Check which protocol this model supports.",
+                failure(issue))
+            assertEquals(1, server.requestCount)
+            val request = server.takeRequest()
+            assertEquals("/nested/test/v1/responses", request.path)
+            val sent = JSONObject(request.body.readUtf8())
+            assertFalse(sent.has("max_tokens") || sent.has("max_output_tokens"))
+            assertFalse(sent.getBoolean("store"))
+            assertTrue(sent.has("input"))
+            val untrusted = obj("error" to obj("code" to "unknown_parameter", "param" to "max_tokens private"))
+            assertFalse(apiError(400, untrusted).reason.contains("private"))
+        }
+    }
+
     @Test fun chatToolRoundTripKeepsSequenceWithMixedApprovalAndSparseIndices() = runBlocking {
         MockWebServer().use { server ->
             val p = server.profile()

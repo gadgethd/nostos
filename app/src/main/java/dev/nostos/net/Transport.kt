@@ -50,6 +50,11 @@ fun apiError(status: Int, json: JSONObject? = null): Problem {
     val gpu = code.any { it in setOf("cuda_out_of_memory", "gpu_out_of_memory", "cuda_oom") } ||
         Regex("""^(cuda|gpu)( error)?:? (allocation failed: )?out of memory([.:]|$)""").containsMatchIn(message)
     val allocation = code.any { it in setOf("out_of_memory", "memory_allocation_failed", "oom") }
+    // A gateway can translate parameters internally. Its error can name a
+    // field the client never sent, including when no limit was requested.
+    val tokenField = details?.str("param")?.takeIf {
+        it == "max_tokens" || it == "max_output_tokens" || it == "max_completion_tokens"
+    }
     val http = if (status >= 400) " (HTTP $status)" else ""
     val missing = status == 404 || status == 405 || status == 200 &&
         ("unexpected endpoint" in error || "not implemented" in error)
@@ -67,7 +72,10 @@ fun apiError(status: Int, json: JSONObject? = null): Problem {
             "The service reported a GPU memory allocation failure$http."
         allocation -> "The service reported a memory allocation failure$http."
         "model" in error && ("not found" in error || "does not exist" in error) -> "Model unavailable. Check the model ID."
-        "max_tokens" in error || "max_output_tokens" in error -> "The server rejected a token limit. Try the server default or a different protocol."
+        tokenField != null && code.any { it == "unknown_parameter" || it == "unsupported_parameter" } ->
+            "The server rejected $tokenField$http. Check which protocol this model supports."
+        tokenField != null || "max_tokens" in error || "max_output_tokens" in error || "max_completion_tokens" in error ->
+            "The server rejected a token limit$http. Check the output limit and model compatibility."
         "tool" in error || "function" in error -> "The server rejected tool calling. Check this chat’s tools."
         status >= 500 -> "Server error ($status). Check service availability."
         status >= 400 -> "Request rejected ($status). Check the model, protocol and optional controls."
