@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -26,18 +28,34 @@ class MainActivity : ComponentActivity() {
     private val state get() = (application as Nostos).workspace
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Start local recovery alongside Compose startup. Draw the first real page
+        // straight after Android's splash, with a bounded wait for slower storage.
+        val workspace = state
+        if (!workspace.ready) {
+            val decor = window.decorView
+            decor.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+                private var until = 0L
+                override fun onPreDraw(): Boolean {
+                    val now = SystemClock.uptimeMillis()
+                    if (until == 0L) until = now + 500
+                    if (!workspace.ready && now < until) return false
+                    decor.viewTreeObserver.removeOnPreDrawListener(this)
+                    return true
+                }
+            })
+        }
         enableEdgeToEdge()
         setContent {
-            NostosTheme(state.prefs) {
+            NostosTheme(workspace.prefs) {
                 SideEffect {
-                    val privacy = state.prefs.hidePreviews || state.chat?.temporary == true
+                    val privacy = workspace.prefs.hidePreviews || workspace.chat?.temporary == true
                     if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!privacy)
                     else {
                         val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
                         if (privacy) window.addFlags(flag) else window.clearFlags(flag)
                     }
                 }
-                Root(state)
+                Root(workspace)
             }
         }
     }
@@ -74,7 +92,11 @@ private fun Root(w: Workspace) {
     }
     BackHandler(w.ready && w.page != Page.Chat && w.page != Page.Welcome) { w.back() }
     Box(Modifier.fillMaxSize().background(colors.surface).safeDrawingPadding().imePadding()) {
-        if (!w.ready) Box(Modifier.align(Alignment.Center)) { Mark(84.dp) }
+        if (!w.ready) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(16.dp))
+            Text("Opening local history…")
+        }
         else if (w.startupError.isNotEmpty()) Hint(w.startupError, error = true)
         else key(w.page) {
             when (w.page) {

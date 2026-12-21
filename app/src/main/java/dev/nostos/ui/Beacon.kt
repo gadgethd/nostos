@@ -37,6 +37,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.nostos.R
 import dev.nostos.voice.Phase
 import dev.nostos.voice.VoiceUi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.*
 
@@ -97,14 +98,13 @@ fun Beacon(
     val moving = live && motionAllowed()
     val angle = remember { Strands() }
     val latest by rememberUpdatedState(state)
-    val phase by rememberUpdatedState(weave)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val entering = remember { moving && (launch || arrive) }
     val reveal = remember { Animatable(if (entering) 0f else 1f) }
     LaunchedEffect(entering) {
         if (entering) reveal.animateTo(1f, tween(if (launch) 820 else 440, easing = FastOutSlowInEasing))
     }
-    LaunchedEffect(moving, lifecycle) {
+    LaunchedEffect(moving, lifecycle, weave) {
         if (!moving) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var previous = 0L
@@ -112,14 +112,17 @@ fun Beacon(
                 val frame = withInfiniteAnimationFrameNanos { it }
                 if (previous == 0L) previous = frame
                 val dt = (frame - previous) / 1_000_000_000f
-                if (dt < if (phase == Weave.Rest || phase == Weave.Quiet) .041f else .022f) continue
+                val idle = weave == Weave.Rest || weave == Weave.Quiet
+                if (dt < if (idle) .04f else .022f) continue
                 previous = frame
-                val volume = when (phase) {
+                val volume = when (weave) {
                     Weave.Listen -> latest?.level
                     Weave.Speak -> latest?.playbackLevel
                     else -> null
                 } ?: 0f
-                angle.advance(dt.coerceAtMost(.065f), phase, volume)
+                angle.advance(dt.coerceAtMost(.1f), weave, volume)
+                if (weave == Weave.Quiet && angle.settled) break
+                if (idle) delay(30)
             }
         }
     }
@@ -129,7 +132,8 @@ fun Beacon(
             compositingStrategy = CompositingStrategy.Offscreen
             val progress = reveal.value
             alpha = (if (launch) progress else .85f + .15f * progress) * if (weave == Weave.Quiet) .64f else 1f
-            scaleX = .11f + .89f * progress
+            rotationZ = if (moving) angle.rotation else 0f
+            scaleX = (.11f + .89f * progress) * if (moving) angle.breath else 1f
             scaleY = scaleX
         }) {
             angle.render(drawContext.canvas.nativeCanvas, size.width, size.height, weave, moving)
@@ -149,10 +153,15 @@ fun Beacon(
 /** Unit-space paints are built once per symbol. Frame changes invalidate only the draw node. */
 private class Strands {
     private var time by mutableFloatStateOf(.43f)
-    private var rotation = 0f
+    private var clock = time
+    var rotation by mutableFloatStateOf(0f)
+        private set
+    var breath by mutableFloatStateOf(1f)
+        private set
     private var breadth = 1f
     private var speed = .09f
     private var energy = 0f
+    val settled get() = speed < .003f && energy < .01f
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val copper = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -175,7 +184,11 @@ private class Strands {
         breadth += (phase.breadth - breadth) * approach
         speed += (phase.speed - speed) * approach
         rotation = (rotation + dt * speed * 70f) % 360
-        time += dt
+        clock += dt
+        breath = 1f + .016f * sin(clock * 1.9f)
+        // Keep idle rotation and breathing in the cached graphics layer. The
+        // slower strand drift only needs new geometry a few times each second.
+        if (phase != Weave.Rest || energy > .01f || clock - time >= .16f) time = clock
     }
 
     fun render(c: android.graphics.Canvas, width: Float, height: Float, phase: Weave, live: Boolean) {
@@ -183,7 +196,7 @@ private class Strands {
         val t = if (live) time else .43f
         val spread = if (live) breadth else phase.breadth
         val voice = if (live) energy else 0f
-        val scale = span / 257f * (1 + .016f * sin(t * 1.9f) + voice * .2f)
+        val scale = span / 257f * (1 + voice * .2f)
         val count = when {
             span < 100 -> 28
             span < 200 -> 44
@@ -199,7 +212,6 @@ private class Strands {
         c.drawCircle(0f, 0f, 98f, fill)
         fill.color = android.graphics.Color.WHITE
         c.save()
-        if (live) c.rotate(rotation)
         val step = 180f / (count - 1)
         copper.strokeWidth = max(1f / scale.coerceAtLeast(.001f), .9f + voice * .18f)
         for (i in 0 until count) {
