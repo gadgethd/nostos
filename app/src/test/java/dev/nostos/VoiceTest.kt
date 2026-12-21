@@ -23,6 +23,7 @@ private fun frame(level: Int) = Buffer().apply { repeat(FRAME_SIZE/2) { writeSho
 private class AudioProbe : VoiceDevice {
     var input: ((ByteArray) -> Unit)? = null
     lateinit var focusLost: () -> Unit
+    lateinit var blocked: () -> Unit
     var released = false
     var played = 0
     val players = mutableListOf<Player>()
@@ -53,7 +54,10 @@ private class AudioProbe : VoiceDevice {
         routes(listOf(Route(1,"Speaker"),Route(2,"Bluetooth")),1)
     }
     override fun select(id: Int) = id in 1..2
-    override fun listen(scope: CoroutineScope, onFrame: (ByteArray) -> Unit) { input = onFrame }
+    override fun listen(scope: CoroutineScope, onBlocked: () -> Unit, onFrame: (ByteArray) -> Unit) {
+        blocked = onBlocked
+        input = onFrame
+    }
     override fun silence() { input = null }
     override fun playback(scope: CoroutineScope, duplex: Boolean, firstFrame: () -> Unit) =
         Player(duplex, firstFrame).also { players.add(it) }
@@ -635,6 +639,36 @@ class VoiceTest {
                 assertFalse(latest.active)
                 assertTrue(audio.released)
             } finally { session.end() }
+        }
+    }
+
+    @Test fun policySilencingDuringAHoldDiscardsSpeechEvenWhenThePointerLifts() = runBlocking {
+        MockWebServer().use { server ->
+            val p = server.profile()
+            val call = create(VoiceSettings(handsFree = false), p, p, p)
+            try {
+                call.start()
+                call.push()
+                audio.audio()
+                val retired = audio.blocked
+                call.cancelPush()
+                call.push()
+                audio.audio()
+                retired()
+                assertTrue(latest.hasMic)
+                assertEquals(Phase.Capturing, latest.phase)
+                audio.blocked()
+                call.releasePush()
+                call.push()
+                yield()
+                assertEquals(Phase.Disconnected, latest.phase)
+                assertEquals("Microphone unavailable", latest.failure?.title)
+                assertNull(latest.failure?.service)
+                assertTrue(audio.released)
+                assertFalse(latest.hasMic || latest.active)
+                assertNull(audio.input)
+                assertEquals(0, server.requestCount)
+            } finally { call.end() }
         }
     }
 

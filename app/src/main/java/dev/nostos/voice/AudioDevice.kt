@@ -18,6 +18,9 @@ import java.util.concurrent.atomic.AtomicLong
 
 data class Route(val id: Int, val label: String)
 
+internal const val MIC_ACCESS = "Microphone access"
+internal const val MIC_BLOCKED = "Android silenced the microphone. Check microphone access in Quick Settings or close other recording apps, then try again."
+
 interface Playback {
     fun enqueue(format: Pcm, bytes: ByteArray)
     suspend fun drain()
@@ -29,7 +32,8 @@ interface Playback {
 interface VoiceDevice {
     fun begin(onLoss: () -> Unit, routes: (List<Route>, Int?) -> Unit)
     fun select(id: Int): Boolean
-    fun listen(scope: CoroutineScope, onFrame: (ByteArray) -> Unit)
+    /** A system interruption ends this recording. Notify its owner on the main thread. */
+    fun listen(scope: CoroutineScope, onBlocked: () -> Unit, onFrame: (ByteArray) -> Unit)
     fun silence()
     fun playback(scope: CoroutineScope, duplex: Boolean = false, firstFrame: () -> Unit): Playback
     fun release()
@@ -102,7 +106,7 @@ class AudioDevice(private val context: Context) : VoiceDevice {
     // Ensure recorder resources enter their finally block even for an immediate release.
     @OptIn(DelicateCoroutinesApi::class)
     @SuppressLint("MissingPermission")
-    override fun listen(scope: CoroutineScope, onFrame: (ByteArray) -> Unit) {
+    override fun listen(scope: CoroutineScope, onBlocked: () -> Unit, onFrame: (ByteArray) -> Unit) {
         if (micJob?.isActive == true) return
         requireSafe(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
             "Microphone permission was revoked.")
@@ -123,13 +127,34 @@ class AudioDevice(private val context: Context) : VoiceDevice {
             runCatching { NoiseSuppressor.create(recorder.audioSessionId) }.getOrNull()
         )
         effects.forEach { runCatching { it.enabled = true } }
+        // Android can keep an AudioRecord running and feed it zeros while access is
+        // blocked. Closing it prevents capture from resuming when access returns.
+        val session = recorder.audioSessionId
+        val monitor = object : AudioManager.AudioRecordingCallback() {
+            override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+                if (activeRecorder !== recorder) return
+                if (configs.any { it.clientAudioSessionId == session && it.isClientSilenced }) {
+                    silence()
+                    onBlocked()
+                }
+            }
+        }
+        fun dispose() {
+            runCatching { recorder.unregisterAudioRecordingCallback(monitor) }
+            effects.forEach { runCatching { it.release() } }
+            runCatching { recorder.stop() }
+            recorder.release()
+        }
         try {
+            recorder.registerAudioRecordingCallback(context.mainExecutor, monitor)
             recorder.startRecording()
             requireSafe(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING, "The microphone is busy or blocked.")
+            if (recorder.activeRecordingConfiguration?.isClientSilenced == true) {
+                throw Problem(MIC_BLOCKED, stage = MIC_ACCESS)
+            }
         } catch (e: Exception) {
-            effects.forEach { it.release() }
-            recorder.release()
             activeRecorder = null
+            dispose()
             throw e
         }
         micJob = scope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) {
@@ -142,9 +167,7 @@ class AudioDevice(private val context: Context) : VoiceDevice {
                     onFrame(frame)
                 }
             } finally {
-                effects.forEach { runCatching { it.release() } }
-                runCatching { recorder.stop() }
-                recorder.release()
+                dispose()
             }
         }
     }

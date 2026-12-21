@@ -8,7 +8,7 @@ Open **Settings → Tools & MCP** for the selected server. You can also reach th
 
 **YOLO mode is off by default.** Every action beyond local display asks for a decision, including calculation, clock access, saved-page search and repeated requests. Read the destination and arguments before tapping **Allow once**. In a call you can also say yes or no when prompted. Unclear speech never grants permission. If there’s no decision before the timeout the request is denied.
 
-Tapping **Deny** lets the model continue with a refusal. If Android pauses the chat or the assistant while the prompt is still unanswered, Nostos interrupts the turn. It discards the pending approval without sending a decision to the model. Returning to the app cannot approve the old request.
+Tapping **Deny** lets the model continue with a refusal. If Android pauses the chat or the assistant while the prompt is still unanswered, Nostos interrupts the turn. The same applies if you choose **Cancel action and type** or Android silences the recorder while it waits for a spoken decision. Nostos discards the pending approval without sending a decision to the model. Returning to the app cannot approve the old request.
 
 Enabling YOLO for a profile approves **every enabled action** in that profile, including public page requests and external tools that can change data. This applies to chat, voice and the assistant shortcut. Tool grants, argument checks, network restrictions and Android permissions still apply. Turn it off in the same menu to restore the prompts.
 

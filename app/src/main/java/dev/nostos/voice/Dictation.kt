@@ -92,7 +92,7 @@ class Dictation(
                 coroutineScope {
                     val capture = this
                     try {
-                        mic.listen(capture) { frame ->
+                        mic.listen(capture, onBlocked = { fail(id, MIC_BLOCKED) }) { frame ->
                             capture.launch(Dispatchers.Main.immediate) {
                                 if (generation != id || stop.isCompleted) return@launch
                                 val volume = Wave.rms(frame)

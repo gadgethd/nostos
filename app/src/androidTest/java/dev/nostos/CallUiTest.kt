@@ -134,12 +134,7 @@ class CallUiTest {
         server.shutdown()
     }
 
-    @Test fun returningFromAndroidPermissionsClearsTheWarningWithoutStartingACall() {
-        ui.runOnIdle { w.saveVoice(owner, turns.copy(handsFree = false)) }
-        button("Voice mode").performClick()
-        button("Start voice call").assertIsDisplayed()
-        ui.runOnIdle { w.voicePermissionDenied() }
-        text("Microphone access is off").assertExists()
+    private fun interceptSettings(label: String): Intent {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val launch = AtomicReference<Intent>()
         val monitor = object : Instrumentation.ActivityMonitor() {
@@ -150,14 +145,24 @@ class CallUiTest {
         }
         instrumentation.addMonitor(monitor)
         try {
-            tap("Android permissions")
+            tap(label)
             val intent = requireNotNull(launch.get())
-            assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intent.action)
-            assertEquals("package:${ui.activity.packageName}", intent.dataString)
             assertTrue(intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+            return intent
         } finally {
             instrumentation.removeMonitor(monitor)
         }
+    }
+
+    @Test fun returningFromAndroidPermissionsClearsTheWarningWithoutStartingACall() {
+        ui.runOnIdle { w.saveVoice(owner, turns.copy(handsFree = false)) }
+        button("Voice mode").performClick()
+        button("Start voice call").assertIsDisplayed()
+        ui.runOnIdle { w.voicePermissionDenied() }
+        text("Microphone access is off").assertExists()
+        val intent = interceptSettings("Android permissions")
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intent.action)
+        assertEquals("package:${ui.activity.packageName}", intent.dataString)
         // The emulator has a real permission grant. Re-read it when returning to the foreground.
         val activity = ui.activityRule.scenario
         activity.moveToState(Lifecycle.State.CREATED)
@@ -168,6 +173,69 @@ class CallUiTest {
         assertFalse(audio.listening || w.voice.active)
         assertEquals(0, audio.opens)
         assertEquals(0, server.requestCount)
+    }
+
+    @Test fun androidSilencingStopsTheCallUntilAnExplicitRetry() {
+        val chat = w.chat!!.id
+        button("Voice mode").performClick()
+        waitFor { audio.listening && w.voice.hasMic }
+        ui.runOnIdle { audio.speak(trailing = 0) }
+        waitFor { w.voice.phase == Phase.Capturing }
+        ui.runOnIdle { audio.block() }
+        waitFor { !audio.listening && !w.voice.active && !w.voice.hasMic }
+        text("Microphone unavailable").assertIsDisplayed()
+        text(MIC_BLOCKED).assertIsDisplayed()
+        assertEquals(Settings.ACTION_PRIVACY_SETTINGS, interceptSettings("Android privacy settings").action)
+        val activity = ui.activityRule.scenario
+        activity.moveToState(Lifecycle.State.CREATED)
+        activity.moveToState(Lifecycle.State.RESUMED)
+        ui.waitForIdle()
+        assertFalse(audio.listening || w.voice.active)
+        assertEquals(1, audio.opens)
+        tap("Retry")
+        waitFor { audio.listening && w.voice.active && w.voice.failure == null }
+        assertEquals(2, audio.opens)
+        assertEquals(chat, w.chat?.id)
+        button("End call").performClick()
+        waitFor { !audio.listening }
+        assertTrue(w.messages.isEmpty())
+        assertTrue(w.recordings.isEmpty())
+        assertEquals(0, server.requestCount)
+        assertNoMicStorage()
+    }
+
+    @Test fun androidSilencingDuringDictationDiscardsThePartialPhrase() {
+        ui.runOnIdle { w.saveVoice(owner, turns.copy(serverDictation = true)) }
+        button("Dictate message").performClick()
+        waitFor { audio.listening }
+        ui.runOnIdle { audio.speak(trailing = 0) }
+        waitFor { w.dictation.label == "Hearing you" }
+        ui.runOnIdle { audio.block(); w.dictation.finish() }
+        waitFor { !w.dictation.active && !audio.listening }
+        text(MIC_BLOCKED).assertIsDisplayed()
+        tap("Done")
+        button("Dictate message").assertIsDisplayed()
+        assertEquals("", w.chat?.draft)
+        assertEquals(0, server.requestCount)
+        assertNoMicStorage()
+    }
+
+    @Test fun androidSilencingCancelsAnUnansweredSpokenDecision() {
+        propose("blocked")
+        button("Voice mode").performClick()
+        askOutLoud()
+        val choice = requireNotNull(w.consent)
+        assertEquals(3, server.requestCount)
+        ui.runOnIdle { audio.block() }
+        waitFor { w.consent == null && !w.voice.active && !audio.listening }
+        text("Microphone unavailable").assertIsDisplayed()
+        text("Allow once").assertDoesNotExist()
+        tap("Dismiss")
+        assertEquals(3, server.requestCount)
+        assertTrue("A blocked recorder cannot answer a proposal", choice.decision.isCancelled)
+        assertFalse(choice.decision.complete(true))
+        assertTrue(w.recordings.isEmpty())
+        assertNoMicStorage()
     }
 
     @Test fun losingOutputAndLeavingTheActivityStopCaptureUntilAnExplicitRestart() {
@@ -735,11 +803,14 @@ class CallUiTest {
         waitFor { w.voice.approval.startsWith("No clear decision") }
         assertFalse(audio.listening)
         assertEquals(3, server.requestCount)
+        val choice = requireNotNull(w.consent)
         tap("Cancel action and type")
         waitFor { !w.voice.active && !w.sending && w.consent == null && w.page == Page.Chat }
         ui.onNodeWithTag("draft").assertIsFocused()
         assertFalse(audio.listening)
         assertEquals(3, server.requestCount)
+        assertTrue("Switching to typing cannot answer a proposal", choice.decision.isCancelled)
+        assertFalse(choice.decision.complete(true))
         assertTrue(w.recordings.isEmpty())
         assertTrue(w.messages.none { it.cards.any { card -> card.stage == "Completed" } })
     }
@@ -763,6 +834,7 @@ class CallUiTest {
         }
         activity.moveToState(Lifecycle.State.RESUMED)
         waitFor { !w.voice.active && !w.sending && w.consent == null }
+        assertTrue("Pausing the activity cannot answer a proposal", choice.decision.isCancelled)
         assertFalse(choice.decision.complete(true))
         assertFalse(audio.listening || w.voice.hasMic)
         assertEquals(4, server.requestCount)
@@ -854,6 +926,7 @@ class CallUiTest {
 internal class ManualAudio : VoiceDevice {
     private var receiver: ((ByteArray) -> Unit)? = null
     private var onLoss: (() -> Unit)? = null
+    private var blocked: (() -> Unit)? = null
     private var routesChanged: ((List<Route>, Int?) -> Unit)? = null
     private val devices = listOf(Route(1, "Speaker"), Route(2, "Headset"))
     val listening get() = receiver != null
@@ -872,11 +945,13 @@ internal class ManualAudio : VoiceDevice {
         routesChanged?.invoke(devices, id)
         return true
     }
-    override fun listen(scope: CoroutineScope, onFrame: (ByteArray) -> Unit) {
+    override fun listen(scope: CoroutineScope, onBlocked: () -> Unit, onFrame: (ByteArray) -> Unit) {
         check(!listening)
         opens++
+        blocked = onBlocked
         receiver = onFrame
     }
+    fun block() = checkNotNull(blocked).invoke()
     fun voicedFrame() = ByteArray(FRAME_SIZE) { index ->
         if (index % 2 == 0) 0 else if (index % 100 > 50) 10 else -10
     }
@@ -886,7 +961,10 @@ internal class ManualAudio : VoiceDevice {
             target(if (frame < 18 && !silence) voicedFrame() else ByteArray(FRAME_SIZE))
         }
     }
-    override fun silence() { receiver = null }
+    override fun silence() {
+        receiver = null
+        blocked = null
+    }
     override fun playback(scope: CoroutineScope, duplex: Boolean, firstFrame: () -> Unit) =
         ManualPlayer(firstFrame).also { currentPlayer = it }
     override fun release() {

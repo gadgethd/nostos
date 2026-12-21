@@ -32,7 +32,11 @@ data class CallFailure(
     val stage: String, val status: Int?, val explanation: String, val service: Service?,
     val speechRetry: SpeechRetry? = null,
 ) {
-    val title get() = if (status == 403) "$stage refused" else "$stage failed"
+    val title get() = when {
+        stage == MIC_ACCESS -> "Microphone unavailable"
+        status == 403 -> "$stage refused"
+        else -> "$stage failed"
+    }
     // A separate status line stays visible while technical details are collapsed.
     val guidance get() = when (status) {
         null -> explanation

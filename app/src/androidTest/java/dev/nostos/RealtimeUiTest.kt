@@ -83,6 +83,28 @@ class RealtimeUiTest {
         waitFor { audio.listening }
     }
 
+    @Test fun androidSilencingDisconnectsRealtimeWithoutCommittingThePartialTurn() {
+        val id = w.chat!!.id
+        begin()
+        ui.runOnIdle { audio.speak(trailing = 0) }
+        // Realtime can already have received samples. Never turn them into a request for a reply.
+        waitFor { peer.receivedFrames && w.voice.phase == Phase.Capturing }
+        ui.runOnIdle { audio.block() }
+        waitFor { peer.disconnected && !audio.listening && !w.voice.active }
+        text("Microphone unavailable").assertIsDisplayed()
+        tap("Technical details")
+        text("Microphone access").assertExists()
+        assertNull(w.voice.failure?.service)
+        tap("Dismiss")
+        assertFalse(peer.committed || peer.requestedReply)
+        assertTrue(peer.items.isEmpty())
+        assertTrue(w.messages.isEmpty())
+        assertTrue(w.recordings.isEmpty())
+        assertEquals(id, w.chat?.id)
+        assertEquals(0, chat.requestCount)
+        assertEquals(1, socket.requestCount)
+    }
+
     @Test fun realtimePanelRearmsAndOnlyTheLastUserSelectionJoinsTheNextSpokenTurn() {
         begin()
         turn()
@@ -257,12 +279,18 @@ class RealtimeUiTest {
 /** Intentionally omits one microphone transcript. All audio is synthetic, 24 kHz PCM16. */
 private class PanelPeer : WebSocketListener() {
     @Volatile var replacePanel = false
+    @Volatile var receivedFrames = false
+    @Volatile var committed = false
+    @Volatile var requestedReply = false
+    @Volatile var disconnected = false
     val items = CopyOnWriteArrayList<JSONObject>()
     private var turn = 0
     private var number = 0
     override fun onOpen(webSocket: WebSocket, response: Response) {
         webSocket.send("""{"type":"session.created"}""")
     }
+    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { disconnected = true }
+    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { disconnected = true }
     override fun onMessage(webSocket: WebSocket, text: String) {
         val event = JSONObject(text)
         fun emit(type: String, vararg fields: Pair<String, Any?>) {
@@ -270,7 +298,9 @@ private class PanelPeer : WebSocketListener() {
         }
         when (event.str("type")) {
             "session.update" -> emit("session.updated", "session" to event.getJSONObject("session"))
+            "input_audio_buffer.append" -> receivedFrames = true
             "input_audio_buffer.commit" -> {
+                committed = true
                 turn++
                 emit("input_audio_buffer.committed", "item_id" to "spoken-$turn")
                 if (turn != 2) emit("conversation.item.input_audio_transcription.completed",
@@ -278,6 +308,7 @@ private class PanelPeer : WebSocketListener() {
             }
             "conversation.item.create" -> items.add(event.getJSONObject("item"))
             "response.create" -> {
+                requestedReply = true
                 val id = "reply-${++number}"
                 val output = JSONArray()
                 emit("response.created", "response" to obj("id" to id))

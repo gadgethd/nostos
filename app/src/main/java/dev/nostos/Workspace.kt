@@ -667,7 +667,8 @@ class Workspace(
                 val call = session?.takeIf { voice.active }
                 if (call != null) call.ask(request, choice.decision) else choice.decision.await()
             } finally {
-                choice.decision.complete(false)
+                // A call can end while waiting for an answer, even without an activity pause.
+                choice.decision.cancel()
                 if (consent === choice) consent = null
             }
         }

@@ -1,5 +1,7 @@
 package dev.nostos.ui
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -12,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -231,7 +234,7 @@ internal fun CallFailureSheet(w: Workspace, retry: () -> Unit, settings: () -> U
                     else -> "HTTP · ${issue.service.label}"
                 }
                 Line(title = issue.stage, detail = listOfNotNull(protocol,
-                    "No HTTP status reported".takeIf { issue.status == null },
+                    "No HTTP status reported".takeIf { issue.status == null && issue.stage != MIC_ACCESS },
                     if (w.voice.handsFree) "Hands-free" else "Push to talk").joinToString("\n"))
             }
         }
@@ -244,7 +247,14 @@ internal fun CallFailureSheet(w: Workspace, retry: () -> Unit, settings: () -> U
                 retry()
             }
         }
-        Secondary("Check settings") { settings() }
+        if (issue.stage == MIC_ACCESS) {
+            val context = LocalContext.current
+            Secondary("Android privacy settings") {
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_PRIVACY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.onFailure { w.notify("Check microphone access in Android Quick Settings.") }
+            }
+        } else Secondary("Check settings") { settings() }
         TextButton(w::dismissFailure, Modifier.align(Alignment.CenterHorizontally)) { Text("Dismiss") }
     }
 }

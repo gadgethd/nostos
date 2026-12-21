@@ -194,7 +194,9 @@ class VoiceSession(
         if (state.hasMic == on) return
         val generation = ++micGeneration
         if (on) {
-            device.listen(scope) { bytes ->
+            device.listen(scope, onBlocked = {
+                if (generation == micGeneration) disconnect(Problem(MIC_BLOCKED, stage = MIC_ACCESS))
+            }) { bytes ->
                 // Measure against the playback head at capture time, on the recorder's IO
                 // worker. A busy UI can consume these frames several hundred ms later.
                 val level = Wave.rms(bytes)
