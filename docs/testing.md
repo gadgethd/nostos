@@ -42,7 +42,7 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 
 ## Continuous integration
 
-The [Android workflow](../.github/workflows/android.yml) checks the pinned wrapper, Python tests, JVM tests, lint and both app variants. A separate job starts an API 34 emulator and an isolated loopback fixture. It exercises the APK through Android’s accessibility tree, launches the system assistant twice from Home and checks audio capture and dismissal before running instrumentation. Only the disposable CI emulator changes the assistant role automatically. The job restores its original role and revokes the microphone grant before the instrumentation suite. A missing report or skipped Android test fails the job. Publishing a tagged build depends on both jobs. This workflow uses no private inference gateway, speech provider or signing credentials.
+The [Android workflow](../.github/workflows/android.yml) checks the pinned wrapper, Python tests, JVM tests, lint and both app variants. Once those checks pass, the device job can reuse the [Gradle dependency cache](https://github.com/actions/setup-java#caching-packages-dependencies). It builds the debug APK from the same commit on its own runner, then starts an API 34 emulator and an isolated loopback fixture. It exercises the APK through Android’s accessibility tree, launches the system assistant twice from Home and checks audio capture and dismissal before running instrumentation. Only the disposable CI emulator changes the assistant role automatically. The job restores its original role and revokes the microphone grant before the instrumentation suite. A missing report or skipped Android test fails the job. Publishing a tagged build depends on both jobs. This workflow uses no private inference gateway, speech provider or signing credentials.
 
 ## Clean installation
 
@@ -70,7 +70,7 @@ python3 tools/verify_apk.py "$VERSION"
 python3 tools/device_smoke.py "dist/Nostos-$VERSION.apk"
 ```
 
-This installs the APK, verifies a rejected HTTP profile, approves that exact destination and chooses chat, transcription and speech settings from a single server. It checks a streamed reply and usage, approves the calculator, opens an assistant panel and verifies draft isolation. It removes its port mapping, force-stops the app, relaunches offline, reopens the saved conversation and verifies cached Realtime and speech choices. It refuses to overwrite an installation or operate on a physical device. The test app and its synthetic history remain available for inspection.
+This installs the APK, confirms that both manual entry and discovery refuse an untrusted HTTP address without contacting the server, approves that exact destination and chooses chat, transcription and speech settings from a single server. It checks a streamed reply and usage, approves the calculator, opens an assistant panel and verifies draft isolation. It removes its port mapping, force-stops the app, relaunches offline, reopens the saved conversation and verifies cached Realtime and speech choices. It refuses to overwrite an installation or operate on a physical device. The test app and its synthetic history remain available for inspection.
 
 ## Interactive checks
 

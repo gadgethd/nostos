@@ -31,6 +31,7 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_RELEASE }}
+          cache: gradle
       - name: Install Android build packages
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' "build-tools;$TOOLS"
@@ -49,6 +50,9 @@ jobs:
 
   device:
     name: First install and Android UI tests (API 34)
+    # Let checks finish saving the Gradle cache before
+    # provisioning the emulator. No APK or signing key is passed between jobs.
+    needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -62,6 +66,7 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_RELEASE }}
+          cache: gradle
       - name: Prepare disposable emulator and isolated loopback peer
         run: |
           sudo chgrp "$(id -gn)" /dev/kvm
