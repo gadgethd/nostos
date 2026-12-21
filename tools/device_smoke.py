@@ -55,7 +55,26 @@ def dump():
     return result
 
 
-def point(label, *, contains=False, scroll=False, timeout=15):
+def scroll_form(items, *, to_start=False):
+    # The root window extends behind Gboard. Swiping from there can type a
+    # word into the focused address field. Use the current list viewport.
+    views = []
+    for item, _ in items:
+        if (item.get("package") != PACKAGE or item.get("scrollable") != "true"
+                or item.get("class") in {"android.widget.EditText", "android.widget.HorizontalScrollView"}):
+            continue
+        left, top, right, bottom = map(int, re.findall(r"-?\d+", item.get("bounds")))
+        views.append((bottom - top, left, top, right))
+    if not views:
+        return
+    height, left, top, right = max(views)
+    x = (left + right) // 2
+    a, b = (0.22, 0.80) if to_start else (0.80, 0.30)
+    shell("input", "swipe", x, top + int(height * a), x, top + int(height * b), 370)
+    time.sleep(.6)
+
+
+def point(label, *, contains=False, scroll=False, timeout=30):
     until = time.monotonic() + timeout
     while time.monotonic() < until:
         items = dump()
@@ -66,10 +85,10 @@ def point(label, *, contains=False, scroll=False, timeout=15):
                 value = item.get(name, "")
                 if value == label or (contains and label in value):
                     return center
-        if scroll and items:
-            width, height = items[0][1]
-            shell("input", "swipe", width, int(height * 1.6), width, int(height * .66), 450)
-            time.sleep(.6)
+        if scroll:
+            scroll_form(items)
+        if not items:
+            time.sleep(.25)
     raise RuntimeError(f"Expected test control unavailable ({label})")
 
 
@@ -86,8 +105,8 @@ def enter(label, value):
     for offset in range(0, len(value), 6):
         shell("input", "text", value[offset:offset + 6].replace(" ", "%s"))
     point(value)
-    # The hardware keyboard's navigation strip can also report mInputShown.
-    # BACK would leave the form. Subsequent actions locate their own targets.
+    # Keep focus. Even a visible IME can move between a window check and BACK.
+    # A fresh accessibility dump supplies the usable bounds for the next action.
 
 
 def launch():
@@ -151,7 +170,8 @@ def main(apk, debug=False, port=PORT):
     adb("reverse", "--no-rebind", address, f"tcp:{port}")
     try:
         launch()
-        enter("Server address", f"http://{LOOPBACK}:{PORT}/demo/v1/")
+        server = f"http://{LOOPBACK}:{PORT}/demo/v1/"
+        enter("Server address", server)
         # Exercise both paths by touch. Clear the first warning before testing the second.
         for action in ("Enter models manually", "Find models"):
             hit(action, scroll=True)
@@ -160,9 +180,8 @@ def main(apk, debug=False, port=PORT):
                 raise RuntimeError("Unexpected traffic before granting LAN trust.")
             # Return to the top of the form before enabling the exact test address.
             for _ in range(2):
-                width, height = dump()[0][1]
-                shell("input", "swipe", width, int(height * .55), width, int(height * 1.65), 300)
-            time.sleep(.7)
+                scroll_form(dump(), to_start=True)
+            point(server)
             hit("Trust unencrypted LAN", scroll=True)
             if action == "Enter models manually":
                 point("Model list · GET", contains=True)
@@ -252,8 +271,7 @@ def main(apk, debug=False, port=PORT):
     shell("input", "keyevent", "BACK")
     hit("Done", scroll=True)
     for _ in range(2):
-        width, height = dump()[0][1]
-        shell("input", "swipe", width, int(height * .55), width, int(height * 1.65), 300)
+        scroll_form(dump(), to_start=True)
     hit("Turn-based")
     point("Sonata", contains=True, scroll=True)
     point("Cove", contains=True, scroll=True)

@@ -10,7 +10,7 @@ import device_smoke as runner
 def tree(bounds):
     return f"""<?xml version="1.0"?>
     <hierarchy>
-      <node package="dev.nostos" bounds="[0,0][1000,2200]">
+      <node package="dev.nostos" bounds="[0,0][1000,2200]" scrollable="true">
         <node package="dev.nostos" text="Search pages" bounds="{bounds}" />
       </node>
     </hierarchy>""".encode()
@@ -30,6 +30,22 @@ class DeviceSmokeTest(unittest.TestCase):
             self.assertTrue(all(len(batch) <= 6 for batch in batches))
             self.assertEqual("".join(batches), value)
             point.assert_called_once_with(value)
+
+    def test_swipes_stay_inside_the_form_even_when_the_keyboard_covers_the_bottom(self):
+        items = [({"package": "dev.nostos", "bounds": "[0,0][864,1872]"}, (432, 936)),
+                 ({"package": "other", "scrollable": "true", "bounds": "[0,0][864,1872]"}, (432, 936)),
+                 ({"package": "dev.nostos", "scrollable": "true", "class": "android.widget.EditText",
+                   "bounds": "[0,60][800,1500]"}, (400, 780))]
+        with patch.object(runner, "shell") as shell, patch.object(runner.time, "sleep"):
+            runner.scroll_form(items)
+            shell.assert_not_called()
+            items.append(({"package": "dev.nostos", "scrollable": "true", "bounds": "[0,234][864,1205]"}, (432, 719)))
+            for back in (False, True):
+                runner.scroll_form(items, to_start=back)
+                _, _, x1, y1, x2, y2, _ = shell.call_args.args
+                self.assertEqual((x1, x2), (432, 432))
+                self.assertTrue(234 < min(y1, y2) < max(y1, y2) < 1205)
+                self.assertEqual(y1 < y2, back)
 
     def test_refuses_invalid_input_before_interacting_with_the_device(self):
         with patch.object(runner, "adb") as adb, self.assertRaises(ValueError):
