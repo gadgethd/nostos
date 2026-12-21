@@ -46,7 +46,7 @@ class ServiceSetupTest {
                 tap("Use root paths")
                 tap("Done")
                 field("API key (optional)").performTextReplacement("fixture-only")
-                tap("Find models")
+                ui.activateAfterEdit("Find models")
                 assertEquals(0, server.requestCount)
                 tap("Trust unencrypted LAN")
                 text("Model list · GET $root/models").assertExists()
@@ -95,7 +95,7 @@ class ServiceSetupTest {
                     }
                 }
                 field("Server address").performTextReplacement(server.base())
-                tap("Find models")
+                ui.activateAfterEdit("Find models")
                 val trustWarning = ui.onNodeWithText("Trusted LAN is off", substring = true)
                 trustWarning.assertExists()
                 assertEquals(0, server.requestCount)
@@ -103,7 +103,7 @@ class ServiceSetupTest {
                 trustWarning.assertDoesNotExist()
                 field("Server address").performTextReplacement(server.base().substringAfter("://"))
                 assertFalse(w.editor().profile.trusted)
-                tap("Trust unencrypted LAN")
+                ui.activateAfterEdit("Trust unencrypted LAN")
                 assertEquals(0, server.requestCount)
                 tap("Find models")
                 await("6 models found")
@@ -207,7 +207,7 @@ class ServiceSetupTest {
                     }
                 }
                 field("Server address").performTextReplacement("$root/")
-                tap("Trust unencrypted LAN")
+                ui.activateAfterEdit("Trust unencrypted LAN")
                 text("Model list · GET $root/v1/models").assertExists()
                 tap("Advanced")
                 tap("Legacy gateway catalogs")

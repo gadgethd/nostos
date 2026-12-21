@@ -1,7 +1,5 @@
 package dev.nostos
 
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -23,32 +21,12 @@ class FirstRunTest {
     private fun waitFor(test: () -> Boolean) = ui.waitUntil(timeoutMillis = 15_000, condition = test)
     private fun field(label: String) = ui.onNode(hasSetTextAction() and hasText(label))
     private fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
-    // Trust reveals the resolved route, matching a model inserts details, and Android
-    // may still be resizing the window for the keyboard after Compose becomes idle.
-    // Only scroll again if needed. Never repeat the action or the network request.
-    private fun activateAfterEdit(label: String) {
-        val button = ui.onNode(hasText(label) and hasClickAction()).performScrollTo()
-        var previous: Rect? = null
-        waitFor {
-            if (!button.isDisplayed()) {
-                previous = null
-                button.performScrollTo()
-                false
-            } else {
-                val bounds = button.fetchSemanticsNode().boundsInRoot
-                val settled = !bounds.isEmpty && bounds == previous
-                previous = bounds
-                settled
-            }
-        }
-        button.assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
-    }
 
     @Before fun start() {
         waitFor { w.ready && w.page == Page.Welcome }
         field("Server address").performTextReplacement(server.base())
         field("Server address").assertTextContains(server.base())
-        activateAfterEdit("Trust unencrypted LAN")
+        ui.activateAfterEdit("Trust unencrypted LAN")
         ui.onNode(hasText("Trust unencrypted LAN") and isToggleable()).assertIsOn()
         ui.onNodeWithText("Model list · GET", substring = true).assertExists()
         assertEquals(0, server.requestCount)
@@ -64,10 +42,10 @@ class FirstRunTest {
         if (w.editor().profile.catalog.any { it.id == model }) {
             ui.onNodeWithText("Model details").performScrollTo().assertIsDisplayed()
         }
-        activateAfterEdit("Done")
+        ui.activateAfterEdit("Done")
         waitFor { w.editor().screen == FormPage.Review }
         assertEquals(model, w.editor().profile.model)
-        activateAfterEdit("Continue")
+        ui.activateAfterEdit("Continue")
         waitFor { w.page == Page.Assistant && w.setupOffer && !w.pendingEditor }
         ui.onNodeWithText("Skip").performClick()
         waitFor { w.page == Page.Chat && w.chat?.model == model }
@@ -86,7 +64,7 @@ class FirstRunTest {
     @Test fun namesOnlyAreLabelledAndChatCanStartWithoutTestingOrSpeech() {
         server.enqueue(MockResponse().setHeader("Content-Type", "application/json")
             .setBody("""{"data":[{"id":"Orion"},{"id":"North"}]}"""))
-        activateAfterEdit("Find models")
+        ui.activateAfterEdit("Find models")
         waitFor { w.editor().screen == FormPage.Review }
         val note = ui.onAllNodesWithText("Your server lists names only. Model roles are unknown.")
         waitFor { note.fetchSemanticsNodes().isNotEmpty() }
@@ -97,7 +75,7 @@ class FirstRunTest {
     }
 
     @Test fun manualSetupAndVisitingVoiceSettingsMakeNoRequests() {
-        activateAfterEdit("Enter models manually")
+        ui.activateAfterEdit("Enter models manually")
         ui.onNodeWithText("Choose your models").assertExists()
         finishChatOnly("Manual")
         assertEquals(0, server.requestCount)
@@ -110,7 +88,7 @@ class FirstRunTest {
             other.enqueue(catalog())
             server.enqueue(catalog())
             field("API key (optional)").performTextReplacement("main-example")
-            activateAfterEdit("Enter models manually")
+            ui.activateAfterEdit("Enter models manually")
             tap("Advanced routes")
             tap("Model discovery")
             val alternate = "${other.base()}/index"

@@ -2,7 +2,6 @@ package dev.nostos
 
 import android.content.Intent
 import java.util.concurrent.TimeUnit
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.test.core.app.ActivityScenario
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -52,19 +51,18 @@ class ConversationTest {
             // Confirm the edited form and activate the visible action through its accessibility node.
             ui.onNodeWithTag("server-address").assertTextContains(address)
             ui.onNode(hasText("Trust unencrypted LAN") and isToggleable()).assertIsOff()
-            ui.onNode(hasText("Enter models manually") and hasClickAction())
-                .performScrollTo().assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            ui.activateAfterEdit("Enter models manually")
             ui.onNodeWithText("Trusted LAN is off", substring = true).performScrollTo().assertIsDisplayed()
             assertEquals(0, server.requestCount)
-            text("Trust unencrypted LAN").performScrollTo().performClick()
+            ui.activateAfterEdit("Trust unencrypted LAN")
             text("Advanced").performScrollTo().performClick()
             set("Server name", "Studio")
-            text("Done").performScrollTo().performClick()
-            text("Enter models manually").performScrollTo().performClick()
+            ui.activateAfterEdit("Done")
+            ui.activateAfterEdit("Enter models manually")
             text("Chat").performScrollTo().performClick()
             set("Chat model", "Orion")
-            text("Done").performScrollTo().performClick()
-            text("Continue").performScrollTo().performClick()
+            ui.activateAfterEdit("Done")
+            ui.activateAfterEdit("Continue")
             await(hasText("Skip"))
             text("Skip").performClick()
             assertEquals(0, server.requestCount)
