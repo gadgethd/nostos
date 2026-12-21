@@ -24,6 +24,8 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
         db.setForeignKeyConstraintsEnabled(true)
         // A rawQuery can configure only a WAL reader, leaving the writer unchanged.
         db.execPerConnectionSQL("PRAGMA secure_delete=ON", null)
+        // A finished turn and its recording index must survive power loss before a checkpoint.
+        db.execPerConnectionSQL("PRAGMA synchronous=FULL", null)
     }
 
     override fun onCreate(db: SQLiteDatabase) {

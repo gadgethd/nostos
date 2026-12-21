@@ -46,6 +46,26 @@ class RecordingRecoveryTest {
         db.audio.recover(1_048_576)
     }
 
+    @Test fun writerSyncsEachCommitBeforeAndAfterReopeningTheArchive() {
+        fun verifyWriter() {
+            val sql = db.writableDatabase
+            assertTrue(sql.isWriteAheadLoggingEnabled)
+            sql.transaction {
+                rawQuery("PRAGMA synchronous", null).use { rows ->
+                    assertTrue(rows.moveToFirst())
+                    assertEquals(2, rows.getInt(0)) // FULL, including commits between WAL checkpoints.
+                }
+            }
+        }
+        verifyWriter()
+        db.create(chat, listOf(input, replies.first()))
+        assertTrue(store(replies.first()))
+        reopen()
+        verifyWriter()
+        assertEquals(listOf(input, replies.first()), db.messages(chat.id))
+        assertArrayEquals(samples, db.audio.read(db.audio.entries().single()))
+    }
+
     @Test fun trimIsOldestFirstAndDeletingOneChatKeepsTheOtherRecording() {
         val other = chat.copy(id = uid(), title = "Another call")
         db.create(chat, listOf(input, replies[0], replies[2]))
