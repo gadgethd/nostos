@@ -57,7 +57,15 @@ class ServiceSetupTest {
                         }
                     }
                 }
+                field("Server address").performTextReplacement(server.base())
+                tap("Find models")
+                val trustWarning = ui.onNodeWithText("Trusted LAN is off", substring = true)
+                trustWarning.assertExists()
+                assertEquals(0, server.requestCount)
+                tap("Trust unencrypted LAN")
+                trustWarning.assertDoesNotExist()
                 field("Server address").performTextReplacement(server.base().substringAfter("://"))
+                assertFalse(w.editor().profile.trusted)
                 tap("Trust unencrypted LAN")
                 assertEquals(0, server.requestCount)
                 tap("Find models")
@@ -91,9 +99,12 @@ class ServiceSetupTest {
                 option("Lark").performClick()
                 tap("Done")
                 tap("Continue")
-                ui.waitUntil(10_000) { w.profiles.isNotEmpty() }
+                // The server is saved just before the first conversation and assistant offer are set up.
+                ui.waitUntil(10_000) { w.profiles.isNotEmpty() && !w.pendingEditor }
                 val profile = w.profiles.single()
                 assertEquals(server.base(), profile.base)
+                assertEquals(Page.Assistant, w.page)
+                assertTrue(w.setupOffer)
                 assertEquals("Orion", w.chat?.model)
                 assertEquals(6, profile.catalog.size)
                 assertTrue(profile.directory.checked)
@@ -194,7 +205,7 @@ class ServiceSetupTest {
                 text("Enter manually").performClick()
                 tap("Done")
                 tap("Continue")
-                ui.waitUntil(10_000) { w.profiles.isNotEmpty() }
+                ui.waitUntil(10_000) { w.profiles.isNotEmpty() && !w.pendingEditor }
                 val saved = db.profiles().single()
                 assertEquals("Dove",saved.settings.voice.ttsModel)
                 assertEquals("",saved.settings.voice.ttsVoice)

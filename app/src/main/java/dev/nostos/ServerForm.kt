@@ -61,6 +61,7 @@ class ServerForm(val original: Profile?, firstRole: Service?, name: String, spli
         clearKey = remove
         keys = keys.without(null)
         profile = profile.clearObservations().copy(catalog = emptyList(), directory = Directory())
+        error = ""
         discovery = ""
     }
 
