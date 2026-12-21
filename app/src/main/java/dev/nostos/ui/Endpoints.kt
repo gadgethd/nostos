@@ -11,7 +11,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
@@ -155,7 +154,7 @@ fun EndpointEditor(w: Workspace) {
         FormPage.Tests -> "Test services"
     }
     val intro = remember { welcome && !w.introPlayed }
-    val short = LocalConfiguration.current.screenHeightDp < 450
+    val short = shortWindow()
     if (intro) SideEffect { w.introPlayed = true }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (welcome && f.screen == FormPage.Connect) {

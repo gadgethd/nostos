@@ -19,7 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
@@ -48,9 +49,15 @@ fun Glyph(icon: ImageVector, label: String, enabled: Boolean = true, tint: Color
     }
 }
 
+@Composable
+internal fun shortWindow(): Boolean {
+    val height = LocalWindowInfo.current.containerSize.height
+    return with(LocalDensity.current) { height.toDp() < 450.dp }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun editingInShortWindow() = LocalConfiguration.current.screenHeightDp < 450 && WindowInsets.isImeVisible
+internal fun editingInShortWindow() = shortWindow() && WindowInsets.isImeVisible
 
 @Composable
 fun Top(title: String, back: () -> Unit, extra: @Composable RowScope.() -> Unit = {}) {
@@ -232,7 +239,7 @@ fun Sheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SheetHandle() {
-    if (LocalConfiguration.current.screenHeightDp < 450) Spacer(Modifier.height(8.dp))
+    if (shortWindow()) Spacer(Modifier.height(8.dp))
     else BottomSheetDefaults.DragHandle()
 }
 

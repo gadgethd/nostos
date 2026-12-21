@@ -11,10 +11,11 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role as SemanticRole
 import androidx.compose.ui.text.style.*
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.*
 import dev.nostos.*
 import dev.nostos.core.Message
 import dev.nostos.core.Role
@@ -44,6 +45,20 @@ internal fun Captions(latest: Exchange, captions: Boolean, compact: Boolean = fa
         } else Markdown(text, Modifier.fillMaxWidth())
     }
     latest.answer?.note?.takeIf(String::isNotBlank)?.let { Caption(it) }
+}
+
+// Read the animated values during layout. Moving Beacon between the centre
+// and the header should not recompose the whole conversation on every frame.
+private fun Modifier.beaconSize(diameter: () -> Dp) = layout { child, bounds ->
+    val edge = diameter().roundToPx()
+    val content = child.measure(bounds.constrain(Constraints.fixed(edge, edge)))
+    layout(content.width, content.height) { content.place(0, 0) }
+}
+
+private fun Modifier.belowBeacon(inset: () -> Dp) = layout { child, bounds ->
+    val top = inset().roundToPx().coerceIn(0, bounds.maxHeight)
+    val content = child.measure(bounds.offset(vertical = -top))
+    layout(content.width, top + content.height) { content.place(0, top) }
 }
 
 @Composable
@@ -101,9 +116,10 @@ fun VoiceScreen(w: Workspace) {
                         }
                     }
                 }
-                Row(Modifier.align(Alignment.TopCenter).offset(y = top), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.align(Alignment.TopCenter).offset { IntOffset(0, top.roundToPx()) },
+                    verticalAlignment = Alignment.CenterVertically) {
                     // Keep the press target in the same composition when the layout changes.
-                    CallBeacon(w, Modifier.size(diameter), start, setup)
+                    CallBeacon(w, Modifier.beaconSize { diameter }, start, setup)
                     if (beside) Column(Modifier.width(statusWidth).padding(start = 6.dp)) {
                         CallStatus(w, small = true)
                         if (headerHint.isNotEmpty()) Text(headerHint, style = fonts.bodySmall, color = colors.onSurfaceVariant)
@@ -114,9 +130,10 @@ fun VoiceScreen(w: Workspace) {
                 val statusHeight = with(LocalDensity.current) {
                     fonts.titleSmall.lineHeight.toDp() + if (headerHint.isEmpty()) 0.dp else fonts.bodySmall.lineHeight.toDp()
                 }
-                val gap = if (beside) maxOf(diameter, statusHeight) + 4.dp else diameter
-                Column(Modifier.padding(top = top + gap, start = 16.dp, end = 16.dp)
-                    .fillMaxWidth().verticalScroll(scroll).padding(bottom = 22.dp),
+                Column(Modifier.belowBeacon {
+                    val gap = if (beside) maxOf(diameter, statusHeight) + 4.dp else diameter
+                    top + gap
+                }.padding(horizontal = 16.dp).fillMaxWidth().verticalScroll(scroll).padding(bottom = 22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (!beside) CallStatus(w, small = header)
                     if (missing) {

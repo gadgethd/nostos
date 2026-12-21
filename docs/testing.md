@@ -37,7 +37,7 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 | [Beacon during playback](../app/src/test/java/dev/nostos/PlaybackEnergyTest.kt) | Signal level across network packet sizes, pauses between segments and resumption at the playback head |
 | [Audio size calculation](../app/src/test/java/dev/nostos/AudioBudgetTest.kt) | Boundary values, tied timestamps and archives larger than 2 GiB |
 | [Beacon rendering](../app/src/androidTest/java/dev/nostos/BeaconTest.kt) | Android pixel checks for the amber core and strands at two sizes, stable output at different audio levels with motion off, and visible changes between listening and thinking |
-| [Short windows](../app/src/androidTest/java/dev/nostos/CompactLayoutTest.kt) | Landscape panels at 160% text, unclipped choices, scrolling to the last option and hiding message fragments while the keyboard leaves less than a full line |
+| [Adaptive layouts](../app/src/androidTest/java/dev/nostos/CompactLayoutTest.kt) | Resizing without rotating, the Beacon touch target during panel expansion, landscape choices at 160% text, scrolling to the last option, readable token counts and hiding clipped messages above the keyboard |
 | [Shorter speech requests](../app/src/test/java/dev/nostos/SpeechPartsTest.kt) | Explicit permission, changes of server or voice, ordered audio, cancellation, format changes, server errors and request limits. [Voice controls](../app/src/androidTest/java/dev/nostos/CallUiTest.kt) also covers opting in from Settings, saving a single recording, one-time playback after a failure, stopping between parts and a refused section. |
 | [Voice buffers](../app/src/test/java/dev/nostos/VoiceBufferTest.kt) | Oversized speech, truncated headers, stalled WebSocket cancellation, binary handshake rejection and bounded queues |
 | [First run](../app/src/androidTest/java/dev/nostos/FirstRunTest.kt) | Names-only discovery, offline manual entry, chat without voice, skipping the assistant offer, testing and restoring a custom path and key |
@@ -61,6 +61,8 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 | [Android](../app/src/androidTest/java/dev/nostos) | Keystore isolation, migrations, pending message recovery, picker access, image sanitization, local-only navigation, HTTP policy, offline search, branching, separate voice service, persistence of pre-warm settings and assistant isolation |
 
 ## Continuous integration
+
+The [lint configuration](../app/lint.xml) treats two layout regressions as errors. Use the current window size for compact controls and read animated offsets in the placement lambda so the entire screen can stay composed.
 
 The [Android workflow](../.github/workflows/android.yml) checks the pinned wrapper, Python tests, JVM tests, lint and both app variants. Three independent jobs then test Android 12, 14 and 17 (API 31, 34 and 37). Each builds the debug APK from the same commit, verifies the newly created emulator’s target before boot and checks Android’s reported API level afterwards. The Android 17 job corrects the older tools’ target spelling for the 37.0 image. All three report results even if one fails.
 

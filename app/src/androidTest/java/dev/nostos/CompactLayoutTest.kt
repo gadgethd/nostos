@@ -3,16 +3,22 @@ package dev.nostos
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.nostos.core.*
 import dev.nostos.ui.MessageView
 import dev.nostos.ui.NostosTheme
+import dev.nostos.ui.SheetHandle
 import dev.nostos.ui.Thread as ConversationThread
 import dev.nostos.ui.VoiceScreen
 import org.junit.Assert.*
@@ -54,6 +60,50 @@ class CompactLayoutTest {
         assertTrue("$label cropped by call controls", choice.boundsInRoot.height >= choice.size.height - 1f)
         assertTrue(choice.boundsInRoot.bottom <= footer.boundsInRoot.top)
         assertFalse("$label overlaps the hint", choice.boundsInRoot.overlaps(hint.boundsInRoot))
+    }
+
+    @Test fun sheetHandleFollowsTheAppWindowWhenOnlyItsHeightChanges() {
+        val height = mutableStateOf(460.dp)
+        ui.setContent {
+            val density = LocalDensity.current
+            val window = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = with(density) {
+                    IntSize(360.dp.roundToPx(), height.value.roundToPx())
+                }
+            }
+            CompositionLocalProvider(LocalWindowInfo provides window) {
+                NostosTheme(w.prefs) { Box(Modifier.testTag("handle")) { SheetHandle() } }
+            }
+        }
+        fun handleHeight() = ui.onNodeWithTag("handle").fetchSemanticsNode().size.height
+        val full = handleHeight()
+        ui.runOnIdle { height.value = 440.dp }
+        val compact = handleHeight()
+        assertTrue("The short window still reserves a full drag handle", compact in 1 until full)
+        ui.runOnIdle { height.value = 460.dp }
+        assertEquals(full, handleHeight())
+    }
+
+    @Test fun expandingThePanelMovesTheBeaconTargetAndRestoresItOnShrink() {
+        ui.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(380.dp, 740.dp))) {
+                NostosTheme(w.prefs) { VoiceScreen(w) }
+            }
+        }
+        fun beacon() = ui.onNodeWithContentDescription("Start voice call").assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val original = beacon()
+        ui.onNodeWithContentDescription("Expand panel").performClick()
+        val header = beacon()
+        assertTrue(header.top < original.top && header.width < original.width)
+        assertEquals(original.center.x, header.center.x, 1f)
+        val choice = ui.onNode(hasText("Hill") and isSelectable()).assertIsDisplayed()
+        assertFalse(header.overlaps(choice.fetchSemanticsNode().boundsInRoot))
+        choice.performClick()
+        ui.onNodeWithContentDescription("Shrink panel").performClick()
+        assertEquals(original, beacon())
+        choice.assertIsSelected()
     }
 
     @Test fun thePanelKeepsFullTouchTargetsClearOfTheCallControls() {

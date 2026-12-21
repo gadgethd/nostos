@@ -26,7 +26,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -78,7 +77,7 @@ fun AssistantSetup(w: Workspace) {
         if (offer) TextButton(w::back) { Text("Skip") }
     }) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (LocalConfiguration.current.screenHeightDp >= 450) Beacon(Modifier.size(154.dp), arrive = true)
+            if (!shortWindow()) Beacon(Modifier.size(154.dp), arrive = true)
             Text(if (chosen) "Nostos is your assistant" else "One gesture away", style = fonts.headlineMedium,
                 textAlign = TextAlign.Center)
             Spacer(Modifier.height(10.dp))

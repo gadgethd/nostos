@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Size the compact layouts from the app window and read animated offsets during placement. -->
+    <issue id="ConfigurationScreenWidthHeight" severity="error" />
+    <issue id="UseOfNonLambdaOffsetOverload" severity="error" />
+</lint>
