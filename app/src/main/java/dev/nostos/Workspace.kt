@@ -107,7 +107,8 @@ class Workspace(
     var inAssistant by mutableStateOf(false)
         private set
     private var session: VoiceSession? = null
-    private var listenOnEntry = false
+    private var listenOnEntry by mutableStateOf(false)
+    val voiceEntryPending get() = listenOnEntry
     private var answerJob: Job? = null
     private var activeMessage: String? = null
     private var searchJob: Job? = null

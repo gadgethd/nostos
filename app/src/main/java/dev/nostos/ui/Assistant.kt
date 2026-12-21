@@ -8,6 +8,9 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -24,12 +27,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.nostos.*
+import kotlinx.coroutines.flow.first
 
 @Composable
 fun AssistantSetup(w: Workspace) {
@@ -106,12 +115,34 @@ fun AssistantSetup(w: Workspace) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Unit) {
+fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Unit, opening: Boolean = false) {
     var controls by remember { mutableStateOf(false) }
     val start = rememberStartCall(w)
-    val interactive = w.inAssistant && w.chat != null && w.startupError.isEmpty()
+    val interactive = !opening && w.inAssistant && w.chat != null && w.startupError.isEmpty()
     val s = w.voice
+    // Two independent clocks: the dock arrives once, then the copper centre opens when
+    // the shortcut is ready. The microphone and network never wait on the animation.
+    val moving = motionAllowed()
+    val entrance = remember { Animatable(if (moving) 0f else 1f) }
+    val bloom = remember { Animatable(if (moving) 0f else 1f) }
+    val waiting = opening || interactive && (w.voiceEntryPending ||
+        s.phase == dev.nostos.voice.Phase.Connecting ||
+        s.phase == dev.nostos.voice.Phase.Listening && !s.hasMic)
+    var revealed by remember { mutableStateOf(false) }
+    LaunchedEffect(moving) {
+        if (moving) entrance.animateTo(1f, tween(205, easing = LinearOutSlowInEasing))
+        else entrance.snapTo(1f)
+    }
+    LaunchedEffect(waiting) { if (!waiting) revealed = true }
+    LaunchedEffect(revealed, moving) {
+        if (!moving) bloom.snapTo(1f)
+        else if (revealed) {
+            snapshotFlow { entrance.value }.first { it >= .8f }
+            bloom.animateTo(1f, tween(285, easing = FastOutSlowInEasing))
+        }
+    }
     val typing = interactive && w.assistantTyping
     val content = remember(w.messages, s.turnId) { w.exchange() }
     val captions = w.voiceSettings.showTranscript
@@ -132,8 +163,8 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
         // status icons legible without reading the app behind the overlay.
         val inset = status.getTop(this).toFloat()
         if (inset > 0f) {
-            val shade = Color.Black.copy(alpha = .57f)
-            val edge = inset + 44.dp.toPx()
+            val shade = Color.Black.copy(alpha = .54f * entrance.value)
+            val edge = inset + 28.dp.toPx()
             drawRect(Brush.verticalGradient(0f to shade, inset * .68f / edge to shade, 1f to Color.Transparent,
                 endY = edge), size = Size(size.width, edge))
         }
@@ -143,7 +174,10 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
         // users have the labelled close button and Android Back.
         val dismiss by rememberUpdatedState(onClose)
         Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
-        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.BottomCenter) {
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(
+            WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)
+        ).imePadding(), contentAlignment = Alignment.BottomCenter) {
+            val shortcutSize = (maxWidth * .23f).coerceIn(84.dp, 100.dp)
             val short = maxHeight < 450.dp
             val oneRow = typing && maxHeight < 180.dp
             val showShortcut = maxHeight > 280.dp
@@ -152,16 +186,25 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
             val body = Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 16.dp)
             Column(Modifier.fillMaxWidth().drawBehind {
                 // Paint over a busy host without sampling or retaining any of its content.
-                val top = -minOf(230.dp.toPx(), size.width * .58f)
+                val progress = entrance.value
+                val drop = (1f - progress) * 52.dp.toPx()
+                val top = drop - minOf(132.dp.toPx(), size.width * .33f)
                 val extra = 120.dp.toPx()
                 drawRect(Brush.verticalGradient(0f to surface.copy(alpha = 0f),
-                    .34f to surface.copy(alpha = .16f), .72f to surface.copy(alpha = .79f), 1f to surface,
-                    startY = top, endY = 6.dp.toPx()),
-                    topLeft = Offset(-extra, top), size = Size(size.width + 2 * extra, size.height - top + extra))
-            }.animateContentSize(tween(260), alignment = Alignment.BottomCenter)
-                .padding(bottom = if (oneRow) 0.dp else if (short || typing) 4.dp else 18.dp, top = if (oneRow) 0.dp else 8.dp),
+                    .22f to surface.copy(alpha = .07f), .52f to surface.copy(alpha = .43f),
+                    .81f to surface.copy(alpha = .9f), 1f to surface, startY = top, endY = drop),
+                    topLeft = Offset(-extra, top), size = Size(size.width + 2 * extra, size.height - top + extra),
+                    alpha = progress)
+            }.graphicsLayer {
+                alpha = entrance.value
+                translationY = (1f - entrance.value) * 18.dp.toPx()
+            }.animateContentSize(tween(if (moving) 280 else 0), alignment = Alignment.BottomCenter)
+                .padding(bottom = if (oneRow) 0.dp else if (short || typing) 4.dp else 9.dp, top = if (oneRow) 0.dp else 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                if (!interactive) {
+                if (opening) {
+                    // No setup CTA, previous conversation, or temporary full-height panel
+                    // while the database is recovering. Keep the dock at its final position.
+                } else if (!interactive) {
                     val loading = !w.ready || w.switching
                     val configured = w.selected != null || w.profiles.isNotEmpty()
                     Column(body.weight(1f, fill = false).verticalScroll(rememberScrollState()),
@@ -216,27 +259,52 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
                         }
                         if (oneRow) Glyph(Icons.Rounded.Close, "Close assistant", click = onClose)
                     }
-                } else if (interactive && w.voiceReady()) {
-                    CallStatus(w, small = true)
-                    if (s.note.isNotBlank() && (s.active || s.phase == dev.nostos.voice.Phase.Ended)) Caption(s.note)
+                } else if (opening || interactive && w.voiceReady()) {
+                    Text(when {
+                        opening -> "Opening Nostos"
+                        w.voiceEntryPending -> "Connecting"
+                        else -> callStatus(w)
+                    }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.graphicsLayer {
+                        alpha = ((entrance.value - .65f) / .35f).coerceIn(0f, 1f)
+                    }, color = colors.primary, style = fonts.labelMedium, textAlign = TextAlign.Center)
+                    if (!opening && s.note.isNotBlank() && (s.active || s.phase == dev.nostos.voice.Phase.Ended)) Caption(s.note)
                 }
-                if (!oneRow) Row(body, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                if (!oneRow) Row(body.testTag("assistant-dock"), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
                     if (interactive && !typing) PlusMenu(w, ::showVoice, { controls = true }, open)
+                    else if (opening) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Add, null, Modifier.size(23.dp), tint = colors.onSurface)
+                    }
                     else if (typing) Glyph(Icons.Rounded.OpenInFull, "Open Nostos", click = open)
                     else Spacer(Modifier.size(48.dp))
                     val size = when {
                         typing || short -> 56.dp
-                        card?.expanded == true -> 72.dp
-                        else -> 116.dp
+                        interactive && card?.expanded == true -> 72.dp
+                        else -> shortcutSize
                     }
-                    if (interactive && !typing) CallBeacon(w, Modifier.size(size), start, setup)
-                    else if (typing) Glyph(Icons.Rounded.GraphicEq, "Voice mode", !w.busy, click = ::showVoice)
-                    else Beacon(Modifier.size(size))
+                    if (typing) Glyph(Icons.Rounded.GraphicEq, "Voice mode", !w.busy, click = ::showVoice)
+                    else Box(Modifier.size(size).testTag("assistant-beacon"), contentAlignment = Alignment.Center) {
+                        // Scale only the artwork, never a touch target or the dock itself.
+                        val symbol = Modifier.fillMaxSize().graphicsLayer {
+                            val progress = bloom.value
+                            alpha = (progress * 3f).coerceIn(0f, 1f)
+                            scaleX = .16f + .84f * progress
+                            scaleY = scaleX
+                        }
+                        if (interactive) CallBeacon(w, Modifier.fillMaxSize(), start, setup, arrive = false, artwork = symbol)
+                        else Beacon(symbol, live = false)
+                        Canvas(Modifier.fillMaxSize()) {
+                            val progress = bloom.value
+                            if (progress < .48f) drawCircle(Color(0xFFFFA257),
+                                radius = this.size.minDimension * (.063f + progress * .09f),
+                                alpha = (1f - progress / .48f).coerceIn(0f, 1f))
+                        }
+                    }
                     Glyph(Icons.Rounded.Close, if (interactive && s.active) "End call and dismiss" else "Close assistant", click = onClose)
                 }
             }
         }
-        if (w.inAssistant) {
+        if (!opening && w.inAssistant) {
             AttachmentLauncher(w)
             if (controls) CallControls(w, { controls = false }, setup)
             CallFailureSheet(w, start, setup)

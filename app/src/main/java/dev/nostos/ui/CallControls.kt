@@ -81,7 +81,10 @@ internal fun callHint(w: Workspace): String {
 
 /** Pointer capture must survive phase changes. A cancelled drag never commits audio. */
 @Composable
-internal fun CallBeacon(w: Workspace, modifier: Modifier, start: () -> Unit, setup: () -> Unit) {
+internal fun CallBeacon(
+    w: Workspace, modifier: Modifier, start: () -> Unit, setup: () -> Unit,
+    arrive: Boolean = true, artwork: Modifier = Modifier.fillMaxSize(),
+) {
     val state = w.voice
     val label = when {
         !w.voiceReady() -> "Set up voice"
@@ -124,7 +127,7 @@ internal fun CallBeacon(w: Workspace, modifier: Modifier, start: () -> Unit, set
         role = Role.Button
         stateDescription = callStatus(w)
     }, contentAlignment = Alignment.Center) {
-        Beacon(Modifier.fillMaxSize(), state, arrive = true)
+        Beacon(artwork, state, arrive = arrive)
         if (state.muted) Icon(Icons.Rounded.MicOff, null, tint = colors.onSurface)
     }
 }

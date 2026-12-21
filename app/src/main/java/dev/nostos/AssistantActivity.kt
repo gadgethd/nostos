@@ -1,9 +1,14 @@
 package dev.nostos
 
+import android.animation.ValueAnimator
 import android.app.KeyguardManager
 import android.app.role.RoleManager
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.view.MotionEvent
+import android.view.animation.AccelerateInterpolator
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -16,6 +21,7 @@ import dev.nostos.ui.NostosTheme
 class AssistantActivity : ComponentActivity() {
     private val state get() = (application as Nostos).workspace
     private var closed = false
+    private var dismissing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,13 +35,27 @@ class AssistantActivity : ComponentActivity() {
         // Ignore any originating app, URI, screen text, screenshot and assist extras.
         intent = Intent(this, AssistantActivity::class.java).setAction(Intent.ACTION_ASSIST)
         enableEdgeToEdge()
+        // The transparent window must not zoom like an application launched from Home.
+        if (Build.VERSION.SDK_INT >= 34) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else noTransition()
+        // Resolve warm launches before composing. During cold recovery, keep the same
+        // compact layout until we know whether a setup or busy screen is actually needed.
+        val prepared = state.ready
+        if (prepared && state.startupError.isEmpty()) state.beginAssistant(fromShortcut)
         setContent {
             NostosTheme(state.prefs, overlay = true) {
+                var starting by remember { mutableStateOf(!prepared) }
                 LaunchedEffect(state.ready) {
-                    if (state.ready && state.startupError.isEmpty()) state.beginAssistant(fromShortcut)
+                    if (starting && state.ready && !closed && !dismissing) {
+                        if (state.startupError.isEmpty()) state.beginAssistant(fromShortcut)
+                        starting = false
+                    }
                 }
-                BackHandler { close(false) }
-                AssistantOverlay(state, onClose = { close(false) }, expand = { settings -> state.expandAssistant { close(true, settings) } })
+                BackHandler { dismiss() }
+                AssistantOverlay(state, onClose = ::dismiss, opening = starting,
+                    expand = { settings -> state.expandAssistant { close(true, settings) } })
             }
         }
     }
@@ -51,9 +71,37 @@ class AssistantActivity : ComponentActivity() {
         super.onStop()
         if (!isChangingConfigurations && !closed && !state.pickingAssistantFile) close(false)
     }
+    override fun dispatchTouchEvent(ev: MotionEvent) = dismissing || super.dispatchTouchEvent(ev)
+
+    @Suppress("DEPRECATION")
+    private fun noTransition() = overridePendingTransition(0, 0)
+
+    private fun dismiss() {
+        if (closed || dismissing) return
+        dismissing = true
+        // Stop capture immediately. Keep the existing conversation in place throughout
+        // the exit so a previous chat or the setup form can never flash underneath.
+        if (state.inAssistant) {
+            state.pauseAudio()
+            state.stop()
+        }
+        if (!ValueAnimator.areAnimatorsEnabled() || getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) {
+            close(false)
+            return
+        }
+        val root = window.decorView
+        root.animate().alpha(0f).translationY(resources.displayMetrics.density * 12f)
+            .setDuration(140L).setInterpolator(AccelerateInterpolator(1.1f))
+            .withEndAction {
+                // Submit the fully transparent frame before the launcher's cross-task transition.
+                root.postOnAnimation { close(false) }
+            }.start()
+    }
+
     private fun close(full: Boolean, setupVoice: Boolean = false) {
         if (closed) return
         closed = true
+        if (!full) window.decorView.alpha = 0f
         state.closeAssistant(full)
         if (full) {
             if (setupVoice && state.voice.failure != null) state.checkFailure()
@@ -62,5 +110,6 @@ class AssistantActivity : ComponentActivity() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }
         finish()
+        if (Build.VERSION.SDK_INT < 34 && !full) noTransition()
     }
 }

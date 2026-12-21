@@ -49,7 +49,7 @@ fun Mark(size: Dp = 36.dp) {
 }
 
 @Composable
-private fun motionAllowed(): Boolean {
+internal fun motionAllowed(): Boolean {
     val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(PowerManager::class.java) }
     fun enabled(): Boolean {
