@@ -150,6 +150,28 @@ class EngineTest {
         }
     }
 
+    @Test fun abruptEndPublishesEvenTheLastBufferedDeltasWithoutExecutingPendingTools() = runBlocking {
+        MockWebServer().use { server ->
+            val profile = server.profile()
+            val calls = JSONArray().put(calculator().put("index", 0))
+            server.enqueue(mockStream(
+                """{"choices":[{"delta":{"content":"Part "}}]}""",
+                """{"choices":[{"delta":{"content":"of the "}}]}""",
+                obj("choices" to JSONArray().put(obj("delta" to obj("content" to "route", "tool_calls" to calls))))
+            ))
+            var last: Message? = null
+            val issue = runCatching {
+                ask(profile, kit(transport) { error("An incomplete call must not reach approval") }) {
+                    last = it.message
+                }
+            }.exceptionOrNull()
+            assertTrue(issue is Problem && issue.reason.startsWith("Stream ended before completion"))
+            assertEquals("Part of the route", last?.text)
+            assertTrue(requireNotNull(last).cards.isEmpty())
+            assertEquals(1, server.requestCount)
+        }
+    }
+
     @Test fun userStopActuallyCancelsStreamAndNextTurnIsExplicit() = runBlocking {
         MockWebServer().use { server ->
             val p = server.profile()

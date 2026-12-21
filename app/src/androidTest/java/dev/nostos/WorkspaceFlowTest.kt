@@ -138,8 +138,9 @@ class WorkspaceFlowTest {
         waitFor { !w.sending && w.messages.size == 6 }
         val partial = w.messages.last()
         assertEquals(Status.Failed, partial.status)
+        assertEquals(2, first.requestCount)
+        assertTrue(partial.note, partial.note.startsWith("Stream ended before completion"))
         assertEquals("Part of the route", partial.text)
-        assertTrue(partial.note.startsWith("Stream ended before completion"))
         text(partial.text).assertExists()
         waitFor { db.messages(saved.id).lastOrNull()?.note == partial.note }
         val stored = db.messages(saved.id)

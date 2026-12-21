@@ -10,6 +10,7 @@ import dev.nostos.net.*
 import dev.nostos.tools.*
 import dev.nostos.voice.*
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -737,12 +738,16 @@ class Workspace(
         messages = history + pending
         var saved = false
         val dispatch = TurnDispatch()
+        // The decoder and tool callbacks run off the UI thread. On abrupt EOF
+        // or cancellation their last update may still be queued for display.
+        val received = AtomicReference(pending)
         try {
             if (!c.temporary) withContext(NonCancellable + dbThread) { db.append(changed, listOf(user, pending)) }
             saved = true
             refresh()
             val result = withContext(Dispatchers.IO) {
                 ChatEngine(transport, dispatch).generate(endpoint, c, history.dropLast(1) + user.copy(choice = choice), pending, registry) { progress ->
+                    received.set(progress.message)
                     scope.launch {
                         if (activeMessage == pending.id) {
                             activity = progress.activity
@@ -763,7 +768,7 @@ class Workspace(
                 messages = history.dropLast(1)
                 notify("Could not save the message. Nothing was sent.")
             } else {
-                val latest = messages.firstOrNull { it.id == pending.id } ?: pending
+                val latest = received.get()
                 val cancelled = e is CancellationException
                 if (unsent) {
                     val current = requireNotNull(chat)
