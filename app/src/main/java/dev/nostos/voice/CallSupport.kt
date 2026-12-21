@@ -46,26 +46,40 @@ internal class PlaybackEnergy {
     private data class Window(val end: Long, val level: Float)
     private val windows = ArrayDeque<Window>()
     private var frames = 0L
+    private var drained = 0L
+    private var samples = 0
+    private var squares = 0L
+
+    private fun level() = if (samples == 0) 0f else
+        (sqrt(squares.toDouble() / samples) / 5500).toFloat().coerceIn(0f, 1f)
 
     @Synchronized fun append(pcm: Pcm, bytes: ByteArray) {
-        val n = (pcm.rate / 40) * pcm.frameBytes
-        var start = 0
-        while (start < bytes.size) {
-            val end = minOf(bytes.size, start + n)
-            var sum = 0L
-            for (i in start until end - 1 step 2) {
-                val sample = (bytes[i].toInt() and 255) or (bytes[i + 1].toInt() shl 8)
-                sum += sample.toLong() * sample
+        // Keep each 25 ms window intact across arbitrary network packet boundaries.
+        val window = (pcm.rate / 40) * pcm.channels
+        for (i in 0 until bytes.size - 1 step 2) {
+            val sample = (bytes[i].toInt() and 255) or (bytes[i + 1].toInt() shl 8)
+            squares += sample.toLong() * sample
+            if (++samples == window) {
+                windows.addLast(Window(frames + (i + 2) / pcm.frameBytes, level()))
+                samples = 0
+                squares = 0L
             }
-            frames += (end - start) / pcm.frameBytes
-            val level = (sqrt(sum.toDouble() * 2 / (end - start)) / 5500).toFloat().coerceIn(0f, 1f)
-            windows.addLast(Window(frames, level))
-            start = end
         }
+        frames += bytes.size / pcm.frameBytes
     }
     @Synchronized fun at(frame: Long): Float {
+        if (frame <= drained) return 0f
+        // The head can rest here for seconds while another speech segment loads.
+        // Never hold the last syllable, or light up again before playback resumes.
+        if (frame >= frames) {
+            drained = frames
+            windows.clear()
+            samples = 0
+            squares = 0L
+            return 0f
+        }
         while (windows.isNotEmpty() && windows.first().end < frame) windows.removeFirst()
-        return if (frame <= 0) 0f else windows.firstOrNull()?.level ?: 0f
+        return windows.firstOrNull()?.level ?: level()
     }
 }
 

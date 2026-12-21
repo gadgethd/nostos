@@ -58,6 +58,26 @@ class PlaybackTest {
         } finally { device.release() }
     }
 
+    @Test fun pausedSpeechStreamGoesQuietAndResumesOnTheSameTrack() = runBlocking {
+        val device = AudioDevice(context)
+        try {
+            val starts = AtomicInteger()
+            val output = device.playback(this) { starts.incrementAndGet() }
+            val pcm = Pcm(48_000)
+            output.enqueue(pcm, samples(pcm.rate, 600))
+            withTimeout(6_000) { while (output.playedMs < 600) delay(10) }
+            assertEquals(0f, output.energy)
+            delay(200)
+            assertEquals(0f, output.energy)
+            output.enqueue(pcm, samples(pcm.rate, 1_800))
+            withTimeout(6_000) { while (output.playedMs <= 600 || output.energy == 0f) delay(10) }
+            withTimeout(6_000) { output.drain() }
+            assertEquals(1, starts.get())
+            assertEquals(2_400.0, output.playedMs.toDouble(), 2.0)
+            assertEquals(0f, output.energy)
+        } finally { device.release() }
+    }
+
     @Test fun stoppingFlushesTheTrackAndNoLateBytesCanRestartIt() = runBlocking {
         val device = AudioDevice(context)
         try {
