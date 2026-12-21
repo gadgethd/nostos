@@ -5,23 +5,27 @@ import dev.nostos.net.*
 import java.io.IOException
 import java.util.Base64
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** Current GA WebSocket dialect. Client-side turn detection for both hold and hands-free. */
 class Realtime(private val transport: Transport) {
     private val socket = java.util.concurrent.atomic.AtomicReference<WebSocket?>()
-    private val messages = Channel<String>(256)
+    private val messages = VoiceInbox<String>(8_000_000, "Realtime receive buffer exceeded.") { it.length * 2L }
     private val listener = object : WebSocketListener() {
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (text.length > 1_500_000 || !messages.trySend(text).isSuccess) {
-                messages.close(Problem("Realtime receive buffer exceeded."))
+            if (text.length > 1_500_000) {
+                messages.close(Problem("The server sent an oversized Realtime event."))
                 webSocket.cancel()
-            }
+            } else if (!messages.offer(text)) webSocket.cancel()
+        }
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            messages.close(Problem("Unexpected binary data. This Realtime route requires JSON events."))
+            webSocket.cancel()
         }
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             messages.close(response?.let { apiError(it.code) } ?: t)

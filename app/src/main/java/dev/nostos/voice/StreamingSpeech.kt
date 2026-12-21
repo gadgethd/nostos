@@ -2,7 +2,6 @@ package dev.nostos.voice
 
 import dev.nostos.core.*
 import dev.nostos.net.*
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -14,13 +13,19 @@ import org.json.JSONObject
 internal suspend fun Transport.streamSpeech(
     profile: Profile, settings: VoiceSettings, text: String, output: (Pcm, ByteArray) -> Unit,
 ) {
-    val events = Channel<Any>(256)
+    val events = VoiceInbox<Any>(18_000_000, "Speech stream exceeded the playback buffer.") {
+        when (it) {
+            is String -> it.length * 2L
+            is ByteString -> it.size.toLong()
+            else -> 0L
+        }
+    }
     val socket = speechSocket(profile, object : WebSocketListener() {
         private fun offer(ws: WebSocket, value: Any) {
-            if (!events.trySend(value).isSuccess) {
-                events.close(Problem("Speech stream exceeded the playback buffer."))
+            if (value is String && value.length > 16_384) {
+                events.close(Problem("Oversized speech event."))
                 ws.cancel()
-            }
+            } else if (!events.offer(value)) ws.cancel()
         }
         override fun onOpen(webSocket: WebSocket, response: Response) = offer(webSocket, Unit)
         override fun onMessage(webSocket: WebSocket, text: String) = offer(webSocket, text)
@@ -64,7 +69,6 @@ internal suspend fun Transport.streamSpeech(
                         output(requireNotNull(outputFormat), frame.toByteArray())
                     }
                     is String -> {
-                        requireSafe(frame.length <= 16_384, "Oversized speech event.")
                         val event = try { JSONObject(frame) } catch (_: Exception) { throw Problem("Invalid speech event.") }
                         requireSafe(event.optInt("seq") == seq, "Unexpected speech sequence.")
                         when (event.str("type")) {
