@@ -439,24 +439,26 @@ class Workspace(
         } else block()
     }
 
-    fun choose(p: Profile, model: String) {
+    fun choose(p: Profile, model: String, selectedEffort: String? = null) {
         val choice = model.trim()
         if (busy || !choice.validId()) return
         val owner = profiles.find { it.id == p.id } ?: return
         val c = chat
-        if (c == null || c.archived) { newChat(owner, choice); return }
-        val effort = c.controls.effort.takeIf { it in owner.info(choice).efforts }.orEmpty()
+        val requested = selectedEffort ?: c?.takeIf { it.profileId == owner.id }?.controls?.effort
+        val effort = requested?.takeIf { it in owner.info(choice).efforts }.orEmpty()
+        if (c == null || c.archived) { newChat(owner, choice, effort = effort); return }
         if (c.profileId == owner.id) {
             change(c.id) { it.copy(model = choice, controls = it.controls.copy(effort = effort)) }
             return
         }
-        if (isBlankChat()) { newChat(owner, choice, temporary = c.temporary); return }
+        if (isBlankChat()) { newChat(owner, choice, temporary = c.temporary, effort = effort); return }
         confirm("Continue with ${owner.name}?",
             "A new branch will include this conversation, its tool results, files, draft and panel. The next message sends its context to ${owner.destination(owner.protocol.service)}. The new profile’s tools and instructions apply.",
             "Create branch") {
             if (chat?.id == c.id && !busy) {
                 val next = c.copy(id = uid(), profileId = p.id, model = choice, parent = c.id, updated = now(),
-                    pinned = false, controls = defaults(owner), sourceProfile = owner.destinationId(owner.protocol.service))
+                    pinned = false, controls = defaults(owner).copy(effort = effort),
+                    sourceProfile = owner.destinationId(owner.protocol.service))
                 switchTo(next, messages.map { it.copy(id = uid()) })
             }
         }
@@ -466,7 +468,8 @@ class Workspace(
         return runCatching { resolve(role).address(role == Service.Realtime) }.getOrDefault(name)
     }
     private fun defaults(p: Profile) = p.settings.tools.defaults().copy(instructions = p.settings.instructions)
-    fun newChat(p: Profile? = selected, model: String = p?.model.orEmpty(), temporary: Boolean = prefs.temporaryByDefault) {
+    fun newChat(p: Profile? = selected, model: String = p?.model.orEmpty(),
+                temporary: Boolean = prefs.temporaryByDefault, effort: String = "") {
         if (busy) return
         if (p == null) {
             if (!inAssistant) editProfile()
@@ -474,7 +477,8 @@ class Workspace(
         }
         leavingTemporary {
             if (isBlankChat()) chat?.takeUnless { it.temporary }?.let { old -> write { db.delete(old.id) } }
-            val created = Chat(profileId = p.id, model = model, controls = defaults(p), temporary = temporary)
+            val created = Chat(profileId = p.id, model = model, controls = defaults(p).copy(
+                effort = effort.takeIf { it in p.info(model).efforts }.orEmpty()), temporary = temporary)
             claims = ConcurrentHashMap.newKeySet()
             switchTo(created, emptyList())
         }
@@ -932,7 +936,7 @@ class Workspace(
     }
 
     fun voicePermissionDenied() {
-        voice = voice.copy(note = "Microphone access is off. Grant permission in Android settings to start a call.",
+        voice = voice.copy(note = "Allow microphone access in Android settings to start a call. You can still type.",
             phase = Phase.Disconnected, active = false, needsMicrophonePermission = true)
     }
     /** Consume a deliberate entry once, never on recomposition, resume or a call ending. */

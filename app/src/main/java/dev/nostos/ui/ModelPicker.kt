@@ -114,7 +114,7 @@ fun QuickModel(w: Workspace, browse: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ModelPicker(w: Workspace, close: () -> Unit) {
+fun ModelPicker(w: Workspace, expand: (() -> Unit)? = null, close: () -> Unit) {
     val c = w.chat
     val all = w.profiles.filter { it.model.isNotBlank() || it.id == c?.profileId }
     var profileId by remember { mutableStateOf(w.profile?.id ?: w.selected?.id.orEmpty()) }
@@ -191,17 +191,14 @@ fun ModelPicker(w: Workspace, close: () -> Unit) {
                         if (manual) Field("Model ID on ${active.name}", chosen) { chosen = it.take(384); effort = "" }
                         else Line(Icons.Rounded.Edit, "Enter model ID", active.name) { manual = true }
                     }
-                    Line(Icons.Rounded.Add, "Add server") { close(); w.editProfile() }
+                    if (expand != null) Line(Icons.Rounded.OpenInFull, "Open Nostos", "Manage servers in the app") {
+                        close()
+                        expand()
+                    } else Line(Icons.Rounded.Add, "Add server") { close(); w.editProfile() }
                 }
             }
             Primary("Done", enabled = active != null && chosen.trim().validId() && !w.busy && !refreshing) {
-                if (active != null) {
-                    w.choose(active, chosen)
-                    if (c != null && c.profileId == active.id) {
-                        val level = effort.takeIf { it in active.info(chosen).efforts }.orEmpty()
-                        w.change(c.id) { it.copy(controls = it.controls.copy(effort = level)) }
-                    }
-                }
+                if (active != null) w.choose(active, chosen, effort)
                 close()
             }
         }

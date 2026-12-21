@@ -12,13 +12,41 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nostos.Workspace
+import dev.nostos.tools.Option
 import dev.nostos.tools.PanelData
 import java.math.BigDecimal
+
+/** After a follow-up, keep the card in reach without scrolling through the conversation. */
+@Composable
+internal fun PanelShortcut(w: Workspace, modifier: Modifier = Modifier) {
+    val panel = w.chat?.panel ?: return
+    if (panel.card in w.messages.lastOrNull()?.cards.orEmpty()) return
+    val data = remember(panel.card) { panel.data } ?: return
+    var open by remember(panel.card.id) { mutableStateOf(false) }
+    Row(modifier.fillMaxWidth().clip(smallRound).background(colors.surfaceContainer)
+        .clickable(role = Role.Button) { open = true }.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.ViewAgenda, null, tint = colors.primary, modifier = Modifier.size(18.dp))
+        Text(data.title, Modifier.weight(1f).padding(horizontal = 12.dp),
+            style = fonts.titleSmall, overflow = TextOverflow.Ellipsis, maxLines = 1)
+        if (panel.selected.isNotBlank()) {
+            Text(panel.selected, Modifier.weight(.75f, fill = false).padding(end = 8.dp),
+                color = if (panel.pending) colors.primary else colors.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, style = fonts.bodySmall)
+        }
+        Icon(Icons.Rounded.ExpandLess, "Open panel")
+    }
+    if (open) Sheet("Conversation panel", { open = false }) { ActivePanel(w, inline = true) }
+}
 
 /** Always uses conversation state. Re-opening the same chat never simulates a selection. */
 @Composable
@@ -55,19 +83,8 @@ fun PanelView(data: PanelData, modifier: Modifier = Modifier, overlay: Boolean =
         if (title) Text(data.title, style = fonts.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
         Markdown(data.markdown)
         if (current != null) {
-            Column(Modifier.fillMaxWidth().selectableGroup().background(colors.surfaceContainerLow, smallRound)
-                .padding(vertical = 4.dp)) {
-                data.choices.forEach { option ->
-                    val chosen = current == option
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = chosen,
-                        onClick = { if (onChoice != null) onChoice(option.label) else local = option.label },
-                        role = Role.RadioButton).padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(chosen, onClick = null)
-                        Spacer(Modifier.width(12.dp))
-                        Text(option.label, style = fonts.bodyLarge, color = if (chosen) colors.primary else colors.onSurface)
-                    }
-                }
+            PanelChoices(data.choices, current) { label ->
+                if (onChoice != null) onChoice(label) else local = label
             }
             AnimatedContent(current, label = "Selected details") { item ->
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -100,5 +117,42 @@ fun PanelView(data: PanelData, modifier: Modifier = Modifier, overlay: Boolean =
             choice.isEmpty() -> "Tap a choice to include it with your next message."
             else -> "Choose again to include it with another message."
         }, style = fonts.bodySmall, color = colors.onSurfaceVariant)
+    }
+}
+
+/** Use a compact segment for short names. Never truncate the distinction between two options. */
+@Composable
+private fun PanelChoices(options: List<Option>, selected: Option, choose: (String) -> Unit) {
+    val measurer = rememberTextMeasurer()
+    val style = fonts.titleSmall
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()
+        .background(colors.surfaceContainerLow, smallRound).padding(4.dp)) {
+        val width = constraints.maxWidth / options.size - with(LocalDensity.current) { 18.dp.roundToPx() }
+        val segments = options.size in 2..4 && options.all { option ->
+            '\n' !in option.label && measurer.measure(option.label, style, maxLines = 1).size.width <= width
+        }
+        fun Modifier.select(option: Option) = selectable(
+            selected = selected == option, role = Role.RadioButton, onClick = { choose(option.label) })
+        if (segments) Row(Modifier.fillMaxWidth()) {
+            options.forEach { option ->
+                val active = option == selected
+                Box(Modifier.weight(1f).clip(smallRound)
+                    .background(if (active) colors.primary else colors.surfaceContainerLow)
+                    .select(option).heightIn(min = 48.dp).padding(8.dp), contentAlignment = Alignment.Center) {
+                    Text(option.label, style = style, textAlign = TextAlign.Center,
+                        color = if (active) colors.onPrimary else colors.onSurface)
+                }
+            }
+        } else Column {
+            options.forEach { option ->
+                val active = option == selected
+                Row(Modifier.fillMaxWidth().select(option).heightIn(min = 48.dp)
+                    .padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(active, onClick = null)
+                    Spacer(Modifier.width(12.dp))
+                    Text(option.label, style = fonts.bodyLarge, color = if (active) colors.primary else colors.onSurface)
+                }
+            }
+        }
     }
 }

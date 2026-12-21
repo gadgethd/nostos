@@ -40,8 +40,35 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.*
 import java.util.Base64
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.abs
+
+/** Start at the empty Home surface or an idle composer. Message scrolling stays independent. */
+internal fun Modifier.newChatGesture(w: Workspace): Modifier = pointerInput(w, w.chat?.id) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (w.busy || w.inAssistant) return@awaitEachGesture
+        var dragging = false
+        while (true) {
+            val touch = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull()
+                ?: return@awaitEachGesture
+            if (touch.id != down.id || touch.isConsumed) return@awaitEachGesture
+            val delta = touch.position - down.position
+            if (!dragging && delta.getDistance() >= viewConfiguration.touchSlop) {
+                if (delta.y >= -abs(delta.x)) return@awaitEachGesture
+                dragging = true
+            }
+            if (dragging) touch.consume()
+            if (!touch.pressed) {
+                if (dragging && -delta.y >= 92.dp.toPx() && -delta.y > abs(delta.x) && !w.busy) w.newChat()
+                break
+            }
+        }
+    }
+}
 
 @Composable
 fun ChatScreen(w: Workspace) {
@@ -53,7 +80,6 @@ fun ChatScreen(w: Workspace) {
     var actions by remember { mutableStateOf(false) }
     var controls by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf(false) }
-    var visiblePanel by remember { mutableStateOf(false) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
         if (uri != null) w.export(uri)
     }
@@ -94,12 +120,8 @@ fun ChatScreen(w: Workspace) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 when {
                     w.switching -> CircularProgressIndicator()
-                    home -> BoxWithConstraints(Modifier.fillMaxSize().pointerInput(c?.id) {
-                        var dy = 0f
-                        detectVerticalDragGestures(onDragStart = { dy = 0f }, onDragEnd = {
-                            if (dy < -92.dp.toPx() && !w.busy) w.newChat()
-                        }) { _, y -> dy += y }
-                    }, contentAlignment = Alignment.Center) {
+                    home -> BoxWithConstraints(Modifier.fillMaxSize().newChatGesture(w),
+                        contentAlignment = Alignment.Center) {
                         val size = minOf(150.dp, maxHeight * .68f, maxWidth * .49f)
                         if (size >= 56.dp) Column(Modifier.clip(smallRound)
                             .clickable(enabled = !w.busy, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
@@ -125,22 +147,11 @@ fun ChatScreen(w: Workspace) {
             } else if (c.archived) {
                 Box(Modifier.padding(16.dp)) { Primary("Restore conversation") { w.change(c.id) { it.copy(archived = false) } } }
             } else {
-                if (c.panel != null && !short && c.panel.card !in w.messages.lastOrNull()?.cards.orEmpty()) {
-                    Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(smallRound).background(colors.surfaceContainer)
-                        .clickable { visiblePanel = true }.heightIn(min = 48.dp).padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.ViewAgenda, null, tint = colors.primary, modifier = Modifier.size(18.dp))
-                        Text(c.panel.data?.title.orEmpty(), Modifier.weight(1f).padding(horizontal = 12.dp),
-                            style = fonts.titleSmall, overflow = TextOverflow.Ellipsis, maxLines = 1)
-                        if (c.panel.pending) Text("Selected", color = colors.primary, style = fonts.bodySmall)
-                        Icon(Icons.Rounded.ExpandLess, "Open panel")
-                    }
-                }
+                if (!short) PanelShortcut(w, Modifier.padding(horizontal = 16.dp))
                 key(c.id) { Box(Modifier.heightIn(max = available)) { Composer(w, controls = { controls = true }, voice = ::voice) } }
             }
         }
     }
-    if (visiblePanel && c?.panel != null) Sheet("Conversation panel", { visiblePanel = false }) { ActivePanel(w, inline = true) }
     if (actions && c != null) ChatActions(w, c, { actions = false }, { controls = true }) { save.launch("Nostos.md") }
     if (controls && c != null) ControlsSheet(w) { controls = false }
     if (models) ModelPicker(w) { models = false }
@@ -160,6 +171,17 @@ fun Thread(w: Workspace, compact: Boolean = false) {
         }
     }
     LaunchedEffect(last?.id) { if (last != null) following = true }
+    LaunchedEffect(list, following, newPanel) {
+        if (following) {
+            // IME and composer size changes can otherwise leave the last reply below the viewport.
+            snapshotFlow { list.layoutInfo.viewportSize.height }.collect {
+                if (!list.isScrollInProgress && following) {
+                    val count = w.messages.size
+                    if (count > 0) list.requestScrollToItem(if (newPanel) count - 1 else count)
+                }
+            }
+        }
+    }
     LaunchedEffect(last?.id, last?.text?.length, last?.status, last?.cards, newPanel, following) {
         if (following && messages.isNotEmpty() && !list.isScrollInProgress) {
             // A thread can first compose within a measure pass (tablet, overlay or recreation).

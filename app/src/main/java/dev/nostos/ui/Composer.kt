@@ -137,7 +137,7 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
         if (!ime && hadIme && !picker && !quick && focused) manager.clearFocus()
         hadIme = ime
     }
-    if (picker) ModelPicker(w) {
+    if (picker) ModelPicker(w, expand) {
         picker = false
         if (returnFocus) w.wantKeyboard = true
     }
@@ -170,7 +170,9 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
             }
             if (dictation.active) DictationRow(w)
             else {
-                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(29.dp), color = colors.surfaceContainerHigh,
+                val idle = !compact && !expanded && !w.busy
+                val gesture = if (idle) Modifier.newChatGesture(w) else Modifier
+                Surface(Modifier.fillMaxWidth().then(gesture), shape = RoundedCornerShape(29.dp), color = colors.surfaceContainerHigh,
                     shadowElevation = if (LocalDark.current) 0.dp else 1.dp) {
                     Box(Modifier.fillMaxWidth().animateContentSize().padding(5.dp)) {
                         BasicTextField(c.draft, w::draft,
@@ -182,7 +184,10 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
                                         send()
                                         true
                                     } else false
-                                }.semantics { contentDescription = "Message" }.testTag("draft"),
+                                }.semantics {
+                                    contentDescription = "Message"
+                                    if (idle) customActions = listOf(CustomAccessibilityAction("New chat") { w.newChat(); true })
+                                }.testTag("draft"),
                             textStyle = fonts.bodyLarge.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary),
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences,
                                 imeAction = if (w.prefs.enterToSend) ImeAction.Send else ImeAction.Default),

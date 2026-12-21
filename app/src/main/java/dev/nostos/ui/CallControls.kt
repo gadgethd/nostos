@@ -64,6 +64,7 @@ internal fun callHint(w: Workspace): String {
     val s = w.voice
     return when {
         !w.voiceReady() -> "Choose " + w.missingVoice().joinToString(" and ") + " to use this mode."
+        s.needsMicrophonePermission -> ""
         s.note.isNotBlank() && (s.active || s.phase == Phase.Ended) -> s.note
         !s.active -> "Tap Beacon to start"
         s.canInterrupt -> "Tap Beacon to interrupt"

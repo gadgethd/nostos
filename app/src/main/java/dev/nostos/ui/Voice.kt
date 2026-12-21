@@ -101,7 +101,7 @@ fun VoiceScreen(w: Workspace) {
                     Text(hint, textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
                     Primary("Voice settings", Icons.Rounded.Tune, click = setup)
                 } else if (s.needsMicrophonePermission) {
-                    Caption(s.note)
+                    Text(s.note, textAlign = TextAlign.Center, color = colors.onSurfaceVariant, style = fonts.bodyMedium)
                     PermissionLink(w)
                 }
                 // Keep the card reachable during long spoken follow-ups.

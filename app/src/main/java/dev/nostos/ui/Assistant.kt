@@ -119,6 +119,7 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
             indication = null, onClickLabel = "Dismiss assistant", onClick = onClose))
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.BottomCenter) {
             val short = maxHeight < 450.dp
+            val showShortcut = maxHeight > 280.dp
             val maxPanel = maxHeight * if (short) .54f else .64f
             val expandedPanel = maxHeight * .79f
             val body = Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 16.dp)
@@ -134,12 +135,24 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
                 .padding(bottom = if (short || typing) 4.dp else 18.dp, top = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 if (!interactive) {
-                    Column(body.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                        Text(if (!w.ready) "Opening Nostos" else if (w.busy) "A conversation is in progress"
-                            else "Set up Nostos", style = fonts.titleLarge)
-                        if (w.ready) {
+                    val loading = !w.ready || w.switching
+                    val configured = w.selected != null || w.profiles.isNotEmpty()
+                    Column(body.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(when {
+                            loading -> "Opening Nostos"
+                            w.startupError.isNotBlank() -> "History unavailable"
+                            w.busy -> "A conversation is in progress"
+                            configured -> "Continue in Nostos"
+                            else -> "Set up Nostos"
+                        }, style = fonts.titleLarge)
+                        if (!loading) {
                             Caption(w.startupError.ifBlank {
-                                if (w.busy) "Open Nostos to continue." else "Choose a server before starting a conversation."
+                                when {
+                                    w.busy -> "Open Nostos to continue."
+                                    w.selected != null -> "Open the app to continue your conversation or start a new one."
+                                    else -> "Choose a server before starting a conversation."
+                                }
                             })
                             Primary("Open Nostos", click = open)
                         }
@@ -158,7 +171,7 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
                         if (!w.voiceReady()) {
                             Text(callHint(w), textAlign = TextAlign.Center)
                             Primary("Voice settings", click = setup)
-                            Secondary("Type a message") { w.type() }
+                            Secondary("Use keyboard") { w.type() }
                         } else if (s.needsMicrophonePermission) {
                             Caption(s.note)
                             PermissionLink(w)
@@ -169,6 +182,7 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
                 }
                 if (interactive && w.chat?.temporary == true) Caption("Temporary")
                 if (typing) {
+                    if (showShortcut) PanelShortcut(w, body)
                     Box(body) { Composer(w, compact = true, mic = { controls = true }, expand = open, voice = ::showVoice) }
                 } else if (interactive && w.voiceReady()) {
                     CallStatus(w, small = true)

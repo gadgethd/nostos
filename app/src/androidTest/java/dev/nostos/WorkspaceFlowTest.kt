@@ -1,0 +1,240 @@
+package dev.nostos
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.nostos.core.*
+import dev.nostos.net.*
+import okhttp3.mockwebserver.MockResponse
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.runner.RunWith
+import java.util.concurrent.TimeUnit
+
+/** Real navigation across two unrelated, isolated loopback origins. */
+@RunWith(AndroidJUnit4::class)
+class WorkspaceFlowTest {
+    private val first = deviceServer()
+    private val second = deviceServer()
+    private val one = Profile(name = "Studio", model = "Orion", base = first.base(), trusted = true,
+        stream = false, catalog = listOf(ModelInfo("Orion", services = setOf(Service.Chat),
+            efforts = listOf("low", "medium", "high")), ModelInfo("Cirrus", services = setOf(Service.Chat))))
+    private val two = Profile(name = "Workshop", model = "Atlas", base = second.base(), trusted = true, stream = false,
+        catalog = listOf(ModelInfo("Atlas", services = setOf(Service.Chat), efforts = listOf("low", "high"))),
+        settings = ProfileSettings(tools = ToolPolicy(calculator = false, yolo = true), instructions = "Answer concisely."))
+    private val voice = VoiceSettings(stt = one.id, sttModel = "Listen", tts = one.id, ttsModel = "Sonata",
+        realtime = one.id, realtimeModel = "Call", serverDictation = true)
+    private val saved = Chat(profileId = one.id, model = one.model, title = "Trail map")
+    private val db get() = fixture.db
+    private val w get() = fixture.w
+    @get:Rule(order = 0) val fixture = FixtureState { db ->
+        db.save(one.withVoice(voice))
+        db.save(two)
+        db.create(saved, listOf(Message(role = Role.User, text = "Which path?"),
+            Message(role = Role.Assistant, text = "Take the north trail.", model = one.model)))
+        db.preferences(Preferences(welcomeDone = true, selected = one.id, lastChat = saved.id))
+    }
+    @get:Rule(order = 1) val ui = createAndroidComposeRule<MainActivity>()
+    private fun waitFor(predicate: () -> Boolean) = ui.waitUntil(timeoutMillis = 15_000, condition = predicate)
+    private fun text(label: String) = ui.onNodeWithText(label)
+    private fun icon(label: String) = ui.onNodeWithContentDescription(label)
+    private fun tap(label: String) = ui.onNode(hasText(label) and hasClickAction() and !hasSetTextAction())
+        .performScrollTo().performClick()
+    private fun openSettings() {
+        icon("Conversations").performClick()
+        icon("Settings").performClick()
+        waitFor { w.page == Page.Settings }
+    }
+    private fun enter(label: String, value: String) =
+        ui.onNode(hasText(label) and hasSetTextAction()).performTextReplacement(value)
+    private fun draft() = ui.onNodeWithTag("draft")
+
+    @Before fun ready() {
+        waitFor { w.ready && w.chat?.id == saved.id }
+        ui.waitForIdle()
+    }
+    @After fun close() {
+        ui.runOnIdle { w.stop(); w.pauseAudio() }
+        first.shutdown()
+        second.shutdown()
+    }
+
+    @Test fun switchChangesOnlyNewChatsAndAssistantIncludingDisabledServices() {
+        openSettings()
+        text("Switch").performClick()
+        tap("Set as default")
+        text("Use Workshop by default?").assertExists()
+        ui.onAllNodesWithText("Set as default").onLast().performClick()
+        waitFor { w.selected?.id == two.id }
+        assertEquals(saved.id, w.chat?.id)
+        assertEquals(voice, w.voiceSettings)
+        assertTrue(w.policy.calculator && !w.policy.yolo)
+        icon("Back").performClick()
+        icon("Back").performClick()
+        text("Take the north trail.").assertExists()
+        ui.runOnIdle {
+            w.beginAssistant()
+            assertEquals(two.id, w.profile?.id)
+            assertFalse(w.voiceReady() || w.policy.calculator)
+            assertTrue(w.policy.yolo)
+            assertEquals("Answer concisely.", w.chat?.controls?.instructions)
+            w.closeAssistant(false)
+        }
+        waitFor { !w.inAssistant }
+        draft().performTouchInput { swipe(center, center - Offset(0f, 170f * density), 420) }
+        waitFor { w.chat?.profileId == two.id }
+        assertEquals(two.model, w.chat?.model)
+        assertEquals(Permission.Off, w.chat?.controls?.calculator)
+        assertEquals(VoiceSettings(), w.voiceSettings)
+        icon("Voice mode").performClick()
+        text("Set up voice").assertExists()
+        icon("Back to chat").performClick()
+        icon("Conversations").performClick()
+        text("Trail map").performClick()
+        waitFor { w.profile?.id == one.id }
+        assertEquals(voice, w.voiceSettings)
+        assertEquals(0, first.requestCount + second.requestCount)
+    }
+
+    @Test fun quickThinkingAndGroupedPickerPreserveDraftAndRespectDeclinedTransfer() {
+        val words = "Draft with a line break\nSecond question"
+        draft().performTextInput(words)
+        icon("Choose model").performClick()
+        tap("Medium")
+        assertEquals("medium", w.chat?.controls?.effort)
+        icon("All models").performClick()
+        enter("Search models", "cir")
+        tap("Cirrus")
+        text("Done").performClick()
+        waitFor { w.chat?.model == "Cirrus" }
+        assertEquals("", w.chat?.controls?.effort)
+        draft().assertTextContains(words)
+        icon("Choose model").performClick()
+        text("Select model").assertExists()
+        icon("Thinking level").assertDoesNotExist()
+        enter("Search models", "work")
+        tap("Atlas")
+        text("Done").performClick()
+        text("Continue with Workshop?").assertExists()
+        text("Cancel").performClick()
+        assertEquals(saved.id, w.chat?.id)
+        assertEquals(one.id, w.profile?.id)
+        assertEquals(words, w.chat?.draft)
+        ui.activityRule.scenario.recreate()
+        draft().assertTextContains(words)
+        assertEquals(0, first.requestCount + second.requestCount)
+    }
+
+    @Test fun renamePinSearchArchiveRestoreAndDeleteAreLocal() {
+        icon("Conversations").performClick()
+        icon("Actions for Trail map").performClick()
+        tap("Rename")
+        enter("Title", "Coast plan")
+        text("Save").performClick()
+        waitFor { w.chats.singleOrNull()?.title == "Coast plan" }
+        icon("Actions for Coast plan").performClick()
+        tap("Pin")
+        waitFor { w.chats.singleOrNull()?.pinned == true }
+        text("Pinned").assertExists()
+        icon("Search chats").performClick()
+        enter("Search chats", "north")
+        text("Coast plan").assertExists()
+        enter("Search chats", "missing")
+        waitFor { w.chats.isEmpty() }
+        text("No matching conversations").assertExists()
+        icon("Close search").performClick()
+        waitFor { w.chats.isNotEmpty() }
+        icon("Actions for Coast plan").performClick()
+        tap("Archive")
+        waitFor { w.chats.isEmpty() }
+        text("Archived chats").performClick()
+        waitFor { w.chats.singleOrNull()?.archived == true }
+        text("Coast plan").performClick()
+        waitFor { w.chat?.archived == true }
+        text("Restore conversation").performClick()
+        waitFor { w.chat?.archived == false }
+        text("Take the north trail.").assertExists()
+        icon("Chat options").performClick()
+        tap("Delete")
+        text("Cancel").performClick()
+        assertEquals(saved.id, w.chat?.id)
+        icon("Chat options").performClick()
+        tap("Delete")
+        text("Delete").performClick()
+        waitFor { w.chat?.id != saved.id && db.chat(saved.id) == null }
+        assertTrue(db.messages(saved.id).isEmpty())
+        assertEquals(0, first.requestCount + second.requestCount)
+    }
+
+    @Test fun explicitBranchUsesOnlyTheNewServersControlsAndSelectedEffort() {
+        draft().performTextInput("Keep this draft")
+        icon("Choose model").performClick()
+        tap("Medium")
+        icon("All models").performClick()
+        enter("Search models", "Atlas")
+        tap("Atlas")
+        tap("High")
+        text("Done").performClick()
+        text("Continue with Workshop?").assertExists()
+        assertEquals(one.id, w.chat?.profileId)
+        text("Create branch").performClick()
+        waitFor { w.chat?.profileId == two.id }
+        val branch = requireNotNull(w.chat)
+        assertEquals(saved.id, branch.parent)
+        assertEquals("high", branch.controls.effort)
+        assertEquals(Permission.Off, branch.controls.calculator)
+        assertEquals("Answer concisely.", branch.controls.instructions)
+        assertEquals(one.id, w.selected?.id)
+        assertEquals("Keep this draft", branch.draft)
+        assertEquals(2, w.messages.size)
+        assertEquals(VoiceSettings(), w.voiceSettings)
+        waitFor { db.chat(branch.id) != null }
+        assertEquals("high", db.chat(branch.id)?.controls?.effort)
+        assertEquals("medium", db.chat(saved.id)?.controls?.effort)
+        assertEquals(0, first.requestCount + second.requestCount)
+    }
+
+    @Test fun settingsArePassiveUntilRetestAndCancellingKeepsOnlyFinishedResults() {
+        val owner = w.profile!!
+        val check = Check(Service.Speech, now(), owner.binding(Service.Speech), false, "Refused for this test.", 403)
+        ui.runOnIdle { w.recordCheck(one.id, check) }
+        openSettings()
+        text("Speech · Refused (403)").assertExists()
+        tap("View results")
+        text("Studio · service tests").assertExists()
+        tap("Done")
+        icon("Search settings").performClick()
+        enter("Search settings", "Sonata")
+        tap("Speech model")
+        waitFor { w.editorRole == Service.Speech }
+        ui.onNode(hasSetTextAction() and hasText("Speech model")).assert(hasText("Sonata"))
+        tap("Done")
+        icon("Back").performClick()
+        waitFor { w.page == Page.Settings }
+        tap("Speech · Refused (403)")
+        waitFor { w.page == Page.Editor && w.editorRole == Service.Speech }
+        ui.runOnIdle { w.back() }
+        assertEquals(0, first.requestCount + second.requestCount)
+        first.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"data":[{"id":"Orion"}]}"""))
+        first.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBodyDelay(4, TimeUnit.SECONDS)
+            .setBody("""{"choices":[{"message":{"content":"Late reply"},"finish_reason":"stop"}]}"""))
+        tap("Test again")
+        waitFor { first.requestCount == 2 }
+        tap("Cancel test")
+        text("Test stopped. Finished results are kept.").assertExists()
+        tap("Done")
+        ui.activityRule.scenario.recreate()
+        val results = w.selected!!.currentChecks(w.profiles)
+        assertTrue(results.any { it.service == Service.Models && it.passed })
+        assertTrue(check in results)
+        assertFalse(results.any { it.service == Service.Chat })
+        assertEquals(2, first.requestCount)
+        assertEquals(0, second.requestCount)
+        assertEquals(2, w.messages.size)
+        assertEquals("/demo/v1/models", first.takeRequest().path)
+        val chat = first.takeRequest()
+        assertEquals("/demo/v1/chat/completions", chat.path)
+        assertFalse(chat.body.readUtf8().contains("north trail"))
+    }
+}

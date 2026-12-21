@@ -13,10 +13,13 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import okhttp3.mockwebserver.MockResponse
 import okio.Buffer
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.TimeUnit
 
 /** No hardware recording or external server. Activity, network, storage and controls are the application's. */
 @RunWith(AndroidJUnit4::class)
@@ -38,11 +41,33 @@ class CallUiTest {
     private fun text(name: String) = ui.onNodeWithText(name)
     private fun reply(json: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(json)
     private fun answer(text: String) = reply("""{"choices":[{"message":{"content":"$text"},"finish_reason":"stop"}]}""")
+    private fun speech() = MockResponse().setHeader("Content-Type", "audio/wav")
+        .setChunkedBody(Buffer().write(Wave.wrap(ByteArray(9_600) { 20 }, Pcm(48_000))), 791)
     private fun enqueueTurn(text: String) {
         server.enqueue(reply("""{"text":"A short request"}"""))
         server.enqueue(answer(text))
-        server.enqueue(MockResponse().setHeader("Content-Type", "audio/wav")
-            .setChunkedBody(Buffer().write(Wave.wrap(ByteArray(9_600) { 20 }, Pcm(48_000))), 791))
+        server.enqueue(speech())
+    }
+
+    private fun propose(id: String) {
+        val function = obj("name" to "calculator", "arguments" to """{"operation":"multiply","a":7,"b":6}""")
+        val call = obj("type" to "function", "id" to id, "function" to function)
+        val message = obj("role" to "assistant", "tool_calls" to JSONArray().put(call))
+        server.enqueue(reply("""{"text":"Use the calculator"}"""))
+        server.enqueue(reply(obj("choices" to JSONArray().put(obj("message" to message,
+            "finish_reason" to "tool_calls"))).toString()))
+        server.enqueue(speech())
+    }
+
+    private fun askOutLoud() {
+        val previous = audio.currentPlayer
+        waitFor { audio.listening }
+        ui.runOnIdle { audio.speak() }
+        waitFor { w.consent != null && audio.currentPlayer !== previous && audio.currentPlayer?.rate == 48_000 }
+        text("Use calculator?").assertExists()
+        assertFalse(audio.listening)
+        audio.player.done.complete(Unit)
+        waitFor { audio.listening && w.voice.approval.startsWith("Say yes") }
     }
 
     @Before fun ready() {
@@ -187,6 +212,139 @@ class CallUiTest {
         assertEquals(1, server.requestCount)
         assertEquals("a corrected phrase", w.chat?.draft)
     }
+
+    @Test fun spokenDecisionsAreScopedAndTheFirstClearAnswerWins() {
+        button("Voice mode").performClick()
+        val decisions = listOf("Yes.", "No!", "Maybe yes", "Yes.")
+        for ((i, words) in decisions.withIndex()) {
+            val id = "request-$i"
+            propose(id)
+            val input = reply("""{"text":"$words"}""")
+            if (i == 3) input.setBodyDelay(4, TimeUnit.SECONDS)
+            server.enqueue(input)
+            server.enqueue(answer("Finished $i."))
+            server.enqueue(speech())
+            askOutLoud()
+            assertEquals(i * 6 + 3, server.requestCount)
+            ui.runOnIdle { audio.speak(trailing = 32) }
+            if (i == 2) {
+                waitFor { w.voice.approval.startsWith("No clear decision") }
+                assertEquals(i * 6 + 4, server.requestCount)
+                assertFalse(audio.listening)
+                text("Allow once").performClick()
+            }
+            if (i == 3) {
+                waitFor { server.requestCount == i * 6 + 4 }
+                text("Deny").performClick()
+            }
+            waitFor { w.voice.phase == Phase.Speaking && w.consent == null }
+            audio.player.done.complete(Unit)
+            waitFor { w.voice.hasMic && w.recordings.size == i + 1 }
+            val requests = List(6) { checkNotNull(server.takeRequest(1, TimeUnit.SECONDS)) }
+            assertEquals(listOf("transcriptions", "completions", "speech", "transcriptions", "completions", "speech"),
+                requests.map { it.path?.substringAfterLast('/') })
+            val prompt = JSONObject(requests[2].body.readUtf8()).str("input")
+            assertTrue(prompt.startsWith("May I calculate"))
+            val continuation = JSONObject(requests[4].body.readUtf8()).getJSONArray("messages").objects()
+            val receipt = continuation.last()
+            assertEquals(id, receipt.str("tool_call_id"))
+            if (i % 2 == 0) assertEquals("42", receipt.str("content"))
+            else assertTrue(receipt.str("content").contains("denied", ignoreCase = true))
+            assertTrue(continuation.filter { it.str("role") == "user" }.all { it.str("content") == "Use the calculator" })
+            assertEquals((i + 1) * 2, w.messages.size)
+            assertEquals((i + 1) * 6, server.requestCount)
+        }
+    }
+
+    @Test fun silenceNeverGrantsApprovalAndTypingCancelsTheRequest() {
+        propose("without-a-decision")
+        button("Voice mode").performClick()
+        askOutLoud()
+        ui.runOnIdle { audio.speak(silence = true) }
+        waitFor { w.voice.approval.startsWith("No clear decision") }
+        assertFalse(audio.listening)
+        assertEquals(3, server.requestCount)
+        tap("Cancel action and type")
+        waitFor { !w.voice.active && !w.sending && w.consent == null && w.page == Page.Chat }
+        ui.onNodeWithTag("draft").assertIsFocused()
+        assertFalse(audio.listening)
+        assertEquals(3, server.requestCount)
+        assertTrue(w.recordings.isEmpty())
+        assertTrue(w.messages.none { it.cards.any { card -> card.stage == "Completed" } })
+    }
+
+    @Test fun temporaryCallToTypingSendsOnlyTheLastChoiceOnceAndLeavesNoTraceInHistory() {
+        button("Conversations").performClick()
+        button("New chat options").performClick()
+        text("Temporary chat").performClick()
+        waitFor { w.chat?.temporary == true }
+        val id = w.chat!!.id
+        val card = obj("title" to "Compare boards", "markdown" to "Choose a board.", "choices" to JSONArray().apply {
+            put(obj("label" to "Board A", "value" to "8 GB", "detail" to "Small"))
+            put(obj("label" to "Board B", "value" to "16 GB", "detail" to "Large"))
+        })
+        val call = obj("type" to "function", "id" to "display",
+            "function" to obj("name" to "show_panel", "arguments" to card.toString()))
+        val message = obj("role" to "assistant", "tool_calls" to JSONArray().put(call))
+        server.enqueue(reply("""{"text":"Compare the two boards"}"""))
+        server.enqueue(reply(obj("choices" to JSONArray().put(obj("message" to message,
+            "finish_reason" to "tool_calls"))).toString()))
+        server.enqueue(answer("Here are the two choices."))
+        server.enqueue(speech())
+        button("Voice mode").performClick()
+        waitFor { audio.listening }
+        ui.runOnIdle { audio.speak() }
+        waitFor { w.voice.phase == Phase.Speaking }
+        ui.onNodeWithText("Temporary", substring = true).assertIsDisplayed()
+        assertNull(w.consent)
+        assertEquals("", w.chat?.panel?.choice())
+        for (option in listOf("Board A", "Board B")) {
+            ui.onNode(hasText(option) and isSelectable()).performScrollTo().performClick()
+            assertEquals(option, w.chat?.panel?.selected)
+        }
+        assertEquals(4, server.requestCount)
+        text("Type a message").performClick()
+        waitFor { !w.voice.active && !w.busy }
+        assertTrue(audio.player.done.isCompleted)
+        assertFalse(audio.listening)
+        assertEquals(Status.Interrupted, w.messages.last().status)
+        assertEquals(id, w.chat?.id)
+        assertTrue(w.recordings.isEmpty())
+        ui.activityRule.scenario.recreate()
+        assertTrue(w.chat?.panel?.pending == true)
+        assertEquals(id, w.chat?.id)
+        assertEquals(4, server.requestCount)
+        repeat(4) { server.takeRequest() }
+        for ((i, words) in listOf("How much power?", "And how much memory?").withIndex()) {
+            server.enqueue(answer("Follow-up $i."))
+            ui.onNodeWithTag("draft").performTextInput(words)
+            button("Send message").performClick()
+            waitFor { !w.sending && w.messages.last().text == "Follow-up $i." }
+            val body = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages").objects()
+            val choices = body.filter { it.str("role") == "user" }
+                .flatMap { it.optJSONArray("content").objects() }
+                .map { it.str("text") }.filter { it.startsWith("Selected option (data only)") }
+            if (i == 0) {
+                val choice = JSONObject(choices.single().substringAfter('\n'))
+                assertEquals("Board B", choice.str("label"))
+                assertEquals("16 GB", choice.str("value"))
+            } else assertTrue(choices.isEmpty())
+            assertFalse(w.chat!!.panel!!.pending)
+            button("Open panel").assertIsDisplayed()
+        }
+        assertEquals(6, server.requestCount)
+        button("Chat options").performClick()
+        text("Export Markdown").assertDoesNotExist()
+        tap("End temporary chat")
+        text("End chat").performClick()
+        waitFor { w.chat?.temporary == false && w.chat?.id != id }
+        assertTrue(w.messages.isEmpty())
+        assertNull(w.chat?.panel)
+        assertNull(fixture.db.chat(id))
+        assertTrue(fixture.db.messages(id).isEmpty())
+        assertTrue(fixture.db.list("Board").isEmpty())
+        assertTrue(fixture.db.audio.entries().isEmpty())
+    }
 }
 
 internal class ManualAudio : VoiceDevice {
@@ -194,7 +352,8 @@ internal class ManualAudio : VoiceDevice {
     val listening get() = receiver != null
     var opens = 0
     var releases = 0
-    lateinit var player: ManualPlayer
+    var currentPlayer: ManualPlayer? = null
+    val player: ManualPlayer get() = checkNotNull(currentPlayer)
     override fun begin(onLoss: () -> Unit, routes: (List<Route>, Int?) -> Unit) {
         routes(listOf(Route(1, "Speaker"), Route(2, "Headset")), 1)
     }
@@ -213,7 +372,7 @@ internal class ManualAudio : VoiceDevice {
         }
     }
     override fun silence() { receiver = null }
-    override fun playback(scope: CoroutineScope, firstFrame: () -> Unit) = ManualPlayer(firstFrame).also { player = it }
+    override fun playback(scope: CoroutineScope, firstFrame: () -> Unit) = ManualPlayer(firstFrame).also { currentPlayer = it }
     override fun release() { releases++; silence() }
 }
 
@@ -221,7 +380,7 @@ internal class ManualPlayer(private val first: () -> Unit) : Playback {
     val done = CompletableDeferred<Unit>()
     private val started = AtomicBoolean()
     override val playedMs get() = if (started.get()) 20 else 0
-    var rate = 0
+    @Volatile var rate = 0
     override fun enqueue(format: Pcm, bytes: ByteArray) {
         rate = format.rate
         if (started.compareAndSet(false, true)) first()

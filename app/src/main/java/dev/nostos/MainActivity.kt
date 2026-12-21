@@ -84,7 +84,11 @@ private fun Root(w: Workspace) {
                 Page.Assistant -> AssistantSetup(w)
             }
         }
-        NoticeHost(w, Modifier.align(Alignment.BottomCenter))
+        // Keep transient feedback out of the composer, mic, and end-call hit targets.
+        if (!w.inAssistant) NoticeHost(w, when (w.page) {
+            Page.Chat, Page.Voice -> Modifier.align(Alignment.TopCenter).padding(top = 68.dp)
+            else -> Modifier.align(Alignment.BottomCenter)
+        })
         if (!w.inAssistant) {
             AttachmentLauncher(w)
             ApprovalDialog(w)
@@ -151,6 +155,7 @@ fun ApprovalDialog(w: Workspace) {
                 }
                 Text("The result goes back to ${if (w.voice.active) voiceDestination(w) else w.profile?.name.orEmpty()}.", style = fonts.bodySmall)
                 if (w.voice.approval.isNotEmpty()) Text(w.voice.approval, color = colors.primary, style = fonts.titleSmall)
+                if (w.voice.active) TextButton({ w.type() }) { Text("Cancel action and type") }
             }
         }, confirmButton = { Button({ finish(true) }) { Text("Allow once") } },
         dismissButton = { TextButton({ finish(false) }) { Text("Deny") } })
