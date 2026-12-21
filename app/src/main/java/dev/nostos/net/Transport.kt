@@ -147,6 +147,10 @@ class Transport(
 ) {
     private val shared = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
+        // Reuse connections within a burst. A gateway can retire an idle
+        // HTTP/1 socket during the next utterance, before OkHttp probes it.
+        // Expire idle sockets early instead of retrying a one-shot recording.
+        .connectionPool(ConnectionPool(5, 1, TimeUnit.SECONDS))
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
