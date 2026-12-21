@@ -682,6 +682,9 @@ class VoiceSession(
                         }
                         // Display-only tools render at once, even when the introduction is still playing.
                         finishSegment()
+                        // The tool's response is complete. Cancellation now belongs to the new reply,
+                        // including the interval before response.created assigns its ID.
+                        responseId = ""
                         wantsResponse = true
                         requireNotNull(wire).requestResponse()
                         phase(Phase.Thinking)

@@ -79,7 +79,11 @@ private suspend fun eventually(condition: () -> Boolean) = withTimeout(6000) {
 }
 
 /** A controllable peer. No event is acknowledged on a timer. */
-private class InterruptionPeer(val completeFirst: Boolean = false, val delayCreation: Boolean = false) : WebSocketListener() {
+private class InterruptionPeer(
+    val completeFirst: Boolean = false,
+    val delayCreation: Boolean = false,
+    val toolBeforeDelay: Boolean = false,
+) : WebSocketListener() {
     private lateinit var socket: WebSocket
     val requests = CopyOnWriteArrayList<JSONObject>()
     fun count(type: String) = requests.count { it.str("type") == type }
@@ -106,6 +110,15 @@ private class InterruptionPeer(val completeFirst: Boolean = false, val delayCrea
             "input_audio_buffer.commit" -> send("input_audio_buffer.committed", "item_id" to "user-${count(type)}")
             "response.create" -> {
                 val n = count(type)
+                if (toolBeforeDelay && n == 1) {
+                    created("r1")
+                    val action = obj("type" to "function_call", "call_id" to "calc1", "name" to "calculator",
+                        "arguments" to """{"operation":"multiply","a":7,"b":6}""")
+                    send("response.done", "response" to obj("id" to "r1", "status" to "completed",
+                        "output" to JSONArray().put(action)))
+                    return
+                }
+                if (toolBeforeDelay && n == 2) return
                 if (n == 1 && delayCreation) return
                 created("r$n")
                 delta("r$n")
@@ -148,6 +161,7 @@ class VoiceTest {
                 call.releasePush()
                 eventually {
                     when {
+                        peer.toolBeforeDelay -> peer.count("response.create") == 2
                         peer.delayCreation -> peer.count("response.create") == 1
                         peer.completeFirst -> journal.entries.values.first().text == "First question" && latest.phase == Phase.Speaking
                         else -> latest.phase == Phase.Speaking
@@ -183,6 +197,27 @@ class VoiceTest {
             assertEquals(2, audio.players.size)
             assertEquals(Status.Complete, journal.entries.values.last().status)
             assertTrue(journal.entries.values.elementAt(1).note.contains("didn’t hear"))
+        }
+    }
+
+    @Test fun interruptionAfterAToolTargetsItsPendingReplyAndDoesNotRepeatTheAction() = runBlocking {
+        interruptedCall(InterruptionPeer(toolBeforeDelay = true)) { call, peer, journal ->
+            eventually { peer.count("response.cancel") == 1 }
+            assertEquals(1, peer.count("conversation.item.create"))
+            assertEquals(1, journal.entries.values.last().cards.size)
+            peer.created("r2")
+            peer.done("r2", "cancelled")
+            peer.transcript()
+            eventually { journal.entries.values.first().text == "First question" }
+            call.push()
+            audio.audio()
+            call.releasePush()
+            eventually { latest.phase == Phase.Ready || latest.phase == Phase.Disconnected }
+            assertEquals(Phase.Ready, latest.phase)
+            assertEquals(2, latest.turns)
+            assertEquals(3, peer.count("response.create"))
+            assertEquals(1, peer.count("conversation.item.create"))
+            assertEquals(Status.Complete, journal.entries.values.last().status)
         }
     }
 
