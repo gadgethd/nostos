@@ -17,7 +17,21 @@ internal fun Chat.forVoiceRequest(settings: VoiceSettings): Chat {
     ))
 }
 
-data class CallFailure(val stage: String, val status: Int?, val explanation: String, val service: Service?) {
+/** Bound to one rejected HTTP speech request, never the chat or its actions. */
+data class SpeechRetry(val message: String, val scope: String, val requests: Int)
+
+internal fun Profile.speechRetry(settings: VoiceSettings, answer: Message?, status: Int?): SpeechRetry? {
+    if (answer == null || (status != 413 && status != 500) || settings.streamSpeech) return null
+    val scope = speechScope(settings)
+    if (scope.isEmpty() || scope == settings.splitSpeechScope) return null
+    val parts = SpeechParts.split(speakable(answer.text))
+    return if (parts.size > 1) SpeechRetry(answer.id, scope, parts.size) else null
+}
+
+data class CallFailure(
+    val stage: String, val status: Int?, val explanation: String, val service: Service?,
+    val speechRetry: SpeechRetry? = null,
+) {
     val title get() = if (status == 403) "$stage refused" else "$stage failed"
     // A separate status line stays visible while technical details are collapsed.
     val guidance get() = when (status) {

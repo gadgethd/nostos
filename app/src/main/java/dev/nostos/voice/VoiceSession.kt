@@ -739,7 +739,10 @@ class VoiceSession(
             stage.startsWith("Speech") -> Service.Speech
             else -> null
         }
-        end(reason, disconnected = true, issue = CallFailure(stage, problem?.status, reason.removePrefix("$stage failed. "), role))
+        val retry = if (role == Service.Speech && !rtMode && state.firstAudioMs == null)
+            config.tts?.speechRetry(settings, output, problem?.status) else null
+        end(reason, disconnected = true, issue = CallFailure(stage, problem?.status,
+            reason.removePrefix("$stage failed. "), role, retry))
     }
     fun end(note: String = "", disconnected: Boolean = false, issue: CallFailure? = null) {
         if (!lifetime.isActive) return

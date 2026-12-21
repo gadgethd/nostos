@@ -320,6 +320,79 @@ class CallUiTest {
         assertEquals(4, server.requestCount)
     }
 
+    private fun rejectList(): String {
+        val list = (1..20).joinToString(", ") + "."
+        server.enqueue(reply("""{"text":"Count up to twenty"}"""))
+        server.enqueue(answer(list))
+        server.enqueue(MockResponse().setResponseCode(500))
+        button("Voice mode").performClick()
+        waitFor { audio.listening }
+        ui.runOnIdle { audio.speak() }
+        waitFor { w.voice.failure != null }
+        text("HTTP 500").assertExists()
+        assertFalse(w.voice.active || audio.listening)
+        assertEquals("/demo/v1/audio/transcriptions", server.takeRequest().path)
+        assertEquals("/demo/v1/chat/completions", server.takeRequest().path)
+        val request = server.takeRequest()
+        assertEquals("/demo/v1/audio/speech", request.path)
+        assertEquals(list, JSONObject(request.body.readUtf8()).getString("input"))
+        return list
+    }
+
+    @Test fun failedSpeechCanBeHeardInPartsOnceWithoutResendingTheChatOrRestartingTheMic() {
+        val list = rejectList()
+        val before = w.messages
+        tap("Hear reply in parts")
+        ui.onNodeWithText("2 speech requests", substring = true).assertIsDisplayed()
+        text("Cancel").performClick()
+        assertEquals(3, server.requestCount)
+        server.enqueue(speech())
+        server.enqueue(speech())
+        tap("Hear reply in parts")
+        text("Play in parts").performClick()
+        waitFor { w.voice.failure == null && !w.busy }
+        assertEquals(Phase.Ended, w.voice.phase)
+        assertFalse(w.voice.active || audio.listening || owner.splitsSpeech(w.voiceSettings))
+        assertEquals(before, w.messages)
+        assertTrue(w.recordings.isEmpty())
+        assertEquals(5, server.requestCount)
+        val sections = List(2) {
+            val request = server.takeRequest()
+            assertEquals("/demo/v1/audio/speech", request.path)
+            JSONObject(request.body.readUtf8()).getString("input")
+        }
+        assertEquals(list, sections.joinToString(" "))
+    }
+
+    @Test fun stopDuringSpeechRecoveryDoesNotStartTheNextPart() {
+        rejectList()
+        server.enqueue(speech().setBodyDelay(5, TimeUnit.SECONDS))
+        tap("Hear reply in parts")
+        text("Play in parts").performClick()
+        waitFor { server.requestCount == 4 && w.playing.isNotBlank() }
+        tap("Stop playback")
+        waitFor { w.playing.isEmpty() }
+        text("Speech synthesis failed").assertExists()
+        text("Restart call").assertExists()
+        tap("Dismiss")
+        assertFalse(w.voice.active || audio.listening || owner.splitsSpeech(w.voiceSettings))
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test fun aRefusedSpeechSectionDoesNotRetryOrLoseTheAnswer() {
+        val list = rejectList()
+        server.enqueue(MockResponse().setResponseCode(403))
+        tap("Hear reply in parts")
+        text("Play in parts").performClick()
+        waitFor { !w.busy && w.voice.failure?.status == 403 }
+        text("HTTP 403").assertExists()
+        text("Hear reply in parts").assertDoesNotExist()
+        tap("Dismiss")
+        assertEquals(list, w.messages.last().text)
+        assertFalse(w.voice.active || audio.listening || owner.splitsSpeech(w.voiceSettings))
+        assertEquals(4, server.requestCount)
+    }
+
     @Test fun turningOffBriefRepliesPersistsAndOmitsTheVoiceInstruction() {
         button("Conversations").performClick()
         button("Settings").performClick()
@@ -549,7 +622,7 @@ class CallUiTest {
         // A null decision needs an explicit tap. On the fourth proposal, a tap
         // denies the action before the delayed affirmative transcript arrives.
         val decisions = listOf("Yes." to true, "No!" to false, "Maybe yes" to null, "Yes." to false,
-            "Yes, please." to true, "No, thanks." to false, "Yes?" to null)
+            "Yes, please." to true, "No, thanks." to false, "Yes?" to null, "" to false)
         for ((i, decision) in decisions.withIndex()) {
             val (words, granted) = decision
             val id = "request-$i"
@@ -572,6 +645,12 @@ class CallUiTest {
                 waitFor { server.requestCount == i * 6 + 4 }
                 assertFalse(audio.listening)
                 text("Microphone off. Checking your answer…").assertExists()
+                text("Deny").performClick()
+            }
+            if (words.isEmpty()) {
+                waitFor { w.voice.approval.startsWith("Spoken approval unavailable") }
+                assertEquals(i * 6 + 4, server.requestCount)
+                assertFalse(audio.listening)
                 text("Deny").performClick()
             }
             waitFor { w.voice.phase == Phase.Speaking && w.consent == null }

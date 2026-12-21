@@ -37,6 +37,28 @@ class SpeechPartsTest {
         return voice.copy(splitSpeechScope = p.speechScope(voice))
     }
 
+    @Test fun offeringShorterPlaybackIsBoundToOneReplyAndItsOriginalSpeechService() {
+        val server = Profile(name = "Studio", base = "https://example.org/v1")
+        val split = options(server)
+        val normal = split.copy(splitSpeechScope = "")
+        val message = Message(role = Role.Assistant, voice = true, text = list)
+        val offer = SpeechRetry(message.id, server.speechScope(normal), 2)
+        assertEquals(offer, server.speechRetry(normal, message, 413))
+        assertEquals(offer, server.speechRetry(normal, message, 500))
+        for (status in listOf(null, 400, 403, 404, 429, 503)) {
+            assertNull(server.speechRetry(normal, message, status))
+        }
+        assertNull(server.speechRetry(split, message, 500))
+        assertNull(server.speechRetry(normal.copy(streamSpeech = true), message, 500))
+        assertNull(server.speechRetry(normal.copy(tts = "another"), message, 500))
+        assertNull(server.speechRetry(normal, null, 500))
+        assertNull(server.speechRetry(normal, message.copy(text = ordinary), 500))
+        assertNull(server.speechRetry(normal, message.copy(text = "\u0060\u0060\u0060$list\u0060\u0060\u0060"), 500))
+        assertNotEquals(offer, server.speechRetry(normal, message.copy(id = uid()), 500))
+        assertNotEquals(offer, server.speechRetry(normal.copy(ttsVoice = "Harbour"), message, 500))
+        assertNotEquals(offer, server.copy(credential = "another").speechRetry(normal, message, 500))
+    }
+
     @Test fun consentAndTestsFollowTheExactPaidSpeechDestination() {
         val p = Profile(base = "https://speech.example/v1")
         val enabled = VoiceSettings.read(options(p).json())

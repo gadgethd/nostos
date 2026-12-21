@@ -9,7 +9,7 @@ Home opens with Beacon and a quiet microphone. Tap the composer to write, dictat
 - Search across models, change supported thinking levels, add files or photos, and edit or regenerate answers in a branch. The full-screen conversation list includes pins, archives and temporary chats.
 - Switch between listening, push-to-talk and typing. Adjust pauses, test the microphone locally, use captions and interrupt a reply. The call explains which step failed and waits for your next action.
 - Voice calls ask for brief answers to simple questions. Ask for more detail or turn off **Brief spoken replies** under **Voice & dictation**. Custom instructions and JSON formats take priority.
-- For servers that struggle with lists or long replies, enable **Split long replies** in **Speech output**. Each reply can use up to eight requests, which may cost more.
+- Some speech failures now offer **Hear reply in parts**. You can listen without repeating a tool action or turning the microphone back on. For future replies, enable **Split long replies** in **Speech output**. Each reply can use up to eight requests, which may cost more.
 - Compare native charts, tables and choices during a call or in the assistant. Only your last explicit choice goes with your next message. No network request is sent when you tap an option.
 - Replay saved assistant audio offline. Choose a storage limit, remove the oldest recordings first, or set the limit to zero. Microphone audio is never archived.
 - The new copper and amber Beacon responds to captured sound and playback. Light, dark and system themes extend to the assistant. Small windows keep editing controls above the keyboard.

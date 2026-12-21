@@ -207,6 +207,14 @@ internal fun CallControls(w: Workspace, close: () -> Unit, setup: () -> Unit) {
 internal fun CallFailureSheet(w: Workspace, retry: () -> Unit, settings: () -> Unit) {
     val issue = w.voice.failure ?: return
     var details by remember(issue) { mutableStateOf(false) }
+    val parts = issue.speechRetry
+    if (parts != null && w.playing == parts.message) {
+        Sheet("Playing reply in parts", w::stopPlayback) {
+            Caption("The call is over. The microphone is off.")
+            Primary("Stop playback", Icons.Rounded.Stop, click = w::stopPlayback)
+        }
+        return
+    }
     Sheet(issue.title, w::dismissFailure) {
         issue.status?.let { Text("HTTP $it", style = fonts.titleMedium, color = colors.error) }
         Text(issue.guidance, style = fonts.bodyLarge)
@@ -227,7 +235,15 @@ internal fun CallFailureSheet(w: Workspace, retry: () -> Unit, settings: () -> U
                     if (w.voice.handsFree) "Hands-free" else "Push to talk").joinToString("\n"))
             }
         }
-        Primary("Retry", Icons.Rounded.Refresh) { w.dismissFailure(); retry() }
+        if (parts != null && w.retrySpeaker(issue) != null) {
+            Primary("Hear reply in parts", Icons.Rounded.PlayArrow, !w.busy, click = w::offerSpeechRetry)
+            Secondary("Restart call") { w.dismissFailure(); retry() }
+        } else {
+            Primary(if (issue.service == Service.Speech) "Restart call" else "Retry", Icons.Rounded.Refresh) {
+                w.dismissFailure()
+                retry()
+            }
+        }
         Secondary("Check settings") { settings() }
         TextButton(w::dismissFailure, Modifier.align(Alignment.CenterHorizontally)) { Text("Dismiss") }
     }

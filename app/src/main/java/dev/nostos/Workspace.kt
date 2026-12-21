@@ -903,14 +903,56 @@ class Workspace(
         val requests = if (server.splitsSpeech(v)) " in up to 8 requests" else ""
         val details = "This sends the reply text to $destination$requests. The new voice may sound different."
         confirm(if (message.voice) "Regenerate speech?" else "Read aloud?", details, "Play") {
-            play(message.id) {
-                playSample(app) { output ->
-                    withContext(Dispatchers.IO) { Speech(transport).synthesize(server, v, speakable(message.text), output) }
+            play(message.id) { readAloud(server, v, message) }
+        }
+    }
+    private suspend fun readAloud(server: Profile, v: VoiceSettings, message: Message) {
+        playSample(app) { output ->
+            withContext(Dispatchers.IO) {
+                Speech(transport).synthesize(server, v, speakable(message.text), output)
+            }
+        }
+    }
+
+    internal fun retrySpeaker(issue: CallFailure): Profile? {
+        val retry = issue.speechRetry ?: return null
+        val reply = messages.lastOrNull() ?: return null
+        if (voice.failure !== issue || reply.role != Role.Assistant || !reply.voice ||
+            reply.turnId != voice.turnId || reply.id != retry.message) return null
+        val v = voiceSettings
+        return profiles.find { it.id == v.tts && !it.splitsSpeech(v) && it.speechScope(v) == retry.scope }
+    }
+
+    /** A one-off replay never changes settings, reopens the mic, or resubmits the model turn. */
+    internal fun offerSpeechRetry() {
+        val issue = voice.failure ?: return
+        val retry = issue.speechRetry ?: return
+        val destination = retrySpeaker(issue)?.destination(Service.Speech) ?: return
+        val reply = messages.last()
+        if (busy) return
+        confirm("Hear reply in parts?",
+            "This sends just the reply to $destination in ${retry.requests} speech requests. It may cost more. " +
+                "The microphone stays off and your settings stay the same.", "Play in parts") {
+            val speaker = retrySpeaker(issue) ?: return@confirm
+            if (busy || reply != messages.lastOrNull()) return@confirm
+            val once = voiceSettings.copy(splitSpeechScope = retry.scope)
+            play(reply.id) {
+                try {
+                    readAloud(speaker, once, reply)
+                    ensureActive()
+                    if (voice.failure === issue) voice = voice.copy(failure = null, phase = Phase.Ended,
+                        note = "Reply played in parts. The microphone is off.")
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    ensureActive()
+                    if (voice.failure === issue) voice = voice.copy(failure = issue.copy(
+                        stage = "Playback in parts", status = (e as? Problem)?.status,
+                        explanation = failure(e), speechRetry = null))
                 }
             }
         }
     }
-    private fun play(id: String, work: suspend () -> Unit) {
+    private fun play(id: String, work: suspend CoroutineScope.() -> Unit) {
         if (busy) return
         playing = id
         // A cancelled read can finish after the same message has already been replayed.

@@ -26,6 +26,8 @@ The optional **Legacy speech socket** replaces the HTTP speech request only when
 
 **Split long replies** works with HTTP speech. It divides lists or longer passages at natural breaks and streams the parts in order. The usual total text and audio limits still apply. Playback stops on a failed part or a format change. The server may pause between parts or charge for each request. A successful short sample doesn't establish whether long replies will play.
 
+If an unsplit HTTP speech request returns 413 or 500 before audio starts and the text can be divided, the call stops and offers **Hear reply in parts**. Confirm the request count to play the same answer once. This leaves the microphone off and does not repeat chat or tool requests. **Restart call** opens a new voice session in the conversation. A server error alone cannot establish whether the text was too long.
+
 Realtime service checks cannot establish how an interruption will be handled. To verify it, interrupt a spoken reply mid-sentence, then ask another question. A server can accept `response.cancel` and reject `conversation.item.truncate`. **Cancel without trimming** is a separate, default-off setting for that case. Enable it only if you accept the possibility that later replies may depend on unheard words. Turn it off when the server confirms audio trimming. See [privacy](privacy.md).
 
 ## Historical compatibility records

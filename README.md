@@ -52,7 +52,7 @@ Home keeps the microphone off. Tap Beacon or the waveform to enter voice. Choose
 
 **Brief spoken replies** asks for short answers to simple questions. You can still ask for detail. This is on by default in **Voice & dictation**, unless the chat has custom instructions or a JSON format. It leaves typed messages alone.
 
-If your speech server struggles with long text or lists, try **Voice & dictation → Speech output → Split long replies**. This setting is off by default. It can make up to eight requests per reply and may cost more.
+If the speech server rejects a long answer, **Hear reply in parts** can read that answer without restarting the call or repeating any actions. Review the destination and request count before you confirm. To use shorter requests for future answers, turn on **Voice & dictation → Speech output → Split long replies**. This setting is off by default. It can make up to eight requests per reply and may cost more.
 
 Realtime normally asks the server to remove the part of a reply you didn’t hear. If your server supports cancellation alone, you can enable **Cancel without trimming** for that model and route. The server may then use unheard words in later replies. See [Realtime privacy and compatibility](docs/privacy.md).
 
