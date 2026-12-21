@@ -599,7 +599,8 @@ internal class ManualAudio : VoiceDevice {
         }
     }
     override fun silence() { receiver = null }
-    override fun playback(scope: CoroutineScope, firstFrame: () -> Unit) = ManualPlayer(firstFrame).also { currentPlayer = it }
+    override fun playback(scope: CoroutineScope, duplex: Boolean, firstFrame: () -> Unit) =
+        ManualPlayer(firstFrame).also { currentPlayer = it }
     override fun release() {
         releases++
         onLoss = null

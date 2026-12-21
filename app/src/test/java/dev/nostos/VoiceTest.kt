@@ -16,6 +16,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.math.sin
 
 private fun frame(level: Int) = Buffer().apply { repeat(FRAME_SIZE/2) { writeShortLe(level) } }.readByteArray()
 
@@ -26,13 +27,16 @@ private class AudioProbe : VoiceDevice {
     var played = 0
     val players = mutableListOf<Player>()
     var autoDrain = true
-    inner class Player(val firstFrame: () -> Unit) : Playback {
+    inner class Player(duplex: Boolean, val firstFrame: () -> Unit) : Playback {
+        private val reference = if (duplex) SpeakerReference() else null
+        override fun isEcho(frame: ByteArray) = reference?.matches(frame, playedMs) == true
         val gate = CompletableDeferred<Unit>()
         var stopped = false
         var size = 0
         var heard: Pcm? = null
         override fun enqueue(format: Pcm, bytes: ByteArray) {
             if (size == 0) firstFrame()
+            reference?.append(format, bytes, 0, bytes.size)
             size += bytes.size
             heard = format
         }
@@ -51,7 +55,8 @@ private class AudioProbe : VoiceDevice {
     override fun select(id: Int) = id in 1..2
     override fun listen(scope: CoroutineScope, onFrame: (ByteArray) -> Unit) { input = onFrame }
     override fun silence() { input = null }
-    override fun playback(scope: CoroutineScope, firstFrame: () -> Unit) = Player(firstFrame).also { players.add(it) }
+    override fun playback(scope: CoroutineScope, duplex: Boolean, firstFrame: () -> Unit) =
+        Player(duplex, firstFrame).also { players.add(it) }
     override fun release() { released = true; silence() }
     suspend fun audio(n: Int = 18, level: Int = 1800) {
         val bytes = frame(level)
@@ -898,6 +903,45 @@ class VoiceTest {
                 audio.focusLost()
                 assertNull(audio.input)
                 assertFalse(latest.active)
+            } finally { call.end() }
+        }
+    }
+
+    @Test fun delayedSpeakerAudioDoesNotInterruptButIndependentSpeechStillCan() = runBlocking {
+        MockWebServer().use { server ->
+            val profile = server.profile()
+            fun signal(sample: Int) = (11_000 * sin(sample * .08 + sample * .000003 * sample) +
+                4_500 * sin(sample * .17)).toInt()
+            val output = Buffer().apply { repeat(RATE / 2) { writeShortLe(signal(it)) } }.readByteArray()
+            server.enqueue(mockJson(obj("text" to "Which one?")))
+            server.enqueue(MockResponse().setHeader("Content-Type", "audio/wav")
+                .setBody(Buffer().write(Wave.wrap(output))))
+            val journal = Journal { Message(role = Role.Assistant, text = "The first option.") }
+            val settings = VoiceSettings(ttsModel = "Speak", voiceInterruptions = true)
+            val call = create(settings, profile, profile, profile, journal)
+            try {
+                audio.autoDrain = false
+                call.start()
+                audio.audio()
+                audio.audio(36, 0)
+                eventually { latest.phase == Phase.Speaking && audio.players.single().size == output.size }
+                // Simulate the speaker returning to the mic 80 ms later at a lower level.
+                repeat(14) { i ->
+                    audio.played = 100 + i * FRAME_MS
+                    val delayed = Buffer().apply {
+                        repeat(FRAME_SIZE / 2) { j -> writeShortLe(signal(i * FRAME_SIZE / 2 + j) / 4) }
+                    }
+                    requireNotNull(audio.input)(delayed.readByteArray())
+                    yield()
+                }
+                assertEquals(Phase.Speaking, latest.phase)
+                assertFalse(audio.players.single().stopped)
+                assertEquals(1, latest.turns)
+                audio.audio()
+                eventually { latest.phase == Phase.Capturing }
+                assertTrue(audio.players.single().stopped)
+                assertEquals(Status.Interrupted, journal.entries.values.last().status)
+                assertEquals(2, server.requestCount)
             } finally { call.end() }
         }
     }

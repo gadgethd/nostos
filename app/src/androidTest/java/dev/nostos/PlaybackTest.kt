@@ -75,6 +75,22 @@ class PlaybackTest {
         } finally { device.release() }
     }
 
+    @Test fun duplexComparesSyntheticLeakageWithTheActiveAndroidSpeakerOnly() = runBlocking {
+        val device = AudioDevice(context)
+        try {
+            val output = device.playback(this, duplex = true) {}
+            val copy = samples(RATE, FRAME_MS)
+            assertFalse(output.isEcho(copy))
+            output.enqueue(Pcm(), samples(RATE, 4000))
+            withTimeout(6000) {
+                while (output.playedMs < 150 || !output.isEcho(copy)) delay(10)
+            }
+            assertFalse(output.isEcho(ByteArray(FRAME_SIZE)))
+            output.interrupt()
+            assertFalse(output.isEcho(copy))
+        } finally { device.release() }
+    }
+
     @Test fun replayStopsLocallyAndRegenerationRequiresANewDecision() {
         ui.activityRule.scenario.recreate()
         ui.onNodeWithContentDescription("Replay original audio").performClick()

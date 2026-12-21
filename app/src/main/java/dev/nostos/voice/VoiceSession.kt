@@ -336,8 +336,14 @@ class VoiceSession(
         while (preroll.isNotEmpty()) append(preroll.removeFirst())
     }
 
-    private fun accept(frame: ByteArray) {
-        val rms = Wave.rms(frame)
+    private fun accept(input: ByteArray) {
+        val level = Wave.rms(input)
+        // Only veto high-confidence echo before an optional spoken interruption.
+        // Silence in the pre-roll preserves timing without forwarding the echoed reply.
+        val echo = !capture && state.handsFree && settings.voiceInterruptions &&
+            level > settings.vadThreshold && playback?.isEcho(input) == true
+        val frame = if (echo) ByteArray(input.size) else input
+        val rms = if (echo) 0 else level
         if (++levelClock % 3 == 0) emit(state.copy(level = (rms / 5000f).coerceIn(0f, 1f)))
         if (!state.handsFree) {
             if (capture) append(frame)
@@ -471,7 +477,7 @@ class VoiceSession(
     private fun newPlayback(version: Int): Playback {
         // A single Realtime turn may have spoken segments on either side of a tool.
         if (!config.chat.temporary && replyAudio == null) replyAudio = ReplyAudio()
-        val player = device.playback(scope) {
+        val player = device.playback(scope, duplex = state.handsFree && settings.voiceInterruptions) {
             // Record the playback head event here. A busy UI dispatcher may not
             // process it until after the socket has delivered a tool proposal.
             val started = System.nanoTime()

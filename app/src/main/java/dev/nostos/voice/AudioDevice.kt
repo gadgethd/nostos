@@ -24,13 +24,14 @@ interface Playback {
     fun interrupt(): Int
     val playedMs: Int
     val energy: Float get() = 0f
+    fun isEcho(frame: ByteArray): Boolean = false
 }
 interface VoiceDevice {
     fun begin(onLoss: () -> Unit, routes: (List<Route>, Int?) -> Unit)
     fun select(id: Int): Boolean
     fun listen(scope: CoroutineScope, onFrame: (ByteArray) -> Unit)
     fun silence()
-    fun playback(scope: CoroutineScope, firstFrame: () -> Unit): Playback
+    fun playback(scope: CoroutineScope, duplex: Boolean = false, firstFrame: () -> Unit): Playback
     fun release()
 }
 
@@ -155,9 +156,10 @@ class AudioDevice(private val context: Context) : VoiceDevice {
         micJob = null
         runCatching { previous?.stop() }
     }
-    override fun playback(scope: CoroutineScope, firstFrame: () -> Unit): Playback {
+    override fun playback(scope: CoroutineScope, duplex: Boolean, firstFrame: () -> Unit): Playback {
         playback?.interrupt()
-        return Track(scope, firstFrame).also { playback = it }
+        val reference = if (duplex) SpeakerReference() else null
+        return Track(scope, firstFrame, reference = reference).also { playback = it }
     }
     override fun release() {
         silence()
@@ -179,7 +181,8 @@ class AudioDevice(private val context: Context) : VoiceDevice {
 
 /** The playback head, not bytes received or enqueued, determines truncation time. */
 private class Track(scope: CoroutineScope, private val firstFrame: () -> Unit,
-    private val attributes: AudioAttributes = speechAttributes()) : Playback {
+    private val attributes: AudioAttributes = speechAttributes(),
+    private val reference: SpeakerReference? = null) : Playback {
     private val data = Channel<Pair<Pcm, ByteArray>>(65_536)
     private val meter = PlaybackEnergy()
     override val energy: Float get() = synchronized(lock) {
@@ -192,6 +195,7 @@ private class Track(scope: CoroutineScope, private val firstFrame: () -> Unit,
     private var format: Pcm? = null
     private var elapsed = 0
     override val playedMs: Int get() = synchronized(lock) { if (stopped.get()) elapsed else measured() }
+    override fun isEcho(frame: ByteArray) = !stopped.get() && reference?.matches(frame, playedMs) == true
     private fun measured(): Int {
         val rate = format?.rate ?: return elapsed
         val frames = track?.playbackHeadPosition ?: return elapsed
@@ -224,6 +228,7 @@ private class Track(scope: CoroutineScope, private val firstFrame: () -> Unit,
                 while (offset < bytes.size && isActive && !stopped.get()) {
                     val count = player.write(bytes, offset, bytes.size - offset, AudioTrack.WRITE_NON_BLOCKING)
                     requireSafe(count >= 0, "Audio output disconnected.")
+                    if (count > 0) reference?.append(pcm, bytes, offset, count)
                     offset += count
                     written += count
                     if (count > 0) lastWrite = System.nanoTime() else {
