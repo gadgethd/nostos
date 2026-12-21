@@ -73,7 +73,32 @@ internal class PublicDns(private val resolver: Dns = Dns.SYSTEM) : Dns {
     }
 }
 
-internal data class PageBody(val text: String, val html: Boolean)
+internal data class PageBody(val text: String, val html: Boolean, val resolved: HttpUrl? = null)
+
+internal sealed interface PageStep {
+    data class Content(val body: PageBody) : PageStep
+    data class Moved(val location: String?) : PageStep
+}
+
+/** A page may have moved within the approved host. No other kind of request can use this path. */
+internal suspend fun readPublicPage(start: HttpUrl, request: suspend (HttpUrl) -> PageStep): PageBody {
+    var url = PublicWeb.address(start.toString())
+    val visited = mutableSetOf<HttpUrl>()
+    while (true) {
+        requireSafe(visited.size < 4 && visited.add(url), "Too many redirects. Use the final page address.")
+        when (val hop = request(url)) {
+            is PageStep.Content -> return hop.body.copy(resolved = url)
+            is PageStep.Moved -> {
+                val raw = hop.location.orEmpty()
+                val resolved = raw.takeIf { it.isNotBlank() && it.length <= 1500 && '\\' !in it &&
+                    it.none(Char::isISOControl) }?.let { url.resolve(it) }
+                    ?: throw Problem("Invalid page redirect.")
+                url = PublicWeb.address(resolved.toString())
+                requireSafe(url.host == start.host, "This link redirects to another host. Search for its final address.")
+            }
+        }
+    }
+}
 
 internal fun Response.pageBody(): PageBody {
     val mime = body?.contentType()
@@ -86,3 +111,7 @@ internal fun Response.pageBody(): PageBody {
     requireSafe(content.isNotBlank(), "The page was empty.")
     return PageBody(content, html)
 }
+
+internal const val SEARCH_ENDPOINT = "https://api.firecrawl.dev/v2/search"
+internal const val GEOCODE_ENDPOINT = "https://geocoding-api.open-meteo.com/v1/search"
+internal const val FORECAST_ENDPOINT = "https://api.open-meteo.com/v1/forecast"

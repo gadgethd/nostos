@@ -69,7 +69,7 @@ class Realtime(private val transport: Transport) {
             if (settings.transcription.isNotBlank()) input.put("transcription", obj("model" to settings.transcription))
             val audio = obj("input" to input, "output" to obj("format" to pcm, "voice" to settings.realtimeVoice.ifBlank { null }))
             val config = obj("type" to "realtime", "audio" to audio, "output_modalities" to JSONArray().put("audio"),
-                "instructions" to instructions.takeIf { it.isNotBlank() }, "truncation" to "disabled",
+                "instructions" to AssistantPrompt.build(instructions, tools, voice = true).takeIf { it.isNotBlank() }, "truncation" to "disabled",
                 "tools" to JSONArray(tools.map { it.build(false) }))
             send(obj("type" to "session.update", "session" to config))
             var session: JSONObject? = null
@@ -114,7 +114,8 @@ class Realtime(private val transport: Transport) {
         send(obj("type" to "input_audio_buffer.commit"))
         requestResponse()
     }
-    fun requestResponse() = send(obj("type" to "response.create"))
+    fun requestResponse(finish: Boolean = false) = send(obj("type" to "response.create",
+        "response" to if (finish) obj("tool_choice" to "none") else null))
     fun toolResult(card: ToolCard) = send(obj("type" to "conversation.item.create",
         "item" to obj("type" to "function_call_output", "call_id" to card.id, "output" to card.result)))
     fun interrupt(generating: Boolean, item: String, index: Int, playedMs: Int) {
@@ -148,8 +149,9 @@ class Realtime(private val transport: Transport) {
             requireSafe(ok(input) && ok(out), "Realtime requires PCM16 mono at 24 kHz in both directions.")
             requireSafe(input?.has("turn_detection") == true && input.isNull("turn_detection"), "Server did not accept manual turn control.")
             if (!session.has("truncation")) {
-                requireSafe(allowUnconfirmedLimit,
-                    "The server didn’t confirm whether it trims older messages. Review “Allow unconfirmed context limit” in Realtime settings before deciding whether to continue.")
+                if (!allowUnconfirmedLimit) throw Problem(
+                    "The server didn’t confirm whether it trims older messages. You can decide whether to allow this for the selected Realtime model.",
+                    missingContextConfirmation = true)
             } else requireSafe(session.str("truncation") == "disabled",
                 "The server didn’t accept the request to keep the full context. Choose a model that supports disabling automatic trimming.")
         }

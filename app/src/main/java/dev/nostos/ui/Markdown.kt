@@ -37,9 +37,9 @@ fun copyText(context: Context, text: String) {
     context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
 }
 
-private val parser = Parser.builder().extensions(listOf(
-    TablesExtension.create(), StrikethroughExtension.create()
-)).build()
+private val parser by lazy {
+    Parser.builder().extensions(listOf(TablesExtension.create(), StrikethroughExtension.create())).build()
+}
 private fun Node.children() = generateSequence(firstChild) { it.next }
 private fun AnnotatedString.Builder.inlines(node: Node, palette: ColorScheme, depth: Int = 0) {
     if (depth > 48) return
@@ -67,11 +67,13 @@ private fun AnnotatedString.Builder.inlines(node: Node, palette: ColorScheme, de
 @Composable
 fun Markdown(source: String, modifier: Modifier = Modifier) {
     if (source.isEmpty()) return
-    // Short replies already parse on the main thread. Remember them during
-    // composition so reopening a chat doesn't first paint unformatted markup.
-    val document = if (source.length < 6000) remember(source) { parser.parse(source) }
-    else key(source) {
-        // Do not show a previous reply while the new document is parsing.
+    // A cold parser involves class loading and table construction. Keep both off the
+    // first frame, including for short saved replies. Plain text needs no parser.
+    val formatted = remember(source) {
+        source.startsWith("    ") || source.any { it in "\n\r\t*_~#>`[<&\\|+-" } ||
+            source.first().isDigit() && (". " in source || ") " in source)
+    }
+    val document = if (!formatted) null else key(source) {
         produceState<Node?>(null) {
             value = withContext(Dispatchers.Default) { parser.parse(source) }
         }.value

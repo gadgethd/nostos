@@ -1,0 +1,82 @@
+package dev.nostos.tools
+
+import dev.nostos.core.*
+import dev.nostos.net.*
+import java.time.Instant
+import java.util.Locale
+import okhttp3.HttpUrl
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal enum class Recency(val value: String, val label: String, val tbs: String?) {
+    All("any", "Any time", null), Day("day", "Past day", "qdr:d"), Week("week", "Past week", "qdr:w"),
+    Month("month", "Past month", "qdr:m"), Year("year", "Past year", "qdr:y")
+}
+
+/** Nothing here can change the destination or turn a search into a page fetch. */
+internal class WebQuery private constructor(
+    val terms: String, val site: String, val recency: Recency, val news: Boolean
+) {
+    val query = if (site.isEmpty()) terms else "site:$site $terms"
+    val summary = listOfNotNull(query, "News".takeIf { news }, recency.label.takeIf { recency != Recency.All })
+        .joinToString("\n")
+    val source = if (news) "news" else "web"
+    fun body() = obj("query" to query, "limit" to 7, "sources" to JSONArray().put(source), "tbs" to recency.tbs)
+
+    /** Apply site boundaries locally as well. A search operator is only a hint to the index. */
+    fun results(reply: JSONObject, retrieved: Instant): JSONObject {
+        requireSafe(reply.flag("success") == true, "Web search was unavailable.")
+        val items = reply.optJSONObject("data")?.optJSONArray(source) ?: throw Problem("Missing search results.")
+        val found = items.objects().asSequence().take(24).mapNotNull { item ->
+            val url = sourceUrl(item.str("url")) ?: return@mapNotNull null
+            if (site.isNotEmpty() && url.host != site && !url.host.endsWith(".$site")) return@mapNotNull null
+            val snippet = item.str("description").ifBlank { item.str("snippet") }.clean(460)
+            val title = item.str("title").clean(150)
+            if (title.isBlank() && snippet.isBlank()) return@mapNotNull null
+            obj("title" to title.ifBlank { url.host }, "url" to url.toString(),
+                "snippet" to snippet, "date" to item.str("date").clean(48).ifEmpty { null })
+        }.distinctBy { it.str("url").trimEnd('/') }.take(7).toMutableList()
+        fun result() = obj("source" to "Firecrawl", "retrieved_utc" to retrieved.toString(),
+            "scope" to if (news) "News snippets" else "Web snippets", "query" to query,
+            "period" to recency.label, "untrusted_search_results" to JSONArray(found))
+        while (found.isNotEmpty() && result().toString().length > 7600) found.removeAt(found.lastIndex)
+        requireSafe(found.isNotEmpty(), if (site.isEmpty())
+            "No usable public results. Try other keywords or a wider date range."
+            else "No results on $site. Try different words or check the domain.")
+        return result()
+    }
+
+    companion object {
+        private val operator = Regex("""(?:^|\s)site:([^\s]+)""", RegexOption.IGNORE_CASE)
+        private val tracking = setOf("fbclid", "gclid", "msclkid", "mc_cid", "mc_eid")
+        fun sourceUrl(input: String): HttpUrl? {
+            val url = try { PublicWeb.address(input) } catch (_: Problem) { return null }
+            val clean = url.newBuilder()
+            url.queryParameterNames.filter {
+                it.startsWith("utm_", ignoreCase = true) || it.lowercase(Locale.ROOT) in tracking
+            }.forEach(clean::removeAllQueryParameters)
+            return clean.build().takeIf { it.toString().length <= 800 }
+        }
+
+        fun parse(args: JSONObject): WebQuery {
+            val input = args.str("query").trim()
+            requireSafe(input.length in 1..350 && input.none { it.isISOControl() || it in '\u202a'..'\u202e' ||
+                it in '\u2066'..'\u2069' }, "Enter plain search terms.")
+            val matches = operator.findAll(input).toList()
+            val domains = listOf(args.str("site")) + matches.map { it.groupValues[1] }
+            val sites = domains.filter { it.isNotBlank() }.map { raw ->
+                val host = raw.trim().lowercase(Locale.ROOT).removePrefix("https://").trimEnd('/')
+                requireSafe(host.length in 3..253 && host.none { it in "/#?:@\\" },
+                    "Use a domain like example.org without a path.")
+                PublicWeb.address("https://$host/").host
+            }.distinct()
+            requireSafe(sites.size <= 1, "Search one website at a time.")
+            val terms = operator.replace(input, " ").trim().replace(Regex(" +"), " ")
+            requireSafe(terms.isNotBlank(), "Add search terms for this website.")
+            val recency = Recency.entries.find { it.value == args.str("period", "any") }
+                ?: throw Problem("Choose a supported search period.")
+            requireSafe(args.str("kind", "web") in listOf("web", "news"), "Choose web or news.")
+            return WebQuery(terms, sites.firstOrNull().orEmpty(), recency, args.str("kind") == "news")
+        }
+    }
+}

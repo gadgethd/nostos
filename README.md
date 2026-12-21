@@ -4,7 +4,7 @@
 
 Built in Kotlin with Jetpack Compose and Material 3. No Nostos account, analytics, Play Services dependency or built-in inference provider. Android 12 or newer.
 
-**[Nostos v0.2.0](releases/v0.2.0.md)** · The Beacon redesign for Android. Screenshots use synthetic conversations.
+**[Nostos v0.2.1](releases/v0.2.1.md)** · Live search, weather and assistant tools for Android. Screenshots use synthetic conversations.
 
 | Home | A conversation | Hands-free voice |
 | :---: | :---: | :---: |
@@ -14,10 +14,12 @@ See [the tablet layout](docs/screenshots/tablet.png) and [Settings in dark mode]
 
 ## Get the app
 
-**Coming from v0.1.x? Export any chats you want to keep and save your server settings before uninstalling.** Android requires a fresh install because the signing key changed. Uninstalling deletes local chats, recordings, drafts, settings and stored credentials. Markdown exports are readable copies and cannot restore the app. After uninstalling the old version, install v0.2.0 and reconnect your server.
+**Already on v0.2.0?** Install this update over the existing app. Keep your chats, keys and settings. Choose **Try assistant tools** in chat to add the new tools to this profile and the open conversation.
 
-1. Download [Nostos-v0.2.0.apk](https://github.com/gadgethd/nostos/releases/download/v0.2.0/Nostos-v0.2.0.apk) and its [SHA-256 file](https://github.com/gadgethd/nostos/releases/download/v0.2.0/Nostos-v0.2.0.apk.sha256) from the [v0.2.0 release](https://github.com/gadgethd/nostos/releases/tag/v0.2.0). Compare the digest with [the tested build](releases/v0.2.0.sha256). On a computer you can run `sha256sum -c Nostos-v0.2.0.apk.sha256` in the download directory.
-2. Open the APK on Android and allow that installer when prompted. You can also use `adb install Nostos-v0.2.0.apk` on a connected test device.
+**Coming from v0.1.x? Export any chats you want to keep and save your server settings before uninstalling.** Android requires a fresh install because the signing key changed. Uninstalling deletes local chats, recordings, drafts, settings and stored credentials. Markdown exports are readable copies and cannot restore the app. After uninstalling the old version, install v0.2.1 and reconnect your server.
+
+1. Download [Nostos-v0.2.1.apk](https://github.com/gadgethd/nostos/releases/download/v0.2.1/Nostos-v0.2.1.apk) and its [SHA-256 file](https://github.com/gadgethd/nostos/releases/download/v0.2.1/Nostos-v0.2.1.apk.sha256) from the [v0.2.1 release](https://github.com/gadgethd/nostos/releases/tag/v0.2.1). Compare the digest with [the tested build](releases/v0.2.1.sha256). On a computer you can run `sha256sum -c Nostos-v0.2.1.apk.sha256` in the download directory.
+2. Open the APK on Android and allow that installer when prompted. You can also use `adb install -r Nostos-v0.2.1.apk` on a connected test device.
 
 ## Connect a server
 
@@ -54,6 +56,8 @@ Home keeps the microphone off. Tap Beacon or the waveform to enter voice. Choose
 
 If the speech server rejects a long answer, **Hear reply in parts** can read that answer without restarting the call or repeating any actions. Review the destination and request count before you confirm. To use shorter requests for future answers, turn on **Voice & dictation → Speech output → Split long replies**. This setting is off by default. It can make up to eight requests per reply and may cost more.
 
+If a server leaves out its context limit confirmation, the call stops before listening. Choose **Review context limit** to read what that means. **Allow & retry** remembers your decision for this profile, model and route. A server that explicitly enables automatic trimming still cannot connect.
+
 Realtime normally asks the server to remove the part of a reply you didn’t hear. If your server supports cancellation alone, you can enable **Cancel without trimming** for that model and route. The server may then use unheard words in later replies. See [Realtime privacy and compatibility](docs/privacy.md).
 
 Use **Pause & sensitivity → Test listening** to practise a sentence with pauses. This check stays on the phone. Balanced waits 960 ms after speech. Choose Quick for shorter turns or Relaxed if the app cuts you off. Updates preserve existing timing and sensitivity. Older values may appear under Custom.
@@ -70,9 +74,15 @@ Select Nostos as the Android assistant in setup or **Settings → Default assist
 
 Choose **Settings → Tools & MCP** for the profile, then restrict individual chats. Displaying panels needs no approval. With **YOLO off**, every other enabled action asks, even a repeat. Use touch or a spoken decision in a configured call. Turning YOLO on approves every enabled action automatically, including external actions that can change data. Tools run independently by an inference server remain under its control.
 
-Built-in tools support arithmetic, local time, approved public HTTPS pages, Wikipedia and local search of saved web excerpts. External MCP tools require a reviewed connection and per-chat grants.
+Try “Will it rain in Bath tomorrow?” or “Search the web for the museum’s opening hours.” New profiles offer live search, weather, places, everyday conversions, phone actions and a local notebook. You can also choose **+ → Web search** for a direct search or forecast, even without a working model. These direct results stay in the sheet.
 
-[Privacy and networking](docs/privacy.md) · [Tool contracts](docs/tools.md) · [Compatibility](docs/capabilities.md) · [Regression tests](docs/testing.md) · [v0.2.0 release notes](releases/v0.2.0.md)
+- **Search and weather** use Firecrawl and Open-Meteo. The provider sees your query or place and IP address. Results in chat include the provider or source links. Tool availability and limits depend on each service.
+- **Approximate location** starts off. Enable it in Tools & MCP and grant Android permission for local questions. You can always name a town instead. Local weather sends rounded coordinates to Open-Meteo and returns a forecast without coordinates to the model.
+- **Notebook** keeps notes and tasks for this profile. Open **+ → Notebook** to manage them. Tasks have no alarms. The model cannot use notebook tools in temporary chats.
+- **Phone actions** open timers, alarms, maps, a dialler or drafts for texts, email and calendar events. You finish a draft or place a call in the other app.
+- **MCP** supports several reviewed servers per profile. Choose **Add MCP server** to see example addresses or enter your own. Model-driven requests require a model and route with native tool support.
+
+[Privacy and networking](docs/privacy.md) · [Tool contracts](docs/tools.md) · [Compatibility](docs/capabilities.md) · [Regression tests](docs/testing.md) · [v0.2.1 release notes](releases/v0.2.1.md)
 
 ## Build
 

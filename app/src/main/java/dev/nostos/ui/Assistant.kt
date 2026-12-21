@@ -117,7 +117,9 @@ fun AssistantSetup(w: Workspace) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Unit, opening: Boolean = false) {
+fun AssistantOverlay(
+    w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Unit, opening: Boolean = false, closing: Boolean = false
+) {
     var controls by remember { mutableStateOf(false) }
     val start = rememberStartCall(w)
     val interactive = !opening && w.inAssistant && w.chat != null && w.startupError.isEmpty()
@@ -265,7 +267,7 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
                         w.voiceEntryPending -> "Connecting"
                         else -> callStatus(w)
                     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.graphicsLayer {
-                        alpha = ((entrance.value - .65f) / .35f).coerceIn(0f, 1f)
+                        alpha = if (closing) 0f else ((entrance.value - .65f) / .35f).coerceIn(0f, 1f)
                     }, color = colors.primary, style = fonts.labelMedium, textAlign = TextAlign.Center)
                     if (!opening && s.note.isNotBlank() && (s.active || s.phase == dev.nostos.voice.Phase.Ended)) Caption(s.note)
                 }

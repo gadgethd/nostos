@@ -149,6 +149,8 @@ fun ChatScreen(w: Workspace, export: (Chat) -> Unit = rememberMarkdownExport(w))
             } else if (c.archived) {
                 Box(Modifier.padding(16.dp)) { Primary("Restore conversation") { w.change(c.id) { it.copy(archived = false) } } }
             } else {
+                if (p.settings.tools.offerAssistant && available >= 390.dp && c.draft.isBlank() && !w.busy)
+                    EnableAssistant(w, p, compact = true)
                 if (available >= 236.dp) PanelShortcut(w, Modifier.padding(horizontal = 16.dp))
                 key(c.id) { Box(Modifier.heightIn(max = available)) { Composer(w, controls = { controls = true }, voice = ::voice) } }
             }
@@ -268,6 +270,7 @@ fun MessageView(w: Workspace, m: Message, compact: Boolean) {
                     }
                     m.cards.forEach { ToolTile(it, active = w.chat?.panel?.card == it) }
                     if (m.text.isNotEmpty()) Markdown(m.text)
+                    WebSources(w, m)
                     if (m.note.isNotBlank()) Hint(m.note, error = m.status == Status.Failed, warning = m.status == Status.Interrupted)
                     if (recording != null && recording.partial) Caption("Partial recording · ${recording.durationMs / 1000} s")
                     if (m.status == Status.Failed && editable) {
@@ -348,9 +351,15 @@ private fun ToolTile(card: ToolCard, active: Boolean) {
     var expanded by remember(card.id) { mutableStateOf(false) }
     val panel = remember(card) { dev.nostos.tools.ShowPanel.from(card) }
     val page = remember(card) { PageExcerpt.restore(card) }
+    val ability = Ability.named(card.name)
+    val live = remember(card) {
+        if (!card.server && card.stage == "Completed" && ability in setOf(Ability.Weather, Ability.Web, Ability.Places))
+            runCatching { parseObject(card.result) }.getOrNull() else null
+    }
     val title = when {
         panel != null -> "Displayed " + panel.title
         card.server -> "Server · ${card.name}"
+        ability != null -> ability.title
         card.name == DeviceMcp.READ -> "Read web page"
         card.name == DeviceMcp.WIKI -> "Wikipedia"
         card.name == DeviceMcp.SEARCH -> "Search this chat’s pages"
@@ -361,6 +370,10 @@ private fun ToolTile(card: ToolCard, active: Boolean) {
     val summary = remember(card) {
         when {
             card.server || card.stage != "Completed" -> card.stage
+            live != null && ability != null -> liveSummary(ability, live)
+            ability?.group == ToolGroup.Phone -> "Opened in another app · Check there to finish"
+            ability == Ability.Location -> "Shared an approximate position for this request"
+            ability == Ability.Agenda -> "Shared calendar details for this request"
             page != null -> page.title
             matches != null -> when {
                 matches.searched == 0 -> "No saved pages in this chat"
@@ -384,6 +397,9 @@ private fun ToolTile(card: ToolCard, active: Boolean) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(when (card.name) {
                     "calculator" -> Icons.Rounded.Calculate
+                    Ability.Web.tool, Ability.Places.tool -> Icons.Rounded.Public
+                    Ability.Weather.tool -> Icons.Rounded.WbSunny
+                    Ability.Location.tool -> Icons.Rounded.LocationOn
                     DeviceMcp.TIME -> Icons.Rounded.Schedule
                     DeviceMcp.WIKI, DeviceMcp.READ -> Icons.Rounded.Public
                     DeviceMcp.SEARCH -> Icons.AutoMirrored.Rounded.ManageSearch
@@ -404,10 +420,15 @@ private fun ToolTile(card: ToolCard, active: Boolean) {
                     PanelView(panel, Modifier.padding(top = 12.dp), title = false)
                     HorizontalDivider(Modifier.padding(top = 12.dp), color = colors.outlineVariant)
                 }
+                if (live != null && ability != null) {
+                    Spacer(Modifier.height(12.dp))
+                    LiveResults(ability, live)
+                }
                 SelectionContainer {
                     Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Call · " + card.id, style = fonts.bodySmall)
                         if (card.server) Text("Managed by the remote server.", style = fonts.bodyMedium)
+                        else if (live != null) Text(card.arguments, fontFamily = FontFamily.Monospace, style = fonts.bodySmall)
                         else if (page != null) {
                             Text(page.url, style = fonts.bodySmall, color = colors.primary)
                             Text(page.text, style = fonts.bodyMedium)

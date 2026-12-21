@@ -19,7 +19,7 @@ object Requests {
         val body = obj("model" to chat.model, "stream" to profile.stream, "temperature" to controls.temperature)
         if (tools.isNotEmpty()) body.put("tools", JSONArray(tools.map { it.build(classic) }))
         val history = JSONArray()
-        val instructions = controls.instructions.trim()
+        val instructions = AssistantPrompt.build(controls.instructions, tools, messages.lastOrNull { it.role == Role.User }?.voice == true)
         if (classic) {
             if (instructions.isNotEmpty()) history.put(obj("role" to "system", "content" to instructions))
             if (profile.usage && profile.stream) body.put("stream_options", obj("include_usage" to true))

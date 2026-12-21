@@ -91,6 +91,7 @@ private fun Workspace.requestFile(kind: Pick) {
 fun PlusMenu(w: Workspace, voice: () -> Unit, mic: (() -> Unit)? = null, expand: (() -> Unit)? = null) {
     var show by remember { mutableStateOf(false) }
     var web by remember { mutableStateOf(false) }
+    var notebook by remember { mutableStateOf(false) }
     val assistant = w.inAssistant
     val call = w.page == Page.Voice && !assistant
     val canAct = (!w.busy || w.voice.active) && w.chat?.archived != true
@@ -113,6 +114,8 @@ fun PlusMenu(w: Workspace, voice: () -> Unit, mic: (() -> Unit)? = null, expand:
                 action("Open Nostos", Icons.AutoMirrored.Rounded.OpenInNew) { expand?.invoke() ?: voice() }
             } else {
                 action("Web search", Icons.Rounded.Public) { web = true }
+                if (!call && w.chat?.temporary == false && w.profile != null)
+                    action("Notebook", Icons.Rounded.Bookmarks) { notebook = true }
                 action("Tools & MCP", Icons.Rounded.Handyman) { w.navigate(Page.Tools, w.profile) }
                 if (call) action("Microphone controls", Icons.Rounded.Tune) { mic?.invoke() ?: voice() }
                 else action("Voice mode", Icons.Rounded.GraphicEq, voice)
@@ -120,34 +123,5 @@ fun PlusMenu(w: Workspace, voice: () -> Unit, mic: (() -> Unit)? = null, expand:
         }
     }
     if (web) WebOptions(w) { web = false }
-}
-
-@Composable
-private fun WebOptions(w: Workspace, close: () -> Unit) {
-    val c = w.chat ?: return
-    val policy = w.policy.device
-    val enabled = w.policy.restrict(c.controls).device
-    fun update(value: DeviceAccess) {
-        w.change(c.id) { it.copy(controls = it.controls.copy(device = value)) }
-    }
-    Sheet("Web search", close) {
-        Caption("Search works on excerpts saved in this chat. To look up new material, give the model a public HTTPS link or a Wikipedia topic. No hosted search account is required.")
-        if (w.voice.active) Hint("End the call to change tools for this chat.")
-        Panel {
-            Toggle("Search saved pages", enabled.search, "Search this conversation on the phone.", policy.search && !w.busy) {
-                update(enabled.copy(search = it))
-            }
-            Rule()
-            Toggle("Read a web page", enabled.pages, "The site sees your IP and the exact URL. A text excerpt goes to your model.", policy.pages && !w.busy) {
-                update(enabled.copy(pages = it))
-            }
-            Rule()
-            Toggle("Wikipedia", enabled.wikipedia, "Look up a named article on Wikipedia and return its excerpt.", policy.wikipedia && !w.busy) {
-                update(enabled.copy(wikipedia = it))
-            }
-        }
-        Caption("Unavailable switches are controlled by ${w.profile?.name.orEmpty()}.")
-        TextButton({ close(); w.navigate(Page.Tools, w.profile) }) { Text("Tools & MCP") }
-        Primary("Done", click = close)
-    }
+    if (notebook) w.profile?.let { NotebookSheet(w, it) { notebook = false } }
 }

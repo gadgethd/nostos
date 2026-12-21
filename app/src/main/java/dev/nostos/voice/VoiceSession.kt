@@ -93,8 +93,7 @@ class VoiceSession(
     private var connected = false
     private var calls = RealtimeCalls()
     private val seenCalls = mutableSetOf<String>()
-    private var round = 0
-    private var turnCalls = 0
+    private var budget = ToolBudget()
     private var wantsResponse = false
     private var generating = false
     private var responseId = ""
@@ -427,8 +426,7 @@ class VoiceSession(
         val version = ++turnVersion
         emit(state.copy(turns = state.turns + 1, turnId = activeTurn, firstAudioMs = null, level = 0f))
         if (rtMode) {
-            round = 0
-            turnCalls = 0
+            budget = ToolBudget()
             calls = RealtimeCalls()
             val user = Message(role = Role.User, voice = true, text = "Voice message", turnId = activeTurn,
                 note = "No transcript available. Microphone audio isn’t saved.")
@@ -681,8 +679,8 @@ class VoiceSession(
                 val actions = calls.finish(r)
                 val version = turnVersion
                 if (actions.isNotEmpty()) {
-                    turnCalls += actions.size
-                    requireSafe(++round <= 4 && turnCalls <= 8 && actions.all { seenCalls.add(it.id) },
+                    budget.accept(actions.map { it.name })
+                    requireSafe(actions.all { seenCalls.add(it.id) },
                         "Repeated or excessive Realtime tool call blocked.")
                     phase(Phase.Tool)
                     watchdog?.cancel()
@@ -692,11 +690,11 @@ class VoiceSession(
                         for (action in actions) {
                             if (action.name != dev.nostos.tools.ShowPanel.NAME) finishSegment()
                             val prev = requireNotNull(output)
-                            val card = ToolCard(action.id, action.name, action.arguments, round = round)
+                            val card = ToolCard(action.id, action.name, action.arguments, round = budget.rounds)
                             save(prev.copy(cards = prev.cards + card))
                             val result = withContext(Dispatchers.IO) { tools.execute(activeTurn, card) }
                             ensureActive()
-                            save(prev.copy(cards = prev.cards + result))
+                            save(prev.copy(cards = prev.cards + result.forHistory()))
                             requireNotNull(wire).toolResult(result)
                         }
                         // Display-only tools render at once, even when the introduction is still playing.
@@ -705,7 +703,7 @@ class VoiceSession(
                         // including the interval before response.created assigns its ID.
                         responseId = ""
                         wantsResponse = true
-                        requireNotNull(wire).requestResponse()
+                        requireNotNull(wire).requestResponse(finish = budget.finished)
                         phase(Phase.Thinking)
                         timeout()
                     }
@@ -743,8 +741,11 @@ class VoiceSession(
         }
         val retry = if (role == Service.Speech && !rtMode && state.firstAudioMs == null)
             config.tts?.speechRetry(settings, output, problem?.status) else null
+        val review = if (rtMode && !connected && problem?.missingContextConfirmation == true) {
+            config.profile.realtimeScope(settings).takeIf { it.isNotEmpty() }?.let { ContextReview(config.chat.id, it) }
+        } else null
         end(reason, disconnected = true, issue = CallFailure(stage, problem?.status,
-            reason.removePrefix("$stage failed. "), role, retry))
+            reason.removePrefix("$stage failed. "), role, retry, review))
     }
     fun end(note: String = "", disconnected: Boolean = false, issue: CallFailure? = null) {
         if (!lifetime.isActive) return

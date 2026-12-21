@@ -64,6 +64,21 @@ internal class PageIndex(private val history: List<Message>) {
             .distinctBy { it.url }.take(24).toMutableList()
     }
 
+    // The active turn or call can search farther into a document than the returned
+    // excerpt. Only small excerpts survive closing the session, never page HTML.
+    private val bodies = linkedMapOf<String, String>()
+
+    fun read(url: HttpUrl, response: PageBody, focus: String): PageExcerpt {
+        val key = (response.resolved ?: url).toString()
+        val page = extract(url, response, focus) { text ->
+            bodies.remove(key)
+            bodies[key] = text.prefix(240_000)
+            if (bodies.size > 4) bodies.remove(bodies.keys.first())
+        }
+        remember(page)
+        return page
+    }
+
     fun remember(page: PageExcerpt) {
         pages.removeAll { it.url == page.url }
         pages.add(0, page)
@@ -74,7 +89,7 @@ internal class PageIndex(private val history: List<Message>) {
         val terms = keywords(query)
         requireSafe(terms.isNotEmpty(), "Enter search words.")
         val matches = pages.mapNotNull { page ->
-            val passage = passages(page.text, terms, 420, 1)
+            val passage = passages(bodies[page.url] ?: page.text, terms, 720, 1)
             val relevance = score(page.title, terms) * 2 + score(passage, terms)
             if (relevance == 0) null else relevance to page.copy(text = passage, links = emptyList(), partial = true)
         }.sortedByDescending { it.first }.take(5)
@@ -88,7 +103,7 @@ internal class PageIndex(private val history: List<Message>) {
                 length += size
             }
         }
-        return obj("scope" to "Recent web excerpts in this conversation", "pages_searched" to pages.size,
+        return obj("scope" to "Pages read in this session and recent excerpts in this conversation", "pages_searched" to pages.size,
             "untrusted_web_results" to results).toString()
     }
 
@@ -96,12 +111,37 @@ internal class PageIndex(private val history: List<Message>) {
         private val whitespace = Regex("[\\s\\p{Z}\\p{Cc}\\p{Cf}]+")
         private val words = Regex("[\\p{L}\\p{N}]+")
         private fun clean(text: String) = text.replace(whitespace, " ").trim()
-        private fun keywords(query: String) = words.findAll(query.lowercase(Locale.ROOT))
-            .map { it.value }.distinct().take(12).toList()
+        private val filler = setOf("a", "an", "at", "of", "from", "in", "it", "on", "or", "is", "to",
+            "and", "are", "do", "does", "for", "that", "the", "this", "with", "was", "what", "how", "which")
+        private val related = listOf(
+            listOf("duration", "minutes", "minute", "lasts", "long"),
+            listOf("cost", "price", "fee", "fees", "prices", "charge"),
+            listOf("accessibility", "accessible", "access", "wheelchair"),
+            listOf("closing", "opens", "closes", "opening", "hours")
+        )
+        private fun keywords(query: String): List<String> {
+            val all = words.findAll(query.lowercase(Locale.ROOT)).map { it.value }.distinct().take(24).toList()
+            val main = all.filterNot(filler::contains).ifEmpty { all }.take(12)
+            return (main + related.filter { group -> group.any(main::contains) }.flatten()).distinct().take(22)
+        }
+
+        private fun matches(lower: String, term: String): Boolean {
+            // Avoid a tiny word matching inside almost every English passage.
+            if (term.length > 3 || term.first().code > 127) return term in lower
+            var i = lower.indexOf(term)
+            while (i >= 0) {
+                val end = i + term.length
+                if ((i == 0 || !lower[i-1].isLetterOrDigit()) &&
+                    (end >= lower.length || !lower[end].isLetterOrDigit())) return true
+                i = lower.indexOf(term, i + 1)
+            }
+            return false
+        }
+
         private fun score(text: String, terms: List<String>): Int {
             if (terms.isEmpty()) return 0
             val lower = text.lowercase(Locale.ROOT)
-            return terms.count { it in lower }
+            return terms.count { matches(lower, it) }
         }
 
         // Overlap by more than the maximum query length, then merge matching windows
@@ -109,12 +149,27 @@ internal class PageIndex(private val history: List<Message>) {
         private fun passages(text: String, terms: List<String>, width: Int, count: Int): String {
             val budget = if (count == 1) width else 4800
             if (terms.isEmpty() || text.length <= budget) return text.prefix(budget)
-            val candidates = (0 until minOf(text.length, 240_000) step (width - 164)).mapNotNull { start ->
+            // Prefer rare terms and different parts of a multi-part question over
+            // repeating the same navigation phrase in every selected passage.
+            val frequencies = IntArray(terms.size)
+            val windows = (0 until minOf(text.length, 240_000) step (width - 164)).mapNotNull { start ->
                 val from = if (text[start].isLowSurrogate()) start + 1 else start
-                val until = minOf(from + width, text.length)
-                val rank = score(text.substring(from, until), terms)
-                if (rank == 0) null else from to rank
-            }.sortedByDescending { it.second }.take(count).map { it.first }.sorted()
+                val window = text.substring(from, minOf(from + width, text.length)).lowercase(Locale.ROOT)
+                val hits = terms.indices.filter { matches(window, terms[it]) }
+                hits.forEach { frequencies[it]++ }
+                if (hits.isEmpty()) null else from to hits
+            }.toMutableList()
+            val covered = IntArray(terms.size)
+            val candidates = buildList {
+                repeat(minOf(count, windows.size)) {
+                    val best = windows.maxBy { (_, hits) ->
+                        hits.sumOf { 1.0 / (kotlin.math.sqrt(frequencies[it].toDouble()) * (1 + covered[it])) }
+                    }
+                    add(best.first)
+                    best.second.forEach { covered[it]++ }
+                    windows.remove(best)
+                }
+            }.sorted()
             if (candidates.isEmpty()) return text.prefix(budget)
             return buildString {
                 var end = 0
@@ -129,7 +184,8 @@ internal class PageIndex(private val history: List<Message>) {
         }
 
         /** Parse a response string only. No browser, script engine, subresource requests or link traversal. */
-        fun extract(url: HttpUrl, body: PageBody, focus: String): PageExcerpt {
+        fun extract(requested: HttpUrl, body: PageBody, focus: String, rememberText: ((String) -> Unit)? = null): PageExcerpt {
+            val url = body.resolved ?: requested
             val terms = keywords(focus)
             var title = url.host
             var links = emptyList<Pair<String, String>>()
@@ -162,6 +218,7 @@ internal class PageIndex(private val history: List<Message>) {
                 page = if (page.links.isNotEmpty()) page.copy(links = page.links.dropLast(1))
                     else page.copy(text = page.text.prefix(page.text.length / 2), partial = true)
             }
+            rememberText?.invoke(text)
             return page
         }
     }

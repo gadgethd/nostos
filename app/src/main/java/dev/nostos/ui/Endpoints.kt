@@ -339,7 +339,7 @@ fun EndpointEditor(w: Workspace) {
     }
     if (discard) Confirm("Discard these changes?", "Unsaved choices and edited keys will be lost.", "Discard",
         { discard = false }, true) { if (welcome) w.startOffline() else w.back() }
-    if (deleting) Confirm("Remove server?", "This removes unused credentials. Chats and other profiles that depend on this server must be handled first.",
+    if (deleting) Confirm("Remove server?", "This deletes this profile’s notebook and unused credentials. Chats and other profiles that depend on this server must be handled first.",
         "Remove", { deleting = false }, true) { w.removeProfile(p); w.back() }
 }
 

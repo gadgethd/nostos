@@ -83,6 +83,48 @@ class RealtimeUiTest {
         waitFor { audio.listening }
     }
 
+    @Test fun missingContextConfirmationCanBeReviewedDeclinedAndThenRetriedForThisRoute() {
+        peer.limit = null
+        socket.enqueue(MockResponse().withWebSocketUpgrade(peer))
+        icon("Voice mode").performClick()
+        waitFor { w.voice.failure != null }
+        val issue = requireNotNull(w.voice.failure)
+        assertFalse(audio.listening || peer.receivedFrames || peer.committed)
+        assertNotNull(issue.contextReview)
+        tap("Review context limit")
+        text("Allow unconfirmed context limit?").assertIsDisplayed()
+        text("Cancel").performClick()
+        ui.waitForIdle()
+        assertFalse(server.acceptsMissingLimit(w.voiceSettings))
+        assertEquals(1, socket.requestCount)
+        val next = PanelPeer().apply { limit = null }
+        socket.enqueue(MockResponse().withWebSocketUpgrade(next))
+        tap("Review context limit")
+        text("Allow & retry").performClick()
+        waitFor { audio.listening }
+        assertEquals(2, socket.requestCount)
+        assertTrue(server.acceptsMissingLimit(w.voiceSettings))
+        assertFalse(server.acceptsMissingLimit(w.voiceSettings.copy(realtimeModel = "Other")))
+        assertFalse(server.cancelsWithoutTrim(w.voiceSettings))
+        assertFalse(next.committed)
+        assertFalse(ui.runOnIdle { w.acceptContextLimit(issue) })
+        icon("End call").performClick()
+        waitFor { !audio.listening }
+        assertEquals(0, chat.requestCount)
+    }
+
+    @Test fun explicitAutomaticTrimmingNeverOffersAnException() {
+        peer.limit = "auto"
+        socket.enqueue(MockResponse().withWebSocketUpgrade(peer))
+        icon("Voice mode").performClick()
+        waitFor { w.voice.failure != null }
+        assertNull(w.voice.failure?.contextReview)
+        text("Review context limit").assertDoesNotExist()
+        assertFalse(audio.listening || peer.receivedFrames || peer.committed)
+        assertFalse(server.acceptsMissingLimit(w.voiceSettings))
+        assertEquals(1, socket.requestCount)
+    }
+
     @Test fun androidSilencingDisconnectsRealtimeWithoutCommittingThePartialTurn() {
         val id = w.chat!!.id
         begin()
@@ -278,6 +320,7 @@ class RealtimeUiTest {
 
 /** Intentionally omits one microphone transcript. All audio is synthetic, 24 kHz PCM16. */
 private class PanelPeer : WebSocketListener() {
+    @Volatile var limit: String? = "disabled"
     @Volatile var replacePanel = false
     @Volatile var receivedFrames = false
     @Volatile var committed = false
@@ -297,7 +340,12 @@ private class PanelPeer : WebSocketListener() {
             webSocket.send(obj("type" to type, *fields).toString())
         }
         when (event.str("type")) {
-            "session.update" -> emit("session.updated", "session" to event.getJSONObject("session"))
+            "session.update" -> {
+                val session = event.getJSONObject("session")
+                check(session.str("truncation") == "disabled")
+                session.put("truncation", limit)
+                emit("session.updated", "session" to session)
+            }
             "input_audio_buffer.append" -> receivedFrames = true
             "input_audio_buffer.commit" -> {
                 committed = true

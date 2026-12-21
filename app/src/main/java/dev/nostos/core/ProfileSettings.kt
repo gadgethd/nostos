@@ -27,10 +27,15 @@ data class Check(
 }
 
 data class ToolPolicy(
-    val calculator: Boolean = true, val device: DeviceAccess = DeviceAccess(),
-    val mcp: McpConnection? = null, val yolo: Boolean = false,
+    val calculator: Boolean = true, val device: DeviceAccess = DeviceAccess(pages = true, search = true, clock = true),
+    val connections: List<McpConnection> = emptyList(), val yolo: Boolean = false,
+    val assistant: Set<Ability> = Ability.starter,
+    val defaultRemote: Set<String> = emptySet(),
+    val offerAssistant: Boolean = false,
 ) {
-    fun defaults() = Controls(calculator = if (calculator) Permission.Ask else Permission.Off, device = device)
+    val reviewed get() = connections.flatMap { it.tools }.map { it.identity }.toSet()
+    fun defaults() = Controls(calculator = if (calculator) Permission.Ask else Permission.Off, device = device,
+        assistant = assistant, remoteTools = defaultRemote.intersect(reviewed))
 
     /** Never escalate a chat to match a newly granted profile permission. */
     fun restrict(chat: Controls) = chat.copy(
@@ -42,13 +47,19 @@ data class ToolPolicy(
             search = device.search && chat.device.search,
             clock = device.clock && chat.device.clock,
         ),
-        remoteTools = chat.remoteTools.intersect(mcp?.tools.orEmpty().map { it.identity }.toSet())
+        assistant = assistant.intersect(chat.assistant),
+        remoteTools = chat.remoteTools.intersect(reviewed)
     )
 
-    fun json() = obj("calculator" to calculator, "device" to device.json(), "mcp" to mcp?.json(), "yolo" to yolo)
+    fun json() = obj("calculator" to calculator, "device" to device.json(), "yolo" to yolo,
+        "connections" to JSONArray(connections.map { it.json() }), "assistant" to assistant.ids(),
+        "defaultRemote" to JSONArray(defaultRemote), "offerAssistant" to offerAssistant)
     companion object {
         fun read(j: JSONObject) = ToolPolicy(j.optBoolean("calculator", true), DeviceAccess.read(j.optJSONObject("device")),
-            j.optJSONObject("mcp")?.let(McpConnection::read), j.optBoolean("yolo"))
+            if (j.has("connections")) j.optJSONArray("connections").objects().map(McpConnection::read)
+            else listOfNotNull(j.optJSONObject("mcp")?.let(McpConnection::read)), j.optBoolean("yolo"),
+            Ability.read(j.optJSONArray("assistant")), j.optJSONArray("defaultRemote").strings().toSet(),
+            j.optBoolean("offerAssistant", !j.has("assistant")))
     }
 }
 
@@ -97,5 +108,5 @@ fun Profile.suggestedVoice(): VoiceSettings {
 fun ToolPolicy.forModel(chat: Controls, model: ModelInfo): Controls {
     val allowed = restrict(chat)
     return if (model.tools != false) allowed else allowed.copy(calculator = Permission.Off,
-        device = DeviceAccess(), panel = Permission.Off, remoteTools = emptySet())
+        device = DeviceAccess(), panel = Permission.Off, remoteTools = emptySet(), assistant = emptySet())
 }

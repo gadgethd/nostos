@@ -67,6 +67,14 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
                 bytes INTEGER NOT NULL, checksum INTEGER NOT NULL, partial INTEGER NOT NULL)""")
             migrateProfiles(db)
         }
+        if (oldVersion < 4 && newVersion >= 4) {
+            db.execSQL("""CREATE TABLE notebook(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                profile TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                task INTEGER NOT NULL, body TEXT NOT NULL, category TEXT NOT NULL,
+                done INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)""")
+            db.execSQL("CREATE INDEX by_owner ON notebook(profile, done, id)")
+        }
     }
 
     /** Runs inside SQLiteOpenHelper's upgrade transaction. A failed upgrade is rolled back. */
@@ -111,7 +119,7 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
                 transcription = global.transcription.takeIf { old.id == global.realtime }.orEmpty()
             )
             val policy = if (old.id == owner) ToolPolicy(prefs.defaultCalc != Permission.Off,
-                prefs.defaultDevice, prefs.mcp) else ToolPolicy()
+                prefs.defaultDevice, listOfNotNull(prefs.mcp), assistant = emptySet()) else ToolPolicy(device = DeviceAccess(), assistant = emptySet())
             val updated = old.clearObservations().copy(settings = ProfileSettings(
                 voice.copy(prewarm = global.prewarm.filter { it.profileId == old.id }.toSet()), policy))
             check(db.update("profiles", ContentValues().apply { put("data", updated.json().toString()) },
@@ -272,7 +280,7 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
     }
 
     companion object {
-        const val VERSION = 3
+        const val VERSION = 4
         fun createV1(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE preferences(id INTEGER PRIMARY KEY, data TEXT NOT NULL)")
             db.execSQL("CREATE TABLE profiles(id TEXT PRIMARY KEY, data TEXT NOT NULL)")

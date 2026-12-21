@@ -21,7 +21,7 @@ import dev.nostos.ui.NostosTheme
 class AssistantActivity : ComponentActivity() {
     private val state get() = (application as Nostos).workspace
     private var closed = false
-    private var dismissing = false
+    private var dismissing by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,7 +54,7 @@ class AssistantActivity : ComponentActivity() {
                     }
                 }
                 BackHandler { dismiss() }
-                AssistantOverlay(state, onClose = ::dismiss, opening = starting,
+                AssistantOverlay(state, onClose = ::dismiss, opening = starting, closing = dismissing,
                     expand = { settings -> state.expandAssistant { close(true, settings) } })
             }
         }
@@ -63,7 +63,13 @@ class AssistantActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(Intent(Intent.ACTION_ASSIST))
     }
+    override fun onResume() {
+        super.onResume()
+        state.phone.resume(this)
+    }
+
     override fun onPause() {
+        state.phone.pause(this)
         if (state.inAssistant) state.pauseAudio()
         super.onPause()
     }

@@ -40,6 +40,7 @@ class DeviceToolsUiTest {
         try {
             deviceServer().use { server ->
                 val p = Profile(name = "Test", model = "Orion", base = server.base(), trusted = true)
+                    .withTools(ToolPolicy(device = DeviceAccess()))
                 db.save(p)
                 db.preferences(Preferences(selected = p.id, welcomeDone = true, hideHosts = true))
                 val w = Workspace(app,db)
@@ -52,7 +53,7 @@ class DeviceToolsUiTest {
                 }
                 ui.runOnIdle { w.navigate(Page.Tools) }
                 tap("Wikipedia")
-                tap("Web search")
+                tap("Search saved pages")
                 ui.waitUntil(5_000) { db.profiles().single().settings.tools.device.count == 2 }
                 assertEquals(0,w.chat!!.controls.device.count)
                 tap("Tools in this chat")

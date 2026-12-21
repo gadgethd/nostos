@@ -213,6 +213,7 @@ internal fun CallControls(w: Workspace, close: () -> Unit, setup: () -> Unit) {
 internal fun CallFailureSheet(w: Workspace, retry: () -> Unit, settings: () -> Unit) {
     val issue = w.voice.failure ?: return
     var details by remember(issue) { mutableStateOf(false) }
+    var review by remember(issue) { mutableStateOf(false) }
     val parts = issue.speechRetry
     if (parts != null && w.playing == parts.message) {
         Sheet("Playing reply in parts", w::stopPlayback) {
@@ -241,7 +242,10 @@ internal fun CallFailureSheet(w: Workspace, retry: () -> Unit, settings: () -> U
                     if (w.voice.handsFree) "Hands-free" else "Push to talk").joinToString("\n"))
             }
         }
-        if (parts != null && w.retrySpeaker(issue) != null) {
+        if (issue.contextReview != null) {
+            Primary("Review context limit", Icons.Rounded.Tune, !w.busy) { review = true }
+            Secondary("Retry without allowing", !w.busy) { w.dismissFailure(); retry() }
+        } else if (parts != null && w.retrySpeaker(issue) != null) {
             Primary("Hear reply in parts", Icons.Rounded.PlayArrow, !w.busy, click = w::offerSpeechRetry)
             Secondary("Restart call") { w.dismissFailure(); retry() }
         } else {
@@ -259,5 +263,12 @@ internal fun CallFailureSheet(w: Workspace, retry: () -> Unit, settings: () -> U
             }
         } else Secondary("Check settings") { settings() }
         TextButton(w::dismissFailure, Modifier.align(Alignment.CenterHorizontally)) { Text("Dismiss") }
+    }
+    if (review && issue.contextReview != null) Confirm("Allow unconfirmed context limit?",
+        "${voiceDestination(w)}\n\n" +
+            "This server may drop older messages without warning. Nostos will keep asking it to preserve the full context and block any explicit automatic trimming.\n\n" +
+            "Remember this choice for this Realtime model and route in this profile, then restart the call. You can turn it off in Realtime settings.",
+        "Allow & retry", { review = false }) {
+        if (w.acceptContextLimit(issue)) retry() else w.notify("The call changed. Check Realtime settings.")
     }
 }

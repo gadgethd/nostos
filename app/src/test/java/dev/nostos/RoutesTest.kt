@@ -135,10 +135,13 @@ class RoutesTest {
         val f = obj("type" to "audio/pcm", "rate" to 24000)
         val session = obj("audio" to obj("input" to obj("format" to f, "turn_detection" to JSONObject.NULL),
             "output" to obj("format" to f)))
+        assertTrue(assertThrows(Problem::class.java) { Realtime.confirm(session) }.missingContextConfirmation)
         Realtime.confirm(session, true)
-        for (key in listOf("auto", "enabled")) assertThrows(Problem::class.java) {
-            Realtime.confirm(session.put("truncation", key), true)
+        for (key in listOf("auto", "enabled", JSONObject.NULL)) {
+            val blocked = assertThrows(Problem::class.java) { Realtime.confirm(session.put("truncation", key), true) }
+            assertFalse(blocked.missingContextConfirmation)
         }
+        assertFalse(apiError(400, obj("error" to obj("message" to "missing truncation"))).missingContextConfirmation)
         session.remove("truncation")
         assertThrows(Problem::class.java) { Realtime.confirm(session.put("type", "transcription"), true) }
     }

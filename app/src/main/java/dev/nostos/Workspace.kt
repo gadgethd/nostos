@@ -34,11 +34,14 @@ class Confirmation(val title: String, val details: String, val action: String, v
 
 /** One foreground conversation at a time. All durable state goes through one ordered writer. */
 @Stable
-class Workspace(
+class Workspace internal constructor(
     private val app: Application,
     private val db: History = History(app),
     private val deviceFactory: () -> VoiceDevice = { AudioDevice(app) },
+    lookupRequest: (suspend (okhttp3.HttpUrl, org.json.JSONObject?) -> org.json.JSONObject)? = null,
+    pageRequest: (suspend (okhttp3.HttpUrl) -> PageBody)? = null,
 ) {
+    internal val phone = AndroidPhone()
     private val vault = Vault(app)
     private fun checkAccess(destination: Destination) {
         val granted = PackageManager.PERMISSION_GRANTED
@@ -54,6 +57,8 @@ class Workspace(
         keys.get(base, ref, vault)
     } else transport
     private val mcp = McpClient(transport)
+    private val live = LiveInformation(lookupRequest ?: transport::lookup, phone::position)
+    private val readPage: suspend (okhttp3.HttpUrl) -> PageBody = pageRequest ?: transport::page
     private val dbThread = Dispatchers.IO.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
         notify(failure(error))
@@ -431,6 +436,81 @@ class Workspace(
         val owner = profiles.find { it.id == p.id } ?: return
         updateCatalog(owner.withTools(policy))
     }
+    /** One explicit choice can enable tools on a profile and its visible chat. Never touch other chats. */
+    fun assistantTools(owner: Profile, enable: Set<Ability>, applyHere: Boolean) {
+        if (busy || pendingEditor || profiles.none { it == owner }) return
+        val old = owner.settings.tools
+        val removed = old.assistant - enable
+        tools(owner, old.copy(assistant = enable, offerAssistant = false))
+        val c = chat?.takeIf { it.profileId == owner.id } ?: return
+        val add = if (applyHere) enable - old.assistant else emptySet()
+        if (removed.isNotEmpty() || add.isNotEmpty()) change(c.id) {
+            it.copy(controls = it.controls.copy(assistant = (it.controls.assistant - removed) + add))
+        }
+    }
+
+    /** A deliberate opt-in from the upgrade prompt, including search within public sources. */
+    fun enableStarter(owner: Profile) {
+        if (busy || pendingEditor || owner !in profiles) return
+        fun DeviceAccess.research() = copy(pages = true, search = true, clock = true)
+        val old = owner.settings.tools
+        tools(owner, old.copy(device = old.device.research(), assistant = old.assistant + Ability.starter,
+            offerAssistant = false))
+        val c = chat?.takeIf { it.profileId == owner.id } ?: return
+        change(c.id) {
+            it.copy(controls = it.controls.copy(device = it.controls.device.research(),
+                assistant = it.controls.assistant + Ability.starter))
+        }
+    }
+
+    fun setChatTools(enable: Set<Ability>) {
+        val c = chat ?: return
+        change(c.id) { it.copy(controls = it.controls.copy(assistant = policy.assistant.intersect(enable))) }
+    }
+
+    internal suspend fun lookup(
+        ability: Ability, input: String, site: String = "", recency: Recency = Recency.All, news: Boolean = false
+    ): org.json.JSONObject {
+        val c = chat ?: throw Problem("Open a chat first.")
+        val allowed = policy.restrict(c.controls).assistant
+        requireSafe(ability in allowed, "Enable this tool for this chat first.")
+        return withTimeoutOrNull(25_000) {
+            withContext(Dispatchers.IO) {
+                when (ability) {
+                    Ability.Web -> live.search(WebQuery.parse(obj("query" to input, "site" to site,
+                        "period" to recency.value, "kind" to if (news) "news" else "web")))
+                    Ability.Weather -> live.weather(obj("place" to input, "days" to 5), Ability.Location in allowed)
+                    else -> throw Problem("This lookup is unavailable.")
+                }
+            }
+        } ?: throw Problem("The lookup timed out. Nothing was retried.")
+    }
+
+    internal suspend fun readSource(raw: String, focus: String): PageExcerpt {
+        val c = chat ?: throw Problem("Open a chat first.")
+        requireSafe(!busy && policy.restrict(c.controls).device.pages, "Enable page reads for this chat.")
+        val url = PublicWeb.address(raw)
+        val body = readPage(url)
+        val result = withContext(Dispatchers.Default) { PageIndex.extract(url, body, focus.take(160)) }
+        requireSafe(chat?.id == c.id && chat?.let { policy.restrict(it.controls).device.pages } == true,
+            "Page access changed.")
+        return result
+    }
+
+    suspend fun notebookEntries(owner: Profile, query: String, kind: String, offset: Int) = withContext(dbThread) {
+        db.entries(owner.id, query, kind, limit = 51, offset = offset)
+    }
+
+    suspend fun updateNotebook(owner: Profile, entry: NotebookEntry, delete: Boolean) = withContext(dbThread) {
+        val changed = if (delete) db.deleteEntry(owner.id, entry.id)
+            else db.setDone(owner.id, entry.id, entry.body, !entry.done)
+        requireSafe(changed, "This item has changed. Reopen the notebook.")
+    }
+
+    suspend fun addNotebookItem(owner: Profile, task: Boolean, text: String, list: String) = withContext(dbThread) {
+        db.addEntry(owner.id, task, text, list)
+    }
+
     fun instructions(p: Profile, text: String) {
         val owner = profiles.find { it.id == p.id } ?: return
         updateCatalog(owner.copy(settings = owner.settings.copy(instructions = text)))
@@ -681,8 +761,13 @@ class Workspace(
         val effective = rule.forModel(c.controls, model)
         val memory = claims
         val dispatch: (String, String) -> Boolean = if (c.temporary) { turn, key -> memory.add("$turn/$key") } else db::claim
-        return ToolKit(effective, rule.mcp, mcp, approve, dispatch,
-            DeviceMcp(effective, messages, transport::page), rule.yolo,
+        val notebook: NotebookCall? = if (c.temporary) null else { ability, args ->
+            withContext(dbThread) { db.notebook(owner.id, ability, args) }
+        }
+        val assistant = AssistantTools(effective.assistant, live, phone, notebook)
+        return ToolKit(effective, rule.connections.firstOrNull(), mcp, approve, dispatch,
+            DeviceMcp(effective, messages, readPage, assistant = assistant), rule.yolo,
+            additional = rule.connections.drop(1),
             stillAllowed = {
                 val current = chat
                 current?.id == c.id && profile?.id == owner.id && profile?.settings?.tools == rule &&
@@ -940,6 +1025,18 @@ class Workspace(
         }
     }
 
+    /** Recheck the destination and active chat at the moment the user accepts. */
+    internal fun acceptContextLimit(issue: CallFailure): Boolean {
+        val review = issue.contextReview ?: return false
+        val owner = profile ?: return false
+        val v = owner.settings.voice
+        if (busy || voice.failure !== issue || chat?.id != review.chatId || issue.service != Service.Realtime ||
+            v.mode != VoiceMode.Realtime || review.scope.isEmpty() ||
+            profiles.none { it.id == v.realtime && it.realtimeScope(v) == review.scope }) return false
+        saveVoice(owner, v.copy(unconfirmedLimitScope = review.scope))
+        return true
+    }
+
     internal fun retrySpeaker(issue: CallFailure): Profile? {
         val retry = issue.speechRetry ?: return null
         val reply = messages.lastOrNull() ?: return null
@@ -1106,28 +1203,65 @@ class Workspace(
         saveVoice(p, voiceSettings.copy(handsFree = !voiceSettings.handsFree))
     }
 
-    suspend fun inspectMcp(url: String, lan: Boolean, key: String): List<ExternalTool> = withContext(Dispatchers.IO) {
-        mcp.discover(url, lan, "", key.trim())
-    }
-    suspend fun connectMcp(url: String, lan: Boolean, key: String, reviewed: List<ExternalTool>) {
-        val dest = Destination.parse(url, lan)
-        val owner = target ?: throw Problem("Choose a server first.")
-        val peers = profiles
-        val saved = withContext(NonCancellable + dbThread) {
-            val ref = if (key.isBlank()) "" else vault.put(dest.base, key.trim())
-            try {
-                val link = McpConnection(dest.base, dest.plain, ref, reviewed)
-                val updated = owner.withTools(owner.settings.tools.copy(mcp = link))
-                db.save(updated)
-                vault.forgetUnused(owner, peers.filterNot { it.id == updated.id } + updated)
-                updated
-            } catch (e: Exception) { vault.delete(ref); throw e }
+    suspend fun inspectMcp(url: String, lan: Boolean, key: String, saved: McpConnection? = null): ToolCatalog =
+        withContext(Dispatchers.IO) {
+            val dest = Destination.parse(url, lan)
+            requireSafe(saved == null || saved.url == dest.base, "Re-enter the key for this server.")
+            if (saved == null) mcp.catalog(dest.base, lan, "", key.trim())
+            else mcp.catalog(dest.base, lan, saved.credential)
         }
-        profiles = profiles.map { if (it.id == owner.id) saved else it }
+
+    suspend fun connectMcp(
+        owner: Profile, url: String, lan: Boolean, key: String, label: String, reviewed: List<ExternalTool>,
+        forNew: Boolean, forHere: Boolean, replacing: McpConnection? = null
+    ) {
+        val dest = Destination.parse(url, lan)
+        val rule = owner.settings.tools
+        requireSafe(!busy && !pendingEditor && target == owner, "Server settings changed. Review the tools again.")
+        requireSafe(replacing == null || replacing in rule.connections && replacing.url == dest.base,
+            "Review this server again.")
+        val remaining = rule.connections - listOfNotNull(replacing).toSet()
+        requireSafe(remaining.none { it.url == dest.base }, "This server is already connected. Review its tools below.")
+        requireSafe(remaining.size < 12, "Up to 12 MCP servers can be connected to a profile.")
+        requireSafe(reviewed.isNotEmpty() && reviewed.size + remaining.sumOf { it.tools.size } <= 64,
+            "Choose up to 64 tools across this profile’s MCP servers.")
+        requireSafe(label.length <= 40 && label.none { it.isISOControl() }, "Use a short label for this server.")
+        val peers = profiles
+        val originalChat = chat?.takeIf { it.profileId == owner.id }
+        val previous = replacing?.tools.orEmpty().map { it.identity }.toSet()
+        val selection = reviewed.map { it.identity }.toSet()
+        pendingEditor = true
+        try {
+            withContext(NonCancellable) {
+                val saved = withContext(dbThread) {
+                    val ref = replacing?.credential ?: if (key.isBlank()) "" else vault.put(dest.base, key.trim())
+                    try {
+                        val link = McpConnection(dest.base, dest.plain, ref, reviewed, label.trim())
+                        val updated = owner.withTools(rule.copy(connections = remaining + link,
+                            defaultRemote = (rule.defaultRemote - previous) + if (forNew) selection else emptySet()))
+                        db.save(updated)
+                        updated
+                    } catch (e: Exception) {
+                        if (replacing == null) vault.delete(ref)
+                        throw e
+                    }
+                }
+                profiles = peers.map { if (it.id == owner.id) saved else it }
+                if (originalChat != null && chat?.id == originalChat.id) change(originalChat.id) {
+                    it.copy(controls = it.controls.copy(remoteTools =
+                        (it.controls.remoteTools - previous) + if (forHere) selection else emptySet()))
+                }
+            }
+        } finally { pendingEditor = false }
     }
-    fun removeMcp() {
+
+    fun removeMcp(connection: McpConnection) {
         val owner = target ?: return
-        val next = owner.withTools(owner.settings.tools.copy(mcp = null))
+        val rule = owner.settings.tools
+        if (busy || pendingEditor || connection !in rule.connections) return
+        val ids = connection.tools.map { it.identity }.toSet()
+        val next = owner.withTools(rule.copy(connections = rule.connections - connection,
+            defaultRemote = rule.defaultRemote - ids))
         val peers = profiles.map { if (it.id == owner.id) next else it }
         profiles = peers
         write { db.save(next); vault.forgetUnused(owner, peers) }

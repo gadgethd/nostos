@@ -145,16 +145,17 @@ data class Controls(
     val remoteTools: Set<String> = emptySet(),
     val panel: Permission = Permission.Allow,
     val device: DeviceAccess = DeviceAccess(),
+    val assistant: Set<Ability> = emptySet(),
 ) {
     fun json() = obj("instructions" to instructions, "temperature" to temperature, "max" to maxOutput,
         "effort" to effort, "summary" to summary, "schema" to schema, "thinking" to thinking,
         "calculator" to calculator.name, "remote" to JSONArray(remoteTools), "panel" to panel.name,
-        "device" to device.json())
+        "device" to device.json(), "assistant" to assistant.ids())
     companion object {
         fun read(j: JSONObject) = Controls(j.str("instructions"), (j.opt("temperature") as? Number)?.toDouble(),
             j.number("max"), j.str("effort"), j.optBoolean("summary"), j.str("schema"), j.flag("thinking"),
             j.enum("calculator", Permission.Ask), j.optJSONArray("remote").strings().toSet(), j.enum("panel", Permission.Allow),
-            DeviceAccess.read(j.optJSONObject("device")))
+            DeviceAccess.read(j.optJSONObject("device")), Ability.read(j.optJSONArray("assistant")))
     }
 }
 
@@ -184,7 +185,15 @@ data class ToolCard(
     val id: String, val name: String, val arguments: String, val result: String = "",
     val stage: String = "Requested", val server: Boolean = false, val round: Int = 0, val offset: Int = 0,
 ) {
-    fun json() = obj("id" to id, "name" to name, "arguments" to arguments, "result" to result,
+    /** Private readings leave the phone once. Do not persist or replay raw tool results. */
+    fun forHistory() = when {
+        stage != "Completed" -> this
+        name == Ability.Location.tool -> copy(result = """{"shared":"Approximate position provided for that request only"}""")
+        name == Ability.Agenda.tool -> copy(result = """{"shared":"Agenda provided for that request only"}""")
+        else -> this
+    }
+
+    fun json() = obj("id" to id, "name" to name, "arguments" to arguments, "result" to forHistory().result,
         "stage" to stage, "server" to server, "round" to round, "offset" to offset)
     companion object {
         fun read(j: JSONObject) = ToolCard(j.str("id"), j.str("name"), j.str("arguments"),
@@ -350,11 +359,14 @@ data class Preferences(
     }
 }
 
-data class McpConnection(val url: String, val trusted: Boolean, val credential: String, val tools: List<ExternalTool>) {
-    fun json() = obj("url" to url, "trusted" to trusted, "credential" to credential, "tools" to JSONArray(tools.map { it.json() }))
+data class McpConnection(
+    val url: String, val trusted: Boolean, val credential: String, val tools: List<ExternalTool>,
+    val label: String = ""
+) {
+    fun json() = obj("url" to url, "trusted" to trusted, "credential" to credential, "tools" to JSONArray(tools.map { it.json() }), "label" to label)
     companion object {
         fun read(j: JSONObject) = McpConnection(j.str("url"), j.optBoolean("trusted"), j.str("credential"),
-            j.optJSONArray("tools").objects().map(ExternalTool::read))
+            j.optJSONArray("tools").objects().map(ExternalTool::read), j.str("label"))
     }
 }
 

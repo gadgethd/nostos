@@ -90,7 +90,7 @@ private fun Profile.reidentify(): Profile {
     )))
 }
 
-private fun Profile.references() = listOf(credential, settings.tools.mcp?.credential.orEmpty()) +
+private fun Profile.references() = listOf(credential) + settings.tools.connections.map { it.credential } +
     settings.overrides.values.map { it.credential }
 
 fun Vault.forgetUnused(old: Profile, remaining: List<Profile>) {

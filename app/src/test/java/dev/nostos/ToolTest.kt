@@ -131,7 +131,9 @@ class ToolTest {
             val changed = kit(transport,controls,connection,{ _, _ -> true }) { true }
             assertEquals(0,server.requestCount)
             server.handshake("Now something else")
-            assertEquals("Unconfirmed",changed.execute("turn",remote).stage)
+            val blocked = changed.execute("turn",remote)
+            assertEquals("Blocked", blocked.stage)
+            assertTrue(blocked.result.contains("Review the connection"))
             assertEquals(3,server.requestCount)
         }
     }

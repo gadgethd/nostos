@@ -22,7 +22,10 @@ import okio.BufferedSource
 import org.json.JSONException
 import org.json.JSONObject
 
-class Problem(val reason: String, val missingRoute: Boolean = false, val status: Int? = null, val stage: String = "") : IOException(reason)
+class Problem(
+    val reason: String, val missingRoute: Boolean = false, val status: Int? = null, val stage: String = "",
+    val missingContextConfirmation: Boolean = false,
+) : IOException(reason)
 fun requireSafe(condition: Boolean, reason: String) {
     if (!condition) throw Problem(reason)
 }
@@ -168,19 +171,36 @@ class Transport(
             .callTimeout(15, TimeUnit.SECONDS).build()
     }
 
-    internal suspend fun page(url: HttpUrl): PageBody {
+    internal suspend fun page(url: HttpUrl) = readPublicPage(url) { target ->
+        publicRequest(target, "text/html,text/plain,text/markdown", null, page = true) {
+            if (it.isSuccessful) PageStep.Content(it.pageBody()) else PageStep.Moved(it.header("Location"))
+        }
+    }
+
+    /** No API-profile credentials or cookie jar, including when a public provider shares an origin. */
+    internal suspend fun lookup(url: HttpUrl, body: JSONObject?): JSONObject {
+        val path = url.newBuilder().query(null).build().toString()
+        requireSafe(if (body != null) path == SEARCH_ENDPOINT && url.query == null
+            else path == GEOCODE_ENDPOINT || path == FORECAST_ENDPOINT, "Unknown information provider.")
+        return publicRequest(url, "application/json", body?.postBody()) { it.json(256_000) }
+    }
+
+    private suspend fun <T> publicRequest(
+        url: HttpUrl, accept: String, body: RequestBody?, page: Boolean = false, read: (Response) -> T
+    ): T {
         requireSafe(PublicWeb.address(url.toString()) == url, "Invalid web destination.")
         val dest = Destination.parse(url.newBuilder().query(null).build().toString(), false)
-        val builder = request(dest, url, "", "").header("Accept", "text/html,text/plain,text/markdown")
+        val builder = request(dest, url, "", "").header("Accept", accept)
+            .apply { if (body != null) post(body) }
             .header("User-Agent", "NostosReader/${dev.nostos.BuildConfig.VERSION_NAME} (https://github.com/gadgethd/nostos)")
         val sent = java.util.concurrent.atomic.AtomicBoolean()
         val client = publicPages.newBuilder().addNetworkInterceptor { chain ->
             val outbound = chain.request()
-            requireSafe(sent.compareAndSet(false, true) && outbound.url == url && outbound.method == "GET" &&
+            requireSafe(sent.compareAndSet(false, true) && outbound.url == url && outbound.method == (if (body == null) "GET" else "POST") &&
                 outbound.header("Authorization") == null && outbound.header("Cookie") == null, "Unexpected web request blocked.")
             chain.proceed(outbound)
         }.build()
-        return execute(client.newCall(builder.build()), Response::pageBody)
+        return execute(client.newCall(builder.build()), read, page && body == null)
     }
 
     private fun client(dest: Destination): OkHttpClient = shared.newBuilder()
@@ -222,7 +242,7 @@ class Transport(
         return execute(client(dest).newCall(builder.build()), read)
     }
 
-    private suspend fun <T> execute(call: Call, read: (Response) -> T): T =
+    private suspend fun <T> execute(call: Call, read: (Response) -> T, page: Boolean = false): T =
         suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
@@ -232,7 +252,8 @@ class Transport(
                 override fun onResponse(call: Call, response: Response) {
                     try {
                         val value = response.use {
-                            if (!it.isSuccessful) throw apiError(it.code,
+                            val moved = page && it.code in setOf(301, 302, 303, 307, 308)
+                            if (!it.isSuccessful && !moved) throw apiError(it.code,
                                 runCatching { parseObject(it.stringLimited(32_768)) }.getOrNull())
                             read(it)
                         }

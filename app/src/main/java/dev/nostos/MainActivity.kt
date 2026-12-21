@@ -66,7 +66,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        state.phone.resume(this)
+    }
+
     override fun onPause() {
+        state.phone.pause(this)
         if (!state.inAssistant) state.pauseAudio()
         super.onPause()
     }
@@ -178,13 +184,14 @@ fun ApprovalDialog(w: Workspace) {
     }
     val choice = w.consent ?: return
     val request = choice.request
+    val review = request.review
     val remote = request.destination
     val web = request.webHost
     val summary = remember(request) { if (remote == null) request.actionSummary() else null }
     val calculation = request.card.name == "calculator" && summary != null
     fun finish(yes: Boolean) { choice.decision.complete(yes) }
     AlertDialog(onDismissRequest = { finish(false) },
-        title = { Text(when {
+        title = { Text(review?.title ?: when {
             web != null -> "Read this web page?"
             remote != null -> "Approve external action?"
             request.card.name == DeviceMcp.TIME -> "Check local time?"
@@ -194,10 +201,13 @@ fun ApprovalDialog(w: Workspace) {
         }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (!calculation) Text(web ?: request.card.name, style = fonts.titleMedium)
-                if (web != null && remote != null) {
+                if (!calculation && review == null) Text(web ?: request.remoteName ?: request.card.name, style = fonts.titleMedium)
+                if (review != null) {
+                    if (review.summary.isNotBlank()) Text(review.summary, style = fonts.titleMedium)
+                    Text(review.disclosure, style = fonts.bodyMedium, color = colors.onSurfaceVariant)
+                } else if (web != null && remote != null) {
                     Text(remote, style = fonts.bodyMedium, fontFamily = FontFamily.Monospace)
-                    Hint("This site sees your IP address and the full path and query above. Check for private details. Nostos sends no cookies or server keys.",
+                    Hint("This site sees your IP address, path and query. Up to three redirects on this host are allowed. Nostos sends no cookies or server keys.",
                         warning = true)
                     Text("A text excerpt and links stay in this chat. Links are never opened automatically.", style = fonts.bodyMedium)
                 } else {

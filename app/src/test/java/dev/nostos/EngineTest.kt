@@ -94,11 +94,12 @@ class EngineTest {
             assertEquals("/nested/test/v1/chat/completions", start.path)
             assertTrue(JSONObject(start.body.readUtf8()).getBoolean("stream"))
             val follow = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages").objects()
-            assertEquals(listOf("user","assistant","tool","tool"), follow.map { it.str("role") })
-            assertEquals("op-1", follow[2].str("tool_call_id"))
-            assertEquals("42", follow[2].str("content"))
-            assertEquals("op-2", follow[3].str("tool_call_id"))
-            assertTrue("denied" in follow[3].str("content"))
+            assertEquals(listOf("system","user","assistant","tool","tool"), follow.map { it.str("role") })
+            assertTrue(follow.first().str("content").contains("consent"))
+            assertEquals("op-1", follow[3].str("tool_call_id"))
+            assertEquals("42", follow[3].str("content"))
+            assertEquals("op-2", follow[4].str("tool_call_id"))
+            assertTrue("denied" in follow[4].str("content"))
         }
     }
 

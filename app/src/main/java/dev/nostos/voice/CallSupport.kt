@@ -28,11 +28,15 @@ internal fun Profile.speechRetry(settings: VoiceSettings, answer: Message?, stat
     return if (parts.size > 1) SpeechRetry(answer.id, scope, parts.size) else null
 }
 
+/** Only created for an otherwise valid session.updated that omitted the requested setting. */
+data class ContextReview(val chatId: String, val scope: String)
+
 data class CallFailure(
     val stage: String, val status: Int?, val explanation: String, val service: Service?,
-    val speechRetry: SpeechRetry? = null,
+    val speechRetry: SpeechRetry? = null, val contextReview: ContextReview? = null,
 ) {
     val title get() = when {
+        contextReview != null -> "Check the context limit"
         stage == MIC_ACCESS -> "Microphone unavailable"
         status == 403 -> "$stage refused"
         else -> "$stage failed"
@@ -128,7 +132,7 @@ fun spokenDecision(text: String): Boolean? {
 
 internal fun Approval.prompt(): String {
     // Do not forward arbitrary tool arguments, a private URL or retrieved text to speech.
-    val action = when (card.name) {
+    val action = review?.spoken ?: when (card.name) {
         "calculator" -> return "Calculate what's shown? Yes or no?"
         DeviceMcp.TIME -> "check the time on this phone"
         DeviceMcp.READ -> "read the web page shown"

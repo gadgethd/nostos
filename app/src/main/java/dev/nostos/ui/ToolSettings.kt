@@ -13,10 +13,6 @@ import androidx.compose.ui.unit.dp
 import dev.nostos.*
 import dev.nostos.core.*
 import dev.nostos.net.*
-import kotlinx.coroutines.launch
-
-import androidx.activity.compose.BackHandler
-import kotlinx.coroutines.CancellationException
 
 @Composable
 fun ToolSettings(w: Workspace) {
@@ -29,26 +25,11 @@ fun ToolSettings(w: Workspace) {
         return
     }
     val policy = owner.settings.tools
-    val current = policy.mcp
+    val sameProfile = w.chat?.profileId == owner.id
     var yolo by remember { mutableStateOf(false) }
-    var discard by remember { mutableStateOf(false) }
     var controls by remember { mutableStateOf(false) }
-    var form by remember { mutableStateOf(false) }
-    var url by remember { mutableStateOf("") }
-    var lan by remember { mutableStateOf(false) }
-    var key by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf("") }
-    var working by remember { mutableStateOf(false) }
-    var tools by remember { mutableStateOf<List<ExternalTool>?>(null) }
-    var confirmed by remember { mutableStateOf(setOf<String>()) }
-    var remove by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    fun back() {
-        if (form && (url.isNotEmpty() || key.isNotEmpty())) discard = true
-        else w.back()
-    }
-    BackHandler(form, ::back)
-    PageForm("Tools & MCP", ::back) {
+    var notebook by remember { mutableStateOf(false) }
+    PageForm("Tools & MCP", w::back) {
         Text(owner.name, style = fonts.titleLarge)
         Caption("Profile permissions apply to chat, calls and the shortcut. A conversation can restrict them further.")
         Panel {
@@ -57,7 +38,28 @@ fun ToolSettings(w: Workspace) {
                 if (it) yolo = true else w.tools(owner, policy.copy(yolo = false))
             }
         }
-        Section("On this phone")
+        if (sameProfile) Secondary("Tools in this chat", !w.busy) { controls = true }
+        Section("Personal assistant")
+        if (!policy.assistant.containsAll(Ability.starter)) EnableAssistant(w, owner)
+        Caption(if (sameProfile) "Changes here apply to new chats, the shortcut and this chat. Other conversations keep their own choices."
+            else "Choose the tools for new chats and the shortcut.")
+        AbilityGroups(policy.assistant, enabled = !w.busy) {
+            w.assistantTools(owner, it, applyHere = sameProfile)
+        }
+        Panel {
+            listOf(Ability.Location, Ability.Agenda).forEach { ability ->
+                key(owner.id, ability) {
+                    AccessToggle(ability, ability in policy.assistant, !w.busy, policy.yolo, "Optional.") { enabled ->
+                        val grants = if (enabled) policy.assistant + ability else policy.assistant - ability
+                        w.assistantTools(owner, grants, applyHere = sameProfile)
+                    }
+                }
+                Rule()
+            }
+            Line(Icons.Rounded.Bookmarks, "Open notebook", "Review notes and manage to-do items on this device.", !w.busy) { notebook = true }
+        }
+        Caption("Searching sends the query to Firecrawl. Place names and forecasts use Open-Meteo and GeoNames. These services can see your IP address. Notebook tools are off in temporary chats.")
+        Section("Other tools")
         Panel {
             Toggle("Calculator", policy.calculator, "Basic arithmetic. Results go to your model.", !w.busy) {
                 w.tools(owner, policy.copy(calculator = it))
@@ -65,73 +67,15 @@ fun ToolSettings(w: Workspace) {
             Rule()
             DeviceToolsPanel(policy.device, enabled = !w.busy) { w.tools(owner, policy.copy(device = it)) }
         }
-        if (w.chat?.profileId == owner.id) {
-            Secondary("Tools in this chat", !w.busy) { controls = true }
-        }
         Caption("Panels, tables and charts display locally without approval. A choice goes with your next message. Nostos cannot control tools run independently by your server.")
-        Section("External MCP connection")
-        if (current != null) {
-            Panel {
-                Line(Icons.Rounded.Cable, "Approved server", current.url)
-                current.tools.forEach { Line(title = it.name, detail = it.description) }
-            }
-            Text("Enable individual tools in Chat controls. This profile’s YOLO setting also applies to them.", style = fonts.bodyMedium)
-            OutlinedButton({ remove = true }, enabled = !w.busy, modifier = Modifier.fillMaxWidth()) { Text("Disconnect server") }
-        } else if (!form) {
-            Text("Connect a trusted Streamable HTTP server. Only reviewed tools with simple arguments can be enabled.",
-                style = fonts.bodyMedium, color = colors.onSurfaceVariant)
-            Primary("Add MCP server", Icons.Rounded.Add, !w.busy) { form = true }
-        } else {
-            Field("MCP URL", url, hint = "https://tools.example/mcp", keyboard = KeyboardType.Uri, enabled = !working) {
-                url = it; tools = null; key = ""; lan = false; confirmed = emptySet()
-            }
-            if (url.trim().startsWith("http:", true)) Panel {
-                Toggle("Trust this LAN server", lan, Destination.WARNING, !working) { lan = it; tools = null }
-            }
-            LocalNetworkPermission(url, lan)
-            Field("API key (optional)", key, secret = true, enabled = !working) { key = it; tools = null }
-            Hint("Review contacts this server to list tools. It cannot install anything, read your phone or change settings.", warning = true)
-            Primary("Connect & review tools", Icons.Rounded.Search, url.isNotBlank(), working) {
-                scope.launch {
-                    working = true
-                    error = ""
-                    confirmed = emptySet()
-                    try { tools = w.inspectMcp(url, lan, key) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = failure(e) }
-                    finally { working = false }
-                }
-            }
-            tools?.let { list ->
-                if (list.isEmpty()) Hint("No supported tools were returned.")
-                else {
-                    list.forEach { t ->
-                        Panel {
-                            Toggle(t.name, t.identity in confirmed, t.description + "\n" + t.schema, !working) {
-                                confirmed = if (it) confirmed + t.identity else confirmed - t.identity
-                            }
-                        }
-                    }
-                    Primary("Approve selected tools", Icons.Rounded.Check, confirmed.isNotEmpty(), working) {
-                        scope.launch {
-                            working = true
-                            try {
-                                w.connectMcp(url, lan, key, list.filter { it.identity in confirmed })
-                                form = false; key = ""; tools = null
-                            } catch (e: Exception) { error = failure(e) }
-                            finally { working = false }
-                        }
-                    }
-                }
-            }
-            if (error.isNotEmpty()) Hint(error, error = true)
-        }
+        McpServers(w, owner)
     }
+    if (notebook) NotebookSheet(w, owner) { notebook = false }
     if (controls) ControlsSheet(w) { controls = false }
     if (yolo) Confirm("Enable YOLO for ${owner.name}?",
         "Nostos will run every enabled action without asking, including web requests and external tools that may change data. Disabled tools and Android permissions still apply.",
         "Enable YOLO", { yolo = false }, true) { w.tools(owner, policy.copy(yolo = true)) }
-    if (discard) Confirm("Discard MCP settings?", "The unsaved connection and key will be forgotten.", "Discard", { discard = false }, true, w::back)
-    if (remove) Confirm("Disconnect MCP?", "The key and approvals for this connection will be deleted.",
-        "Disconnect", { remove = false }, true, w::removeMcp)
+
 }
 
 @Composable
@@ -152,7 +96,7 @@ private fun DeviceToolsPanel(access: DeviceAccess, limit: DeviceAccess? = null, 
         change(access.copy(wikipedia = it))
     }
     Rule()
-    Toggle("Web search", access.search, info(limit?.search,
+    Toggle("Search saved pages", access.search, info(limit?.search,
         "Search this chat’s 24 most recent page excerpts locally. Send matching passages to the model."), enabled && limit?.search != false) {
         change(access.copy(search = it))
     }
@@ -197,8 +141,25 @@ fun ControlsSheet(w: Workspace, close: () -> Unit) {
             Rule()
             DeviceToolsPanel(controls.device, policy.device) { controls = controls.copy(device = it) }
         }
-        policy.mcp?.let { server ->
-            Section("MCP · ${server.url}")
+        Section("Assistant in this chat")
+        if (policy.assistant.isNotEmpty() && !controls.assistant.containsAll(policy.assistant))
+            Secondary("Use enabled assistant tools") { controls = controls.copy(assistant = policy.assistant) }
+        AbilityGroups(controls.assistant, policy.assistant, temporary = c.temporary) {
+            controls = controls.copy(assistant = it)
+        }
+        Panel {
+            listOf(Ability.Location, Ability.Agenda).forEachIndexed { index, ability ->
+                if (index > 0) Rule()
+                key(c.id, ability) {
+                    AccessToggle(ability, ability in controls.assistant, ability in policy.assistant, policy.yolo,
+                        "Only in this conversation.") {
+                        controls = controls.copy(assistant = if (it) controls.assistant + ability else controls.assistant - ability)
+                    }
+                }
+            }
+        }
+        policy.connections.forEach { server ->
+            Section("MCP · ${server.label.ifBlank { server.url }}")
             Panel {
                 server.tools.forEach { t ->
                     Toggle(t.name, t.identity in controls.remoteTools, if (policy.yolo) "Runs automatically." else "Ask before each external action.") {
