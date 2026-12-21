@@ -55,6 +55,20 @@ class ServerFormTest {
         assertTrue(f.error.contains("Re-enter"))
     }
 
+    @Test fun reopeningAPendingOverrideKeepsTestEvidenceOnlyForTheSameRequest() {
+        val role = Service.Models
+        val keys = KeyEdits().change(base, role, "index-edit")
+        val initial = keys.prepare(base, base).binding(role)
+        assertEquals(initial, keys.change(base, role, "index-edit").prepare(base, base).binding(role))
+        assertNotEquals(initial, keys.change(base, role, "different").prepare(base, base).binding(role))
+        assertNotEquals(initial, keys.without(role).prepare(base, base).binding(role))
+        val other = base.copy(settings = base.settings.copy(overrides = mapOf(role to RouteOverride("/other"))))
+        assertThrows(Problem::class.java) { keys.prepare(other, base) }
+        val changed = keys.change(other, role, "index-edit").prepare(other, base)
+        assertNotEquals(keys.prepare(base, base).resolve(role).credential, changed.resolve(role).credential)
+        assertEquals(base.credential, changed.resolve(Service.Speech).credential)
+    }
+
     @Test fun temporaryKeysAreScopedAndNeverSerialized() {
         val pair = KeyEdits().change(base, null, "example-main-value").change(base, Service.Models, "example-catalog-value")
         val preview = pair.prepare(base, base)

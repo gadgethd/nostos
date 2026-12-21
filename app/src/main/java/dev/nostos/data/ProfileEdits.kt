@@ -18,6 +18,9 @@ class KeyEdits private constructor(private val edits: Map<Service?, Edit>) {
     fun change(profile: Profile, role: Service?, value: String): KeyEdits {
         val dest = if (role == null) Destination.parse(profile.base, profile.trusted).base
             else profile.resolve(role).scope.base
+        // A test result is bound to the credential reference. Reopening the
+        // same pending edit must not give an unchanged key a new identity.
+        if (edits[role]?.let { it.destination == dest && it.value == value } == true) return this
         return KeyEdits(edits + (role to Edit(dest, value)))
     }
 

@@ -27,9 +27,8 @@ fun OverrideSheet(w: Workspace, form: ServerForm, role: Service, close: () -> Un
         overrides = profile.settings.overrides + (role to RouteOverride(url, lan))))
     val candidate = remember(revised, key, remove) {
         runCatching {
-            val without = form.keys.without(role)
-            val keys = if (restore || key.isBlank() && !remove) without
-                else without.change(revised, role, if (remove) "" else key)
+            val keys = if (restore || key.isBlank() && !remove) form.keys.without(role)
+                else form.keys.change(revised, role, if (remove) "" else key)
             val pending = w.prepare(revised, keys)
             pending.resolve(role)
             pending to keys
@@ -37,7 +36,12 @@ fun OverrideSheet(w: Workspace, form: ServerForm, role: Service, close: () -> Un
     }
     val updated = candidate.getOrNull()?.first
     val route = updated?.resolve(role)
-    val saved = !restore && existing != null && existing.credential.isNotBlank() && url.trim() == existing.url
+    // The form can already contain a tested, pending key. Only the persisted
+    // profile can tell us whether clearing the field will reuse a saved key.
+    val saved = !restore && route != null && w.profiles.any { prior ->
+        prior.id == profile.id && !prior.settings.overrides[role]?.credential.isNullOrBlank() &&
+            runCatching { prior.resolve(role).scope.base }.getOrNull() == route.scope.base
+    }
     val method = when (role) { Service.Models -> "GET"; Service.Realtime -> "WebSocket"; else -> "POST" }
     val dirty = restore || url != (existing?.url ?: fallback) || lan != (existing?.trusted ?: false) ||
         key != form.keys.value(role).orEmpty() || remove != (form.keys.value(role) == "")
