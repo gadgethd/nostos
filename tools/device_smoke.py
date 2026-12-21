@@ -171,6 +171,17 @@ def main(apk, debug=False, port=PORT):
             raise RuntimeError("Editing LAN trust must not start discovery.")
         hit("Find models", scroll=True)
         point("6 models found", contains=True)
+        # Touch the editor and make the model details row disappear and reappear.
+        # Check the value before leaving the scrollable form with the field focused.
+        hit("Chat", scroll=True)
+        hit("Orion", scroll=True)
+        shell("input", "keyevent", "KEYCODE_MOVE_END", "KEYCODE_DEL")
+        point("Orio")
+        shell("input", "text", "n")
+        point("Orion")
+        point("Model details", scroll=True)
+        hit("Done", scroll=True)
+        point("6 models found", contains=True)
         for model in ("Orion", "Listen", "Sonata", "Call"):
             point(model, contains=True, scroll=True)
         hit("Speech")

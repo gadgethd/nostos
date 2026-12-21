@@ -1,5 +1,6 @@
 package dev.nostos
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -21,11 +22,17 @@ class FirstRunTest {
     private fun waitFor(test: () -> Boolean) = ui.waitUntil(timeoutMillis = 15_000, condition = test)
     private fun field(label: String) = ui.onNode(hasSetTextAction() and hasText(label))
     private fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
+    // A matching model inserts a details row, and the IME can move the entire form.
+    // Exercise the visible accessibility action here. The APK smoke test also taps by position.
+    private fun activateAfterEdit(label: String) = ui.onNode(hasText(label) and hasClickAction())
+        .performScrollTo().assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
 
     @Before fun start() {
         waitFor { w.ready && w.page == Page.Welcome }
         field("Server address").performTextReplacement(server.base())
-        tap("Trust unencrypted LAN")
+        field("Server address").assertTextContains(server.base())
+        activateAfterEdit("Trust unencrypted LAN")
+        ui.onNode(hasText("Trust unencrypted LAN") and isToggleable()).assertIsOn()
         assertEquals(0, server.requestCount)
     }
 
@@ -33,9 +40,16 @@ class FirstRunTest {
 
     private fun finishChatOnly(model: String) {
         tap("Chat")
+        waitFor { w.editor().screen == FormPage.Service }
         field("Chat model").performTextReplacement(model)
-        tap("Done")
-        tap("Continue")
+        field("Chat model").assertTextContains(model)
+        if (w.editor().profile.catalog.any { it.id == model }) {
+            ui.onNodeWithText("Model details").performScrollTo().assertIsDisplayed()
+        }
+        activateAfterEdit("Done")
+        waitFor { w.editor().screen == FormPage.Review }
+        assertEquals(model, w.editor().profile.model)
+        activateAfterEdit("Continue")
         waitFor { w.page == Page.Assistant && w.setupOffer && !w.pendingEditor }
         ui.onNodeWithText("Skip").performClick()
         waitFor { w.page == Page.Chat && w.chat?.model == model }
@@ -54,7 +68,8 @@ class FirstRunTest {
     @Test fun namesOnlyAreLabelledAndChatCanStartWithoutTestingOrSpeech() {
         server.enqueue(MockResponse().setHeader("Content-Type", "application/json")
             .setBody("""{"data":[{"id":"Orion"},{"id":"North"}]}"""))
-        tap("Find models")
+        activateAfterEdit("Find models")
+        waitFor { w.editor().screen == FormPage.Review }
         val note = ui.onAllNodesWithText("Your server lists names only. Model roles are unknown.")
         waitFor { note.fetchSemanticsNodes().isNotEmpty() }
         assertTrue(w.editor().profile.settings.voice.realtimeModel.isEmpty())
@@ -64,7 +79,7 @@ class FirstRunTest {
     }
 
     @Test fun manualSetupAndVisitingVoiceSettingsMakeNoRequests() {
-        tap("Enter models manually")
+        activateAfterEdit("Enter models manually")
         ui.onNodeWithText("Choose your models").assertExists()
         finishChatOnly("Manual")
         assertEquals(0, server.requestCount)
@@ -77,7 +92,7 @@ class FirstRunTest {
             other.enqueue(catalog())
             server.enqueue(catalog())
             field("API key (optional)").performTextReplacement("main-example")
-            tap("Enter models manually")
+            activateAfterEdit("Enter models manually")
             tap("Advanced routes")
             tap("Model discovery")
             val alternate = "${other.base()}/index"
