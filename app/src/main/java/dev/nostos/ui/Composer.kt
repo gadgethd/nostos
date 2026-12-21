@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.*
@@ -105,6 +106,34 @@ private fun DictationRow(w: Workspace) {
 private class DraftCursor : ViewModel() {
     data class Position(val id: String, val draft: WeakReference<String>, val range: TextRange, val focused: Boolean)
     var paused: Position? = null
+}
+
+// Keep one editor and its input connection when the keyboard leaves room
+// for fewer lines. The caret can stay at the same text position while its
+// viewport shrinks, so selection changes alone are not enough to reveal it.
+@Composable
+private fun DraftViewport(layout: TextLayoutResult?, selection: TextRange, lines: Int, field: @Composable () -> Unit) {
+    val scroll = remember { ScrollState(0) }
+    var previous by remember { mutableStateOf(selection) }
+    var followStart by remember { mutableStateOf(false) }
+    val height = with(LocalDensity.current) { fonts.bodyLarge.lineHeight.toDp() * lines }
+    val visible = scroll.viewportSize
+    LaunchedEffect(layout, selection, visible) {
+        // A drag can move either end. Keep following that handle across a resize.
+        if (selection != previous) {
+            followStart = selection.end == previous.end
+            previous = selection
+        }
+        val cursor = if (followStart) selection.start else selection.end
+        if (layout == null || visible == 0 || cursor !in 0..layout.layoutInput.text.length) return@LaunchedEffect
+        val caret = layout.getCursorRect(cursor)
+        val offset = scroll.value
+        when {
+            caret.top < offset -> scroll.scrollTo(caret.top.toInt())
+            caret.bottom > offset + visible -> scroll.scrollTo(kotlin.math.ceil(caret.bottom).toInt() - visible)
+        }
+    }
+    Box(Modifier.fillMaxWidth().heightIn(max = height).verticalScroll(scroll)) { field() }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -242,6 +271,8 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
             else {
                 val idle = !compact && !expanded && !w.busy
                 val gesture = if (idle) Modifier.newChatGesture(w) else Modifier
+                val lines = when { inlinePicker || flat -> 1; small -> 2; compact -> 3; else -> 5 }
+                var textLayout by remember(c.id) { mutableStateOf<TextLayoutResult?>(null) }
                 Surface(Modifier.fillMaxWidth().then(gesture), shape = RoundedCornerShape(29.dp), color = colors.surfaceContainerHigh,
                     shadowElevation = if (LocalDark.current) 0.dp else 1.dp) {
                     Box(Modifier.fillMaxWidth().animateContentSize().padding(5.dp)) {
@@ -273,7 +304,7 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences,
                                 imeAction = if (w.prefs.enterToSend) ImeAction.Send else ImeAction.Default),
                             keyboardActions = KeyboardActions(onSend = { send() }),
-                            maxLines = when { inlinePicker || flat -> 1; small -> 2; compact -> 3; else -> 5 },
+                            onTextLayout = { textLayout = it },
                             decorationBox = { field ->
                                 Row(Modifier.padding(vertical = if (singleRow) 2.dp else 11.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
@@ -284,7 +315,7 @@ fun Composer(w: Workspace, compact: Boolean = false, controls: (() -> Unit)? = n
                                             Modifier.fillMaxWidth(), color = colors.onSurfaceVariant, style = fonts.bodyLarge,
                                             textAlign = if (expanded) TextAlign.Start else TextAlign.Center,
                                             overflow = TextOverflow.Ellipsis, maxLines = 1)
-                                        field()
+                                        DraftViewport(textLayout, input.selection, lines, field)
                                     }
                                 }
                             })

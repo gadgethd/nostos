@@ -6,16 +6,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.nostos.core.*
+import dev.nostos.ui.Composer
 import dev.nostos.ui.MessageView
 import dev.nostos.ui.NostosTheme
 import dev.nostos.ui.SheetHandle
@@ -154,6 +159,67 @@ class CompactLayoutTest {
         requireFullChoice("Village")
         village.performClick()
         ui.runOnIdle { assertEquals("Village", w.chat?.panel?.selected) }
+    }
+
+    private fun showEditor(words: String, height: () -> Dp = { 95.dp }): SemanticsNodeInteraction {
+        ui.setContent {
+            DeviceConfigurationOverride(landscape) {
+                NostosTheme(w.prefs) {
+                    Box(Modifier.fillMaxSize()) {
+                        Box(Modifier.height(height())) { Composer(w) {} }
+                    }
+                }
+            }
+        }
+        return ui.onNodeWithTag("draft").apply { performClick().performTextInput(words) }
+    }
+
+    private fun caretAt(index: Int) =
+        SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(index))
+
+    // These words fit well before the centre. Tap blank space to find out
+    // which row is visible, even when the selection index is correct.
+    private fun SemanticsNodeInteraction.tapRow(expectedEnd: Int) =
+        performTouchInput { click(center) }.assert(caretAt(expectedEnd))
+
+    @Test fun shrinkingTheComposerKeepsTheActiveLineUnderTheCaret() {
+        val height = mutableStateOf(310.dp)
+        val words = "North\nSouth"
+        val draft = showEditor(words) { height.value }
+        draft.assertIsFocused().assert(caretAt(words.length))
+        val tall = draft.fetchSemanticsNode().size.height
+        ui.runOnIdle { height.value = 95.dp }
+        draft.assertIsFocused().assert(caretAt(words.length))
+        assertTrue(draft.fetchSemanticsNode().size.height in 1 until tall)
+        draft.tapRow(words.length).performTextInput("!")
+        draft.assertTextEquals("North\nSouth!")
+        draft.performTextInputSelection(TextRange.Zero)
+        draft.tapRow(5)
+    }
+
+    private val lines = "North\nSouth\nEast\nWest\nTrail\nPier\nBay"
+
+    @Test fun theEditorFollowsTheMovingEndOfAMultilineSelection() {
+        val draft = showEditor(lines)
+        draft.tapRow(lines.length)
+        draft.performTextInputSelection(TextRange(6, lines.length))
+        draft.tapRow(11)
+        draft.performTextInputSelection(TextRange(6, 11))
+        draft.performTextInputSelection(TextRange(6, lines.length))
+        draft.tapRow(lines.length)
+        draft.performTextInputSelection(TextRange(6, lines.length))
+        draft.performTextInput("Harbour")
+        draft.assertTextEquals("North\nHarbour")
+        draft.tapRow(13)
+    }
+
+    @Test fun scrollingTheDraftFromBlankSpaceKeepsTheCursorUntilTheNextTap() {
+        val draft = showEditor(lines)
+        draft.assert(caretAt(lines.length))
+        draft.performTouchInput { swipe(center, center + Offset(0f, height * 8f), 350) }
+        draft.assert(caretAt(lines.length))
+        draft.tapRow(5).performTextInput("side")
+        draft.assertTextEquals("Northside\nSouth\nEast\nWest\nTrail\nPier\nBay")
     }
 
     @Test fun shrinkingAThreadBelowOneLineDoesNotLeaveClippedTextOrActions() {
