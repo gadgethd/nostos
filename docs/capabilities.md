@@ -1,6 +1,32 @@
 # Compatibility
 
-Nostos treats each server and model as a separate target. In the model picker, **Reported by server** lists advertised properties. **Observed in this app** is local evidence from completed calls. An accepted optional field can still be ignored. An audio-input model need not synthesize speech or handle Realtime.
+## Configuring a server
+
+Paste one API address, including its prefix, and choose **Find models**. A bare host uses `/v1` unless **Use root paths** is set. A custom prefix such as `/demo/v1/` is retained. Standard discovery queries the configured model list once. Discovery never sends a chat, a recording or a tool call. Only enable **Legacy gateway catalogs** for a gateway that implements those additional metadata routes.
+
+The server may provide supported endpoints, model roles, defaults, voices, context size and controls. **Reported** means the server made a claim. A name match is only a suggestion. **Used here** requires a successful request. Verify each service separately. A chat model that accepts audio does not necessarily implement a transcription route, speech synthesis or Realtime.
+
+If discovery returns names alone, tap the appropriate role and review the choices. For a server without a catalog choose **Enter models manually**. Leave unavailable services off. Separate servers, route overrides and credentials are optional. Changing the default does not move existing conversations to that server.
+
+## What Test checks
+
+Open **Test services** or run an individual check during setup. These optional requests send short synthetic inputs. Tests do not include your conversation, tools, personal instructions or microphone. They can consume server resources. Opening the results later is passive. A service’s current result is tied to the tested configuration.
+
+| Service | Default route relative to the prefix | Evidence for a pass |
+| --- | --- | --- |
+| Discovery | `models` | Read a nonempty catalog. |
+| Chat Completions | `chat/completions` | Received text. Results distinguish SSE from a plain response. |
+| Responses | `responses` | Received text from the independent Responses route. |
+| Transcription | `audio/transcriptions` | Received a nonempty transcript. The test cannot assess accuracy. |
+| Chat audio | `chat/completions` | Received text for a synthetic audio attachment. |
+| Speech | `audio/speech` | Received decodable audio. First data time and sample rate describe the stream. Use preview to check playback. |
+| Realtime | `realtime` over WebSocket | Negotiated the session, committed input and received a completed audio response. |
+
+The optional **Legacy speech socket** replaces the HTTP speech request only when explicitly selected. It sends finished text for synthesis and does not create a Realtime conversation. There is no automatic retry via another model, service or protocol. See [voice checks](testing.md#turn-based-voice).
+
+## Historical compatibility records
+
+The tables below describe earlier releases and test configurations. They do not predict the state of a current gateway. A past WebSocket refusal, in particular, does not establish why another server or a newer build might fail.
 
 ## How to read the results
 

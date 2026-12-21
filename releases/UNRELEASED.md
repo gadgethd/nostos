@@ -1,0 +1,21 @@
+# Nostos for Android · In development
+
+Home opens with Beacon and a quiet microphone. Tap the composer to write, dictate an editable draft, or tap Beacon to talk. Voice and text share one conversation.
+
+## What changed
+
+- Start with one server address. Review model roles and voices, run optional checks for each service, or set up just the parts you use. Advanced settings keep separate routes and credentials available.
+- Choose a default profile for new chats and the Android assistant. Saved chats keep their own server. Review the destination before carrying context across servers.
+- Search across models, change supported thinking levels, add files or photos, and edit or regenerate answers in a branch. The full-screen conversation list includes pins, archives and temporary chats.
+- Switch between listening, push-to-talk and typing. Adjust pauses, test the microphone locally, use captions and interrupt a reply. The call explains which step failed and waits for your next action.
+- Compare native charts, tables and choices during a call or in the assistant. Only your last explicit choice goes with your next message. No network request is sent when you tap an option.
+- Replay saved assistant audio offline. Choose a storage limit, remove the oldest recordings first, or set the limit to zero. Microphone audio is never archived.
+- The new copper and amber Beacon responds to captured sound and playback. Light, dark and system themes extend to the assistant. Small windows keep editing controls above the keyboard.
+
+## Permissions and upgrades
+
+**Review your tool settings.** YOLO is off by default. With it off, every enabled action beyond local display requires a decision. Approve by touch or voice during a configured call. With it on, all enabled actions run automatically, including external tools and page requests. Conversation restrictions still apply.
+
+Existing conversations and credentials migrate locally on an update signed with the distribution key. No published update is included here. Debug builds install separately, so they cannot open the signed app’s storage.
+
+See [Getting started](../README.md), [voice and server compatibility](../docs/capabilities.md), [privacy](../docs/privacy.md) and [tests](../docs/testing.md).
