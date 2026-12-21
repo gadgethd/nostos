@@ -118,14 +118,19 @@ class Workspace(
         val claims: MutableSet<String>, val prompt: Confirmation?
     )
     private var returnPoint: ReturnPoint? = null
-    private var beforeAddingService: VoiceSettings? = null
+    private var voiceForm: VoiceForm? = null
     val addingService get() = returnFromEditor == Page.VoiceSetup && editing == null
-    fun rememberVoiceForm(value: VoiceSettings) { beforeAddingService = value }
+    fun voiceForm(owner: Profile, model: String): VoiceForm {
+        voiceForm?.takeIf { it.owner == owner.id }?.let { return it }
+        return VoiceForm(owner.id, owner.settings.voice, model, listeningRequested).also {
+            voiceForm = it
+            listeningRequested = false
+        }
+    }
     private var targetId by mutableStateOf("")
     val target get() = profiles.find { it.id == targetId } ?: selected ?: profile ?: profiles.singleOrNull()
     val voiceDefault get() = target
     val voiceSettings get() = (profile ?: selected)?.settings?.voice ?: VoiceSettings()
-    fun initialVoiceForm() = beforeAddingService ?: voiceDefault?.settings?.voice ?: VoiceSettings()
     private var activeEditorId = ""
     private var draftServer: ServerForm? = null
     fun editor(): ServerForm {
@@ -246,7 +251,7 @@ class Workspace(
                 targetId = (owner ?: if (page == Page.Settings) selected else profile ?: selected)?.id.orEmpty()
                 if (next == Page.Tools) returnFromTools = page
                 else {
-                    beforeAddingService = null
+                    voiceForm = null
                     returnFromVoiceSetup = page
                 }
             }
@@ -269,7 +274,7 @@ class Workspace(
             Page.Editor -> { draftServer = null; activeEditorId = ""; page = returnFromEditor }
             Page.Endpoints -> page = returnFromProfiles
             Page.Voice -> type(false)
-            Page.VoiceSetup -> { beforeAddingService = null; page = returnFromVoiceSetup }
+            Page.VoiceSetup -> { voiceForm = null; page = returnFromVoiceSetup }
             Page.Assistant -> { page = if (setupOffer) Page.Chat else Page.Settings; setupOffer = false }
             Page.Tools -> page = returnFromTools
             Page.Settings -> if (section == Section.Overview) page = Page.Chat else section = Section.Overview
@@ -337,11 +342,14 @@ class Workspace(
                 val saved = withContext(dbThread) { keys.store(db, vault, prepared, peers, fork) }
                 val first = !prefs.welcomeDone
                 profiles = profiles.filterNot { it.id == saved.id } + saved
-                val use = (selected == null && !addingService) || selected?.let { it.model.isBlank() && !asService } == true
+                val use = (selected == null && !addingService && (!asService || saved.settings.voice.realtimeModel.isNotBlank())) ||
+                    selected?.let { it.model.isBlank() && !asService } == true
                 preferences(prefs.copy(welcomeDone = true, selected = if (use) saved.id else prefs.selected))
                 if (activeEditorId == editorId) {
                     draftServer = null
                     if (use && (chat == null || isBlankChat())) newChat(saved)
+                    else if (saved.id == chat?.profileId && isBlankChat() && old?.model == chat?.model && old?.model != saved.model)
+                        choose(saved, saved.model)
                     page = when {
                         first -> { setupOffer = true; Page.Assistant }
                         returnFromEditor == Page.Welcome -> Page.Chat

@@ -255,7 +255,18 @@ fun EndpointEditor(w: Workspace) {
                                 Column(Modifier.padding(16.dp)) { StatusSummary(w, p) }
                             }
                             Secondary("Test services") { checked { f.profile = it; f.go(FormPage.Tests) } }
-                            Primary(if (f.isNew) "Continue" else "Save changes") { save() }
+                            val voiceOnly = p.model.isBlank() && p.settings.voice.realtimeModel.isNotBlank()
+                            if (voiceOnly && f.isNew && !w.addingService) {
+                                Caption("Continue with Realtime only. Add a chat model later to send text.")
+                                Primary("Continue with Realtime") {
+                                    f.separate = true
+                                    f.profile = p.withVoice(p.settings.voice.copy(mode = VoiceMode.Realtime))
+                                    save()
+                                }
+                            } else Primary(if (f.isNew) "Continue" else "Save changes") { save() }
+                            if (f.separate && !w.addingService) {
+                                Secondary("Set up chat on this server") { f.separate = false; f.role(p.protocol.service) }
+                            }
                             if (f.isNew) {
                                 TextButton({ routesFrom() }, Modifier.align(Alignment.CenterHorizontally)) { Text("Advanced routes") }
                             } else if (!f.dirty && w.selected?.id != p.id && !f.separate) {

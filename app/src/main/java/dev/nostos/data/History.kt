@@ -56,8 +56,18 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
             if (it.moveToFirst()) Preferences.read(JSONObject(it.getString(0))) else Preferences()
         }
         val originals = db.rawQuery("SELECT data FROM profiles", null).use { it.all { JSONObject(getString(0)) } }
-        val owner = prefs.selected.ifEmpty {
+        // v2 supported an explicit Realtime-only setup with no default text server.
+        // Keep that exact choice, including push-to-talk. Never infer a different host.
+        val standalone = prefs.voice.realtime.takeIf { id ->
+            prefs.selected.isEmpty() && prefs.voice.mode == VoiceMode.Realtime &&
+                prefs.voice.realtimeModel.isNotBlank() && originals.any { it.str("id") == id }
+        }
+        val owner = standalone ?: prefs.selected.ifEmpty {
             originals.singleOrNull { it.str("model").isNotEmpty() }?.str("id").orEmpty()
+        }
+        if (standalone != null) {
+            val data = prefs.copy(selected = standalone).json()
+            check(db.update("preferences", ContentValues().apply { put("data", data.toString()) }, "id=1", null) == 1)
         }
         for (raw in originals) {
             if (raw.has("settings")) continue

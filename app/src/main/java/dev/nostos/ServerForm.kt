@@ -13,7 +13,8 @@ class ServerForm(val original: Profile?, firstRole: Service?, name: String, spli
     private val initial = original ?: Profile(name = name, usage = false)
     var profile by mutableStateOf(initial)
     var keys by mutableStateOf(KeyEdits())
-    var separate by mutableStateOf(original?.model?.isBlank() ?: split)
+    private val splitInitially = original?.model?.isBlank() ?: split
+    var separate by mutableStateOf(splitInitially)
     var screen by mutableStateOf(when {
         firstRole != null -> FormPage.Service
         original == null -> FormPage.Connect
@@ -28,7 +29,7 @@ class ServerForm(val original: Profile?, firstRole: Service?, name: String, spli
     var bareRoot by mutableStateOf(original != null && original.base.substringAfter("://").substringAfter('/', "").isBlank())
     var routedFrom by mutableStateOf(FormPage.Review)
     val isNew get() = original == null
-    val dirty get() = profile != initial || keys.dirty || addressKey.isNotEmpty() || clearKey
+    val dirty get() = profile != initial || keys.dirty || addressKey.isNotEmpty() || clearKey || separate != splitInitially
     val effectiveBase: String get() {
         val input = profile.resolvedApi().trim()
         val root = input.substringAfter("://").substringAfter('/', "").isEmpty()
@@ -115,3 +116,11 @@ fun Profile.selection(role: Service): String = with(settings.voice) {
 }
 fun Profile.mainRoles() = listOf(protocol.service, settings.voice.transcriptionRole(), Service.Speech, Service.Realtime)
 fun Profile.checkRoles() = listOf(Service.Models) + mainRoles().filter { selection(it).isNotBlank() }
+
+/** Staged voice edits survive rotation and a detour to add a separate provider. */
+class VoiceForm(val owner: String, value: VoiceSettings, model: String, localTest: Boolean) {
+    val settings = mutableStateOf(value)
+    val chatModel = mutableStateOf(model)
+    val service = mutableStateOf<Service?>(null)
+    val listening = mutableStateOf(localTest)
+}

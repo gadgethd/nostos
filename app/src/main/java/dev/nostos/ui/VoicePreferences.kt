@@ -30,18 +30,18 @@ fun VoiceSetup(w: Workspace) {
         }
         return
     }
-    var v by remember(owner.id) { mutableStateOf(w.initialVoiceForm()) }
     val current = w.chat?.takeIf { it.profileId == owner.id && !it.archived }
     val starting = current?.model ?: owner.model
-    var model by remember(owner.id) { mutableStateOf(starting) }
+    val form = remember(owner.id) { w.voiceForm(owner, starting) }
+    var model by form.chatModel
+    var v by form.settings
     val realtime = v.mode == VoiceMode.Realtime
     val dirty = v != owner.settings.voice || model != starting
-    var service by remember { mutableStateOf<Service?>(null) }
-    var listening by remember { mutableStateOf(w.listeningRequested) }
+    var service by form.service
+    var listening by form.listening
     var discard by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val chat = current?.copy(model = model) ?: Chat(profileId = owner.id, model = model)
-    SideEffect { w.listeningRequested = false; w.rememberVoiceForm(v) }
     fun back() {
         w.dictation.cancel()
         w.dictation.dismissError()
@@ -63,7 +63,7 @@ fun VoiceSetup(w: Workspace) {
                 requireSafe(gatewayAddress(server.base) && Service.Speech !in server.settings.overrides, "Review the legacy socket and HTTP override.")
             }
             if (model != starting && current != null) w.choose(owner, model)
-            w.saveVoice(owner, next, if (current == null) model.trim() else owner.model)
+            w.saveVoice(owner, next, if (model != starting) model.trim() else owner.model)
             w.back()
         } catch (e: Exception) { error = failure(e) }
     }
@@ -73,7 +73,7 @@ fun VoiceSetup(w: Workspace) {
         listening -> Listening(w, v, ::back) { v = it }
         role != null -> PageForm(owner.roleTitle(role), ::back) {
             if (role == Service.Chat || role == Service.Responses) {
-                Caption(if (current != null) "Used for text and turn-based voice in this conversation." else "The default for new chats on ${owner.name}.")
+                Caption(if (current != null) "Changing this model updates this conversation and new chats on ${owner.name}. Other conversations keep their models." else "The default for new chats on ${owner.name}.")
                 CatalogField(w, owner, role, "Chat model", model) { model = it.take(384) }
             } else {
                 ServiceFields(w, owner, v, role, true) { v = it }
@@ -163,7 +163,7 @@ fun VoiceSetup(w: Workspace) {
             }
             if (v.serverDictation && !v.hasTranscription) Hint("Choose a transcription model to use server dictation.", warning = true)
             Caption("Voice and text share this conversation. Missing services can be added later.")
-            Secondary("Add separate voice server") { w.rememberVoiceForm(v); w.editProfile() }
+            Secondary("Add separate voice server") { w.editProfile() }
             if (error.isNotBlank()) RevealResult(error) { Hint(error, error = true) }
             Primary("Save voice settings", enabled = !w.busy, click = ::save)
         }
