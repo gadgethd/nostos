@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -19,8 +20,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import dev.nostos.tools.DeviceMcp
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.nostos.ui.*
 
@@ -97,7 +100,7 @@ private fun Root(w: Workspace) {
             Spacer(Modifier.height(16.dp))
             Text("Opening local history…")
         }
-        else if (w.startupError.isNotEmpty()) Hint(w.startupError, error = true)
+        else if (w.startupError.isNotEmpty()) HistoryUnavailable(w, Modifier.align(Alignment.Center))
         else key(w.page) {
             when (w.page) {
                 Page.Welcome -> EndpointEditor(w)
@@ -120,6 +123,24 @@ private fun Root(w: Workspace) {
         if (!w.inAssistant) {
             AttachmentLauncher(w)
             ApprovalDialog(w)
+        }
+    }
+}
+
+@Composable
+private fun HistoryUnavailable(w: Workspace, modifier: Modifier) {
+    val context = LocalContext.current
+    Column(modifier.widthIn(max = 440.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Mark(56.dp)
+        Text("Can’t open local history", style = fonts.headlineSmall, textAlign = TextAlign.Center)
+        Text(w.startupError, style = fonts.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(4.dp))
+        Primary("Try again", click = w::retryHistory)
+        Secondary("Storage settings") {
+            runCatching { context.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) }
+                .onFailure { w.notify("Open Storage in Android settings.") }
         }
     }
 }

@@ -3,7 +3,9 @@ package dev.nostos.data
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.Build
 import androidx.core.database.sqlite.transaction
@@ -16,7 +18,11 @@ import java.io.OutputStream
  * There is no automatic sync or job queue. After an unclean exit we keep the
  * partial answer and offer an explicit branch, never a network replay.
  */
-class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(context, name, null, VERSION) {
+class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(context, name, null, VERSION,
+    // The platform default deletes the database and opens a new one. Preserve
+    // both the user's history and its recording index for offline recovery.
+    DatabaseErrorHandler { throw SQLiteDatabaseCorruptException("Local history is damaged") }
+) {
     val audio = AudioArchive(context, name, this)
     init { setWriteAheadLoggingEnabled(true) }
 

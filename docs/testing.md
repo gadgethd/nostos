@@ -42,6 +42,7 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 | [Playback](../app/src/androidTest/java/dev/nostos/PlaybackTest.kt) | Android playback head, short clips, interrupt and flush, original speech replay, oldest-first eviction and explicit speech regeneration |
 | [Attachments](../app/src/androidTest/java/dev/nostos/AttachmentFlowTest.kt) | Camera and picker contracts with synthetic results, cancelled replacements, clipboard, Markdown, export and editing a branch |
 | [Upgrade](../app/src/androidTest/java/dev/nostos/UpgradeTest.kt) | Database migration, offline continuity, old service selections and rollback |
+| [Startup recovery](../app/src/androidTest/java/dev/nostos/HistoryStartupTest.kt) | A damaged test database stays in place with its original audio. After restoring the fixture, Try again opens the saved draft and reply offline. |
 | [Android device tools](../app/src/androidTest/java/dev/nostos/DeviceToolsUiTest.kt) | New-chat defaults, opt-in for an existing conversation, hidden addresses, URL approval before network access, denial, time and empty local search |
 | [Android](../app/src/androidTest/java/dev/nostos) | Keystore isolation, migrations, pending message recovery, picker access, image sanitization, local-only navigation, HTTP policy, offline search, branching, separate voice service, persistence of pre-warm settings and assistant isolation |
 

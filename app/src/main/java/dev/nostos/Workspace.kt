@@ -2,6 +2,8 @@ package dev.nostos
 
 import android.app.Application
 import android.content.pm.PackageManager
+import android.database.sqlite.SQLiteDatabaseCorruptException
+import android.database.sqlite.SQLiteFullException
 import android.net.Uri
 import androidx.compose.runtime.*
 import dev.nostos.core.*
@@ -173,10 +175,20 @@ class Workspace(
         }
     }
 
-    init {
+    init { openHistory() }
+
+    fun retryHistory() {
+        if (ready && startupError.isNotEmpty()) openHistory()
+    }
+
+    private fun openHistory() {
+        val retry = startupError.isNotEmpty()
+        ready = false
+        startupError = ""
         scope.launch {
             try {
                 withContext(dbThread) {
+                    if (retry) db.close()
                     db.recover()
                     val preferences = db.preferences()
                     val endpoints = db.profiles()
@@ -196,8 +208,12 @@ class Workspace(
                         if (chat == null) selected?.let { newChat(it) }
                     }
                 }
-            } catch (_: Exception) {
-                startupError = "Local history could not be opened. No data has been cleared. Check storage and restart."
+            } catch (e: Exception) {
+                startupError = when (e) {
+                    is SQLiteDatabaseCorruptException -> "Android reported damage to the local history file. Nostos kept the file. Avoid clearing app storage if you need to recover it."
+                    is SQLiteFullException -> "Your phone is out of storage. Free up some space without clearing Nostos data, then try again."
+                    else -> "Check available storage and try again. Nostos hasn’t reset your history."
+                }
             }
             ready = true
         }
