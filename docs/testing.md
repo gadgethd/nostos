@@ -73,7 +73,9 @@ The [Android workflow](../.github/workflows/android.yml) checks the pinned wrapp
 
 The initial build runs `:app:prepareDeviceTestRuntime` to cache the host tools used by Android instrumentation. Each device job checks the runtime before booting a disposable emulator, so missing dependencies surface early. The Gradle instrumentation step then runs offline.
 
-Each job starts a local loopback fixture. It exercises the installed APK through Android’s accessibility tree, launches the system assistant twice from Home and checks audio capture and dismissal. It restores the original assistant role and revokes the microphone grant before running instrumentation with the keyboard enabled. A missing report or skipped Android test fails the job. All jobs must pass before a tagged build can be published. Tests use no private inference gateway, external speech provider or release credentials.
+Each job starts a local loopback fixture. It exercises the installed APK through Android’s accessibility tree and invokes the system assistant from Home for a call and a switch to typing. It restores the original assistant role and revokes the microphone grant before running instrumentation with the keyboard enabled. A missing report or skipped Android test fails the job. All jobs must pass before a tagged build can be published. Tests use no private inference gateway, external speech provider or release credentials.
+
+On the disposable Android 14 emulator, [the shortcut check](../tools/ci_assistant.py) also blocks system microphone access during an active recording after the server connection is removed. It verifies that the app stops the call, restores the original system setting and checks recording again. Only a tap on **Retry** should resume capture. The Android tests simulate this interruption during dictation and spoken approval. A local Realtime peer sees the first microphone frames and checks that the socket closes without committing the interrupted turn. A JVM test releases a held button after capture was blocked and checks that no request was sent.
 
 ## Clean installation
 

@@ -46,6 +46,49 @@ def capturing():
     return "(running)" in ui.shell("cmd", "appops", "get", PACKAGE, "RECORD_AUDIO")
 
 
+def microphone_blocked():
+    """Only accept API 34's empty state or a single software mic switch on user 0."""
+    state = ui.shell("dumpsys", "sensor_privacy")
+    if "SENSOR PRIVACY MANAGER STATE" in state and "storage_implementation=" in state:
+        fields = re.findall(r"\b(?:user_id|sensor|toggle_type|state_type)=\d+\b", state)
+        if not fields and "users=" not in state:
+            return False
+        if (fields[:-1] == ["user_id=0", "sensor=1", "toggle_type=1"]
+                and fields[-1] in {"state_type=1", "state_type=2"}):
+            return fields[-1] == "state_type=1"
+    raise SystemExit("Unrecognized Android sensor privacy state.")
+
+
+def check_microphone_switch():
+    if verify_emulator() != "34" or ui.adb("reverse", "--list").strip() or microphone_blocked():
+        raise SystemExit("Expected the offline Android 14 test emulator with microphone access enabled.")
+    ui.shell("input", "keyevent", "KEYCODE_ASSIST")
+    ui.point("Listening")
+    wait_for("active recording before blocking", capturing)
+    try:
+        ui.shell("cmd", "sensor_privacy", "enable", "0", "microphone")
+        wait_for("system microphone block", microphone_blocked)
+        ui.point("Microphone unavailable")
+        wait_for("capture stopped", lambda: not capturing())
+    finally:
+        if verify_emulator() != "34":
+            raise SystemExit("Test device changed.")
+        ui.shell("cmd", "sensor_privacy", "disable", "0", "microphone")
+        wait_for("original microphone access", lambda: not microphone_blocked())
+    # AppOps can look idle even with a silenced recorder. Test again after
+    # restoring access, when a stale recorder would have started listening.
+    ui.point("Microphone unavailable")
+    retry = ui.point("Retry", scroll=True)
+    if capturing():
+        raise SystemExit("Restoring microphone access resumed capture without consent.")
+    ui.tap(retry)
+    ui.point("Listening")
+    wait_for("recording after explicit retry", capturing)
+    ui.hit("End call and dismiss")
+    wait_for("dismissal after retry", lambda: home() and not capturing())
+    print("Blocking the device microphone ended capture. Only an explicit retry restarted it.")
+
+
 def main():
     api = verify_emulator()
     ui.PACKAGE = PACKAGE
@@ -71,6 +114,8 @@ def main():
             ui.hit("Close assistant" if switch_to_text else "End call and dismiss")
             wait_for("original launcher with microphone off", lambda: home() and not capturing())
         print("Android shortcut, hands-free, switch to typing and dismissal passed.")
+        if api == "34":
+            check_microphone_switch()
     finally:
         try:
             ui.shell("pm", "revoke", PACKAGE, permission)
