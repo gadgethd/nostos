@@ -2,6 +2,7 @@ package dev.nostos
 
 import android.content.Intent
 import java.util.concurrent.TimeUnit
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.test.core.app.ActivityScenario
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -45,9 +46,15 @@ class ConversationTest {
                 """{"choices":[{"delta":{"content":"seven is **42**."},"finish_reason":"stop"}]}""",
                 """{"choices":[],"usage":{"prompt_tokens":24,"completion_tokens":8}}""","[DONE]"))
             await(hasText("Server address"))
-            set("Server address", server.base() + "/")
-            text("Enter models manually").performScrollTo().performClick()
-            await(hasText("Trusted LAN is off", substring = true))
+            val address = server.base() + "/"
+            set("Server address", address)
+            // Pasting a local address inserts a trust row while the keyboard can still be moving.
+            // Confirm the edited form and activate the visible action through its accessibility node.
+            ui.onNodeWithTag("server-address").assertTextContains(address)
+            ui.onNode(hasText("Trust unencrypted LAN") and isToggleable()).assertIsOff()
+            ui.onNode(hasText("Enter models manually") and hasClickAction())
+                .performScrollTo().assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            ui.onNodeWithText("Trusted LAN is off", substring = true).performScrollTo().assertIsDisplayed()
             assertEquals(0, server.requestCount)
             text("Trust unencrypted LAN").performScrollTo().performClick()
             text("Advanced").performScrollTo().performClick()

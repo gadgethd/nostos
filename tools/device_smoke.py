@@ -152,16 +152,23 @@ def main(apk, debug=False, port=PORT):
     try:
         launch()
         enter("Server address", f"http://{LOOPBACK}:{PORT}/demo/v1/")
-        hit("Find models", scroll=True)
-        point("Trusted LAN is off", contains=True, scroll=True)
+        # Exercise both paths by touch. Clear the first warning before testing the second.
+        for action in ("Enter models manually", "Find models"):
+            hit(action, scroll=True)
+            point("Trusted LAN is off", contains=True, scroll=True)
+            if before != fixture_counts(port):
+                raise RuntimeError("Unexpected traffic before granting LAN trust.")
+            # Return to the top of the form before enabling the exact test address.
+            for _ in range(2):
+                width, height = dump()[0][1]
+                shell("input", "swipe", width, int(height * .55), width, int(height * 1.65), 300)
+            time.sleep(.7)
+            hit("Trust unencrypted LAN", scroll=True)
+            if action == "Enter models manually":
+                point("Model list · GET", contains=True)
+                hit("Trust unencrypted LAN", scroll=True)
         if before != fixture_counts(port):
-            raise RuntimeError("Unexpected traffic before granting LAN trust.")
-        # Return to the top of the form before enabling the exact test address.
-        for _ in range(2):
-            width, height = dump()[0][1]
-            shell("input", "swipe", width, int(height * .55), width, int(height * 1.65), 300)
-        time.sleep(.7)
-        hit("Trust unencrypted LAN", scroll=True)
+            raise RuntimeError("Editing LAN trust must not start discovery.")
         hit("Find models", scroll=True)
         point("6 models found", contains=True)
         for model in ("Orion", "Listen", "Sonata", "Call"):
