@@ -7,10 +7,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class NotebookEntry(
-    val id: Int, val task: Boolean, val body: String, val category: String, val done: Boolean, val created: Long
+    val id: Int, val task: Boolean, val body: String, val category: String, val done: Boolean, val created: Long,
+    val remindAt: Long = 0, val alerted: Int = 0
 ) {
     fun json() = obj("id" to id, "kind" to if (task) "task" else "note",
-        "text" to body, "list" to category.ifEmpty { null }, "done" to done.takeIf { task })
+        "text" to body, "list" to category.ifEmpty { null }, "done" to done.takeIf { task },
+        "reminder" to remindAt.takeIf { it > 0 }?.let {
+            java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toOffsetDateTime().toString()
+        }, "alert" to if (remindAt == 0L) null else when (alerted) {
+            0 -> "pending"
+            1 -> "posted"
+            else -> "missed"
+        })
 }
 
 /** Every read and write includes the owner, even for an exact numeric ID. */
@@ -31,16 +39,17 @@ fun History.entries(
     }
     if (!includeDone) where.add("done=0")
     require(limit in 1..200 && offset >= 0)
-    return readableDatabase.query("notebook", arrayOf("id", "task", "body", "category", "done", "created"),
+    return readableDatabase.query("notebook", arrayOf("id", "task", "body", "category", "done", "created", "remindAt", "alerted"),
         where.joinToString(" AND "), args.toTypedArray(), null, null, "done ASC, id DESC", "$offset,$limit").use { cursor ->
         buildList {
             while (cursor.moveToNext()) add(NotebookEntry(cursor.getInt(0), cursor.getInt(1) != 0,
-                cursor.getString(2), cursor.getString(3), cursor.getInt(4) != 0, cursor.getLong(5)))
+                cursor.getString(2), cursor.getString(3), cursor.getInt(4) != 0, cursor.getLong(5),
+                cursor.getLong(6), cursor.getInt(7)))
         }
     }
 }
 
-fun History.addEntry(profile: String, task: Boolean, text: String, list: String = ""): Int {
+fun History.addEntry(profile: String, task: Boolean, text: String, list: String = "", remindAt: Long = 0): Int {
     requireSafe(text.isNotBlank() && text.length <= (if (task) 300 else 1800) && list.length <= 64,
         "Check the notebook entry length.")
     return writableDatabase.insertOrThrow("notebook", null, ContentValues().apply {
@@ -49,11 +58,17 @@ fun History.addEntry(profile: String, task: Boolean, text: String, list: String 
         put("body", text.trim())
         put("category", if (task) list.trim() else "")
         put("created", now())
+        put("remindAt", if (task) remindAt else 0L)
     }).toInt()
 }
 
 fun History.setDone(profile: String, id: Int, text: String, done: Boolean): Boolean =
-    writableDatabase.update("notebook", ContentValues().apply { put("done", done) },
+    writableDatabase.update("notebook", ContentValues().apply {
+        put("done", done)
+        // Completing a task cancels its alert. Reopening never silently schedules another one.
+        put("remindAt", 0)
+        put("alerted", 0)
+    },
         "profile=? AND id=? AND task=1 AND body=? AND done=?",
         arrayOf(profile, id.toString(), text, if (done) "0" else "1")) == 1
 

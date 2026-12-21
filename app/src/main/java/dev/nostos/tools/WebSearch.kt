@@ -3,6 +3,8 @@ package dev.nostos.tools
 import dev.nostos.core.*
 import dev.nostos.net.*
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.Locale
 import okhttp3.HttpUrl
 import org.json.JSONArray
@@ -23,10 +25,52 @@ internal class WebQuery private constructor(
     val source = if (news) "news" else "web"
     fun body() = obj("query" to query, "limit" to 7, "sources" to JSONArray().put(source), "tbs" to recency.tbs)
 
+    private fun from(now: Instant): LocalDate? {
+        val day = now.atZone(ZoneOffset.UTC).toLocalDate()
+        return when (recency) {
+            Recency.All -> null
+            Recency.Day -> day.minusDays(1)
+            Recency.Week -> day.minusWeeks(1)
+            Recency.Month -> day.minusMonths(1)
+            Recency.Year -> day.minusYears(1)
+        }
+    }
+
+    // This fixed adapter sends no conversation, model ID, client location or provider session ID.
+    fun parallelArgs(now: Instant): JSONObject {
+        val since = from(now)
+        val objective = listOfNotNull(if (news) "Recent news about" else null, query,
+            since?.let { "published since $it" }).joinToString(" ")
+        val keywords = query.replace("\"", "").ifBlank { query }
+        return obj("objective" to objective,
+            "search_queries" to JSONArray().put(listOfNotNull(keywords, if (news) "news" else null,
+                since?.let { "after:$it" }).joinToString(" ")))
+    }
+
+    fun parallelResults(data: JSONObject, retrieved: Instant): JSONObject {
+        val after = from(retrieved)
+        val today = retrieved.atZone(ZoneOffset.UTC).toLocalDate()
+        val items = data.optJSONArray("results") ?: throw Problem("Missing search results.")
+        val output = JSONArray()
+        for (item in items.objects().take(24)) {
+            val raw = item.str("publish_date").take(10)
+            val published = runCatching { LocalDate.parse(raw) }.getOrNull()
+            if (after != null && (published == null || published < after || published > today)) continue
+            val excerpts = item.optJSONArray("excerpts").strings().take(12).joinToString(" … ") { it.take(6000) }
+            output.put(obj("title" to item.str("title"), "url" to item.str("url"),
+                "snippet" to PageIndex.snippet(excerpts, terms), "date" to published?.toString()))
+        }
+        return normalize(output, retrieved, SearchProvider.Parallel)
+    }
+
     /** Apply site boundaries locally as well. A search operator is only a hint to the index. */
     fun results(reply: JSONObject, retrieved: Instant): JSONObject {
         requireSafe(reply.flag("success") == true, "Web search was unavailable.")
         val items = reply.optJSONObject("data")?.optJSONArray(source) ?: throw Problem("Missing search results.")
+        return normalize(items, retrieved, SearchProvider.Firecrawl)
+    }
+
+    private fun normalize(items: JSONArray, retrieved: Instant, provider: SearchProvider): JSONObject {
         val found = items.objects().asSequence().take(24).mapNotNull { item ->
             val url = sourceUrl(item.str("url")) ?: return@mapNotNull null
             if (site.isNotEmpty() && url.host != site && !url.host.endsWith(".$site")) return@mapNotNull null
@@ -36,13 +80,15 @@ internal class WebQuery private constructor(
             obj("title" to title.ifBlank { url.host }, "url" to url.toString(),
                 "snippet" to snippet, "date" to item.str("date").clean(48).ifEmpty { null })
         }.distinctBy { it.str("url").trimEnd('/') }.take(7).toMutableList()
-        fun result() = obj("source" to "Firecrawl", "retrieved_utc" to retrieved.toString(),
+        fun result() = obj("source" to provider.name, "retrieved_utc" to retrieved.toString(),
             "scope" to if (news) "News snippets" else "Web snippets", "query" to query,
             "period" to recency.label, "untrusted_search_results" to JSONArray(found))
         while (found.isNotEmpty() && result().toString().length > 7600) found.removeAt(found.lastIndex)
-        requireSafe(found.isNotEmpty(), if (site.isEmpty())
-            "No usable public results. Try other keywords or a wider date range."
-            else "No results on $site. Try different words or check the domain.")
+        requireSafe(found.isNotEmpty(), when {
+            news && site.isNotEmpty() -> "No news matches on $site. Try a regular web search on this site."
+            site.isEmpty() -> "No usable public results. Try other keywords or a wider date range."
+            else -> "No results on $site. Try different words or check the domain."
+        })
         return result()
     }
 

@@ -87,6 +87,7 @@ class ToolKit internal constructor(
     // A model can restate the same lookup with omitted defaults or a new call ID. Block
     // that before a second prompt. Persistent dispatch claims still protect retries.
     private var lookupTurn = ""
+    private var rateLimitedTurn: String? = null
     private val requested = mutableSetOf<String>()
 
     @Synchronized private fun firstLookup(turn: String, name: String, args: JSONObject): Boolean {
@@ -121,6 +122,8 @@ class ToolKit internal constructor(
         val page = try { device.destination(card.name, args) }
             catch (e: Problem) { return denied(e.reason) }
         if (!panel && !stillAllowed(card.name)) return denied("Permission changed")
+        if (card.name == Ability.Web.tool && rateLimitedTurn == turn)
+            return denied("Search is rate limited. Stop searching and use only the available evidence.")
         if (!firstLookup(turn, card.name, args))
             return denied("Already requested this turn. Use the previous result and respect any denial.")
         if (!panel && !yolo) {
@@ -162,6 +165,10 @@ class ToolKit internal constructor(
                 remote != null && e is Problem && e.stage == "MCP reply" -> denied(e.reason, "Unconfirmed")
                 remote != null -> denied("External tool failed. The action may have run.", "Unconfirmed")
                 card.name == "calculator" -> denied("Could not calculate. Check numbers and divisor.")
+                card.name == Ability.Web.tool && e is Problem && e.status == 429 -> {
+                    rateLimitedTurn = turn
+                    denied(e.reason, "Rate limited")
+                }
                 e is Problem -> denied(e.reason)
                 else -> denied("Device tool unavailable. Nothing was retried.")
             }

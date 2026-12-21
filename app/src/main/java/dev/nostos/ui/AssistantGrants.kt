@@ -1,6 +1,8 @@
 package dev.nostos.ui
 
 import android.Manifest
+import android.app.NotificationManager
+import android.os.Build
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -32,12 +34,16 @@ internal fun AccessToggle(
 ) {
     val context = LocalContext.current
     val location = ability == Ability.Location
+    val alerts = ability == Ability.Reminder
     val permission = when (ability) {
         Ability.Location -> Manifest.permission.ACCESS_COARSE_LOCATION
         Ability.Agenda -> Manifest.permission.READ_CALENDAR
+        Ability.Reminder -> Manifest.permission.POST_NOTIFICATIONS
         else -> error("No runtime permission for this tool")
     }
-    fun granted() = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    fun granted() = if (alerts) context.getSystemService(NotificationManager::class.java)?.let {
+        it.areNotificationsEnabled() && it.getNotificationChannel("task-reminders")?.importance != NotificationManager.IMPORTANCE_NONE
+    } == true else context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     var hasPermission by remember { mutableStateOf(granted()) }
     var explaining by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf(false) }
@@ -61,18 +67,26 @@ internal fun AccessToggle(
     }, enabled) {
         if (it) explaining = true else change(false)
     }
-    val about = if (location) "Nostos can share coordinates rounded to two decimal places with your model for local questions, " +
+    val about = if (alerts) "Reminders save tasks on this device and show their text in a notification. " +
+        "Android may delay alerts. Use Clock for time-critical alarms. Turning off this tool keeps scheduled reminders."
+    else if (location) "Nostos can share coordinates rounded to two decimal places with your model for local questions, " +
         "or with Open-Meteo for weather. A reply may mention your location. No background tracking."
     else "Android gives Nostos permission to read calendars. An enabled lookup shares times from visible calendars, " +
         "and titles when requested, with your model. Its reply may include these details. No calendar edits."
-    if (explaining) Confirm(if (location) "Use your approximate location?" else "Read your calendar?",
-        about + "\n\n" + if (yolo) "YOLO is on. Enabled tools can access this data without asking again."
-            else "Nostos asks for each lookup.",
+    if (explaining) Confirm(when {
+        location -> "Use your approximate location?"
+        alerts -> "Allow reminders?"
+        else -> "Read your calendar?"
+    }, about + "\n\n" + if (yolo) "YOLO is on. This tool can run without asking again."
+            else "Nostos asks for each tool request.",
         "Continue", { explaining = false }) {
-        if (granted()) change(true) else ask.launch(permission)
+        if (granted()) change(true)
+        else if (alerts && Build.VERSION.SDK_INT < 33) denied = true
+        else ask.launch(permission)
     }
     if (enabled && (denied || selected && !hasPermission)) {
-        Line(if (location) Icons.Rounded.LocationOff else Icons.Rounded.Event,
+        if (alerts) NotificationSettings()
+        else Line(if (location) Icons.Rounded.LocationOff else Icons.Rounded.Event,
             if (location) "Android location permission" else "Android calendar permission",
             if (location) "You can still look up weather by town." else "Calendar drafts work without read access.") {
             runCatching {
@@ -134,9 +148,9 @@ internal fun EnableAssistant(w: Workspace, owner: Profile, compact: Boolean = fa
         }
     } else Secondary(label, !w.busy) { show = true }
     if (show) Confirm("Enable assistant tools?",
-        "Add live search with Firecrawl, public page reads and saved-page search, weather and places with Open-Meteo, time and unit tools, battery, " +
+        "Add live search with ${policy.searchProvider}, public page reads and saved-page search, weather and places with Open-Meteo, time and unit tools, battery, " +
             "Android actions and the local notebook for ${owner.name}${if (chat != null) " and this chat" else ""}. " +
-            "Your location stays off unless you enable it separately.\n\n" +
+            "Location, calendar reading and reminder alerts need separate permission.\n\n" +
             if (policy.yolo) "YOLO is on. Enabled tools can run without asking." else "You approve each tool request.",
         "Enable tools", { show = false }, policy.yolo) {
         w.enableStarter(owner)

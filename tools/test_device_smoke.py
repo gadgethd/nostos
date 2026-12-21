@@ -56,6 +56,19 @@ class DeviceSmokeTest(unittest.TestCase):
         with patch.object(runner, "dump", side_effect=[[(field, (1, 2))]]):
             runner.check_editor("Message", "one")
 
+    def test_refocus_is_limited_to_the_verified_editor_and_never_retypes(self):
+        def node(text, focused):
+            return [(ET.Element("node", {"package": runner.PACKAGE, "class": "android.widget.EditText",
+                                         "focused": focused, "text": text, "content-desc": "Server address",
+                                         "password": "false", "enabled": "true"}), (60, 80))]
+        partial = node("wrong", "false")
+        good = node("http:/", "false")
+        with patch.object(runner, "dump", side_effect=[partial, partial, good, good, good, good, node("http:/", "true")]), \
+                patch.object(runner, "tap") as tap, patch.object(runner, "shell") as shell:
+            runner.check_editor("Server address", "http:/")
+            tap.assert_called_once_with((60, 80))
+            shell.assert_called_once_with("input", "keyevent", "KEYCODE_MOVE_END")
+
     def test_wrong_input_stops_before_another_batch_and_keeps_tree_text_out_of_logs(self):
         def field(text):
             return [(ET.Element("node", {"package": runner.PACKAGE, "class": "android.widget.EditText",

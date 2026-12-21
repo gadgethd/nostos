@@ -101,21 +101,37 @@ def check_editor(label, expected, timeout=20):
     # ready. Inspect the editable parent, never a placeholder or echoed message.
     until = time.monotonic() + timeout
     state = "editor not found"
+    unfocused = None
+    restored = False
     while time.monotonic() < until:
         items = dump()
-        for field, _ in items:
+        candidates = []
+        for field, center in items:
             if (field.get("package") != PACKAGE or field.get("class") != "android.widget.EditText"
                     or field.get("enabled") != "true" or field.get("password") != "false"):
                 continue
             if not any(label in (node.get("text"), node.get("content-desc")) for node in field.iter()):
                 continue
-            if field.get("focused") != "true":
-                state = "editor not focused"
-                continue
             current = field.get("text", "")
-            if current == expected:
+            if current != expected:
+                state = f"received {len(current)} of {len(expected)} expected characters"
+                continue
+            if field.get("focused") == "true":
+                if restored and expected:
+                    # A refocus tap may move the caret. Only move it after rechecking
+                    # the package, label, enabled state and the entire current value.
+                    shell("input", "keyevent", "KEYCODE_MOVE_END")
                 return
-            state = f"received {len(current)} of {len(expected)} expected characters"
+            candidates.append(center)
+            state = "editor not focused"
+        # The input method can take focus during cold setup. Recover once only
+        # after two fresh trees agree. Never repeat input or touch an unknown field.
+        candidate = candidates[0] if len(candidates) == 1 else None
+        if not restored and candidate is not None and candidate == unfocused:
+            print(f"Restoring focus to {label} after verified entry", flush=True)
+            tap(candidate)
+            restored = True
+        unfocused = candidate
         if not items:
             time.sleep(.25)
     raise RuntimeError(f"Could not verify {label} input ({state})")

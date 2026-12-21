@@ -38,10 +38,11 @@ class Workspace internal constructor(
     private val app: Application,
     private val db: History = History(app),
     private val deviceFactory: () -> VoiceDevice = { AudioDevice(app) },
-    lookupRequest: (suspend (okhttp3.HttpUrl, org.json.JSONObject?) -> org.json.JSONObject)? = null,
+    private val lookupRequest: (suspend (okhttp3.HttpUrl, org.json.JSONObject?) -> org.json.JSONObject)? = null,
     pageRequest: (suspend (okhttp3.HttpUrl) -> PageBody)? = null,
 ) {
     internal val phone = AndroidPhone()
+    private val reminders = Reminders(app, db)
     private val vault = Vault(app)
     private fun checkAccess(destination: Destination) {
         val granted = PackageManager.PERMISSION_GRANTED
@@ -57,7 +58,14 @@ class Workspace internal constructor(
         keys.get(base, ref, vault)
     } else transport
     private val mcp = McpClient(transport)
-    private val live = LiveInformation(lookupRequest ?: transport::lookup, phone::position)
+    private fun live(rule: ToolPolicy, provider: SearchProvider = rule.searchProvider) =
+        LiveInformation(lookupRequest ?: { url, args ->
+            when (url.toString()) {
+                PARALLEL_ENDPOINT -> mcp.search(requireNotNull(args))
+                SEARCH_ENDPOINT -> transport.lookup(url, args, rule.firecrawlCredential)
+                else -> transport.lookup(url, args)
+            }
+        }, phone::position, provider = provider)
     private val readPage: suspend (okhttp3.HttpUrl) -> PageBody = pageRequest ?: transport::page
     private val dbThread = Dispatchers.IO.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
@@ -196,6 +204,8 @@ class Workspace internal constructor(
                 withContext(dbThread) {
                     if (retry) db.close()
                     db.recover()
+                    // Reconcile overdue local alerts after a force-stop. Never block history on notification access.
+                    runCatching { reminders.deliver() }
                     val preferences = db.preferences()
                     val endpoints = db.profiles()
                     db.audio.recover(preferences.audioLimitMiB.toLong() * 1024 * 1024)
@@ -405,7 +415,7 @@ class Workspace internal constructor(
                     if ((db.list() + db.list(archived = true)).any { it.profileId == p.id }) false else {
                         db.writableDatabase.delete("chats", "profileId=? AND title=? AND draft='' AND attachment IS NULL AND pinned=0 AND NOT EXISTS (SELECT 1 FROM messages WHERE chat=chats.id)",
                             arrayOf(p.id, "New conversation"))
-                        db.deleteProfile(p.id)
+                        reminders.removeProfile(p.id)
                         vault.forgetUnused(p, others)
                         true
                     }
@@ -436,6 +446,31 @@ class Workspace internal constructor(
         val owner = profiles.find { it.id == p.id } ?: return
         updateCatalog(owner.withTools(policy))
     }
+    internal suspend fun saveSearch(owner: Profile, provider: SearchProvider, newKey: String, remove: Boolean) {
+        requireSafe(!busy && !pendingEditor && owner in profiles, "Reopen settings before saving.")
+        val old = owner.settings.tools
+        val value = newKey.trim()
+        requireSafe(value.length <= 8192 && value.all { it.code in 33..126 }, "Check the search key.")
+        pendingEditor = true
+        try {
+            withContext(NonCancellable) {
+                val saved = withContext(dbThread) {
+                    val reference = if (value.isNotEmpty()) vault.put(Destination.parse(SEARCH_ENDPOINT, false).base, value)
+                        else if (remove) "" else old.firecrawlCredential
+                    try {
+                        owner.withTools(old.copy(searchProvider = provider, firecrawlCredential = reference)).also(db::save)
+                    } catch (e: Exception) {
+                        if (value.isNotEmpty()) vault.delete(reference)
+                        throw e
+                    }
+                }
+                val updated = profiles.map { if (it.id == owner.id) saved else it }
+                profiles = updated
+                withContext(dbThread) { vault.forgetUnused(owner, updated) }
+            }
+        } finally { pendingEditor = false }
+    }
+
     /** One explicit choice can enable tools on a profile and its visible chat. Never touch other chats. */
     fun assistantTools(owner: Profile, enable: Set<Ability>, applyHere: Boolean) {
         if (busy || pendingEditor || profiles.none { it == owner }) return
@@ -469,10 +504,12 @@ class Workspace internal constructor(
     }
 
     internal suspend fun lookup(
-        ability: Ability, input: String, site: String = "", recency: Recency = Recency.All, news: Boolean = false
+        ability: Ability, input: String, site: String = "", recency: Recency = Recency.All, news: Boolean = false,
+        provider: SearchProvider = policy.searchProvider
     ): org.json.JSONObject {
         val c = chat ?: throw Problem("Open a chat first.")
         val allowed = policy.restrict(c.controls).assistant
+        val live = live(policy, provider)
         requireSafe(ability in allowed, "Enable this tool for this chat first.")
         return withTimeoutOrNull(25_000) {
             withContext(Dispatchers.IO) {
@@ -502,14 +539,14 @@ class Workspace internal constructor(
     }
 
     suspend fun updateNotebook(owner: Profile, entry: NotebookEntry, delete: Boolean) = withContext(dbThread) {
-        val changed = if (delete) db.deleteEntry(owner.id, entry.id)
-            else db.setDone(owner.id, entry.id, entry.body, !entry.done)
-        requireSafe(changed, "This item has changed. Reopen the notebook.")
+        reminders.change(owner.id, entry, delete)
     }
 
-    suspend fun addNotebookItem(owner: Profile, task: Boolean, text: String, list: String) = withContext(dbThread) {
-        db.addEntry(owner.id, task, text, list)
-    }
+    suspend fun addNotebookItem(owner: Profile, task: Boolean, text: String, list: String, due: Long? = null) =
+        withContext(dbThread) {
+            if (task && due != null) reminders.create(owner.id, text, list, due)
+            else db.addEntry(owner.id, task, text, list)
+        }
 
     fun instructions(p: Profile, text: String) {
         val owner = profiles.find { it.id == p.id } ?: return
@@ -762,9 +799,9 @@ class Workspace internal constructor(
         val memory = claims
         val dispatch: (String, String) -> Boolean = if (c.temporary) { turn, key -> memory.add("$turn/$key") } else db::claim
         val notebook: NotebookCall? = if (c.temporary) null else { ability, args ->
-            withContext(dbThread) { db.notebook(owner.id, ability, args) }
+            withContext(dbThread) { reminders.tool(owner.id, ability, args) }
         }
-        val assistant = AssistantTools(effective.assistant, live, phone, notebook)
+        val assistant = AssistantTools(effective.assistant, live(rule), phone, notebook)
         return ToolKit(effective, rule.connections.firstOrNull(), mcp, approve, dispatch,
             DeviceMcp(effective, messages, readPage, assistant = assistant), rule.yolo,
             additional = rule.connections.drop(1),

@@ -32,6 +32,8 @@ data class ToolPolicy(
     val assistant: Set<Ability> = Ability.starter,
     val defaultRemote: Set<String> = emptySet(),
     val offerAssistant: Boolean = false,
+    val searchProvider: SearchProvider = SearchProvider.Parallel,
+    val firecrawlCredential: String = "",
 ) {
     val reviewed get() = connections.flatMap { it.tools }.map { it.identity }.toSet()
     fun defaults() = Controls(calculator = if (calculator) Permission.Ask else Permission.Off, device = device,
@@ -53,13 +55,18 @@ data class ToolPolicy(
 
     fun json() = obj("calculator" to calculator, "device" to device.json(), "yolo" to yolo,
         "connections" to JSONArray(connections.map { it.json() }), "assistant" to assistant.ids(),
-        "defaultRemote" to JSONArray(defaultRemote), "offerAssistant" to offerAssistant)
+        "defaultRemote" to JSONArray(defaultRemote), "offerAssistant" to offerAssistant,
+        "searchProvider" to searchProvider.name, "firecrawlCredential" to firecrawlCredential)
     companion object {
         fun read(j: JSONObject) = ToolPolicy(j.optBoolean("calculator", true), DeviceAccess.read(j.optJSONObject("device")),
             if (j.has("connections")) j.optJSONArray("connections").objects().map(McpConnection::read)
             else listOfNotNull(j.optJSONObject("mcp")?.let(McpConnection::read)), j.optBoolean("yolo"),
             Ability.read(j.optJSONArray("assistant")), j.optJSONArray("defaultRemote").strings().toSet(),
-            j.optBoolean("offerAssistant", !j.has("assistant")))
+            j.optBoolean("offerAssistant", !j.has("assistant")),
+            // Existing grants from early builds were specifically for Firecrawl.
+            SearchProvider.entries.firstOrNull { it.name == j.str("searchProvider") }
+                ?: if (j.has("assistant")) SearchProvider.Firecrawl else SearchProvider.Parallel,
+            j.str("firecrawlCredential"))
     }
 }
 

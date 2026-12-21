@@ -32,6 +32,7 @@ internal fun NotebookSheet(w: Workspace, owner: Profile, close: () -> Unit) {
     var task by remember { mutableStateOf(true) }
     var body by remember { mutableStateOf("") }
     var list by remember { mutableStateOf("") }
+    var due by remember { mutableStateOf<Long?>(null) }
     var error by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf<NotebookEntry?>(null) }
@@ -51,7 +52,7 @@ internal fun NotebookSheet(w: Workspace, owner: Profile, close: () -> Unit) {
         }
     }
     fun cancel() {
-        if (body.isNotBlank() || list.isNotBlank()) discard = true else editing = false
+        if (body.isNotBlank() || list.isNotBlank() || due != null) discard = true else editing = false
     }
     LaunchedEffect(owner.id, query, filter, offset, refresh) {
         results = null
@@ -63,20 +64,22 @@ internal fun NotebookSheet(w: Workspace, owner: Profile, close: () -> Unit) {
         catch (e: Exception) { error = failure(e) }
     }
     Sheet(if (editing) "Add to notebook" else "Notebook", { if (editing) cancel() else close() }) {
-        Caption("${owner.name} · Stored on this device, separately from chat history. Tasks have no alarms.")
+        Caption("${owner.name} · Stored on this device, separately from chat history.")
         if (error.isNotBlank()) Hint(error, error = true)
         if (editing) {
             Choices(listOf(true, false), task, { if (it) "Task" else "Note" }) {
-                if (body.length <= 300 || !it) { task = it; error = "" }
+                if (body.length <= 300 || !it) { task = it; error = ""; if (!it) due = null }
                 else error = "Shorten this note to 300 characters to make it a task."
             }
             Field(if (task) "Task" else "Note", body, multi = true) {
                 if (it.length <= if (task) 300 else 1800) body = it
             }
             if (task) Field("List (optional)", list, hint = "Shopping") { if (it.length <= 64) list = it }
+            if (task) ReminderPicker(due, !saving) { due = it; error = "" }
             Primary("Save to notebook", Icons.Rounded.Check, body.isNotBlank(), saving) {
                 save {
-                    w.addNotebookItem(owner, task, body, list)
+                    w.addNotebookItem(owner, task, body, list, due)
+                    due = null
                     body = ""; list = ""; filter = ""; query = ""; offset = 0
                     editing = false
                 }
@@ -112,6 +115,15 @@ internal fun NotebookSheet(w: Workspace, owner: Profile, close: () -> Unit) {
                             }
                             Text(listOf(item.category, if (item.done) "Done" else "", time).filter(String::isNotBlank).joinToString(" · "),
                                 style = fonts.labelMedium, color = colors.onSurfaceVariant)
+                            if (item.remindAt > 0) {
+                                val status = when (item.alerted) {
+                                    1 -> "Notified"
+                                    -1 -> "Missed alert"
+                                    else -> "Reminder"
+                                }
+                                Text("$status · ${dueLabel(item.remindAt)}", style = fonts.labelLarge,
+                                    color = if (item.alerted < 0) colors.error else colors.primary)
+                            }
                             SelectionContainer { Text(item.body, color = if (item.done) colors.onSurfaceVariant else colors.onSurface) }
                         }
                         Glyph(Icons.Rounded.DeleteOutline, "Delete item", !saving) { remove = item }
@@ -127,6 +139,6 @@ internal fun NotebookSheet(w: Workspace, owner: Profile, close: () -> Unit) {
             "Delete", { remove = null }, true) { save { w.updateNotebook(owner, item, true) } }
     }
     if (discard) Confirm("Discard this entry?", "The text you entered will be lost.", "Discard", { discard = false }, true) {
-        body = ""; list = ""; editing = false
+        body = ""; list = ""; due = null; editing = false
     }
 }

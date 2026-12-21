@@ -72,14 +72,16 @@ Select Nostos as the Android assistant in setup or **Settings → Default assist
 
 ## Tools and privacy
 
-Choose **Settings → Tools & MCP** for the profile, then restrict individual chats. Displaying panels needs no approval. With **YOLO off**, every other enabled action asks, even a repeat. Use touch or a spoken decision in a configured call. Turning YOLO on approves every enabled action automatically, including external actions that can change data. Tools run independently by an inference server remain under its control.
+Choose **Settings → Tools & MCP** for the profile, then restrict individual chats. Displaying panels needs no approval. With **YOLO off**, Nostos asks before each non-display action. Use touch or a spoken decision in a configured call. Turning YOLO on approves every enabled action automatically, including external actions that can change data. Tools run independently by an inference server remain under its control.
 
 Try “Will it rain in Bath tomorrow?” or “Search the web for the museum’s opening hours.” New profiles offer live search, weather, places, everyday conversions, phone actions and a local notebook. You can also choose **+ → Web search** for a direct search or forecast, even without a working model. These direct results stay in the sheet.
 
-- **Search and weather** use Firecrawl and Open-Meteo. The provider sees your query or place and IP address. Results in chat include the provider or source links. Tool availability and limits depend on each service.
+- **Web research** can start from a vague clue, filter by site or date, search news and read public pages. Open **Sources** to distinguish snippets from pages read, follow a link or search the same site. Check the original evidence before relying on an answer.
+- **Search and weather** run from the phone. New profiles search with Parallel. Choose Firecrawl under **Search provider**, or select either for one manual lookup. The provider sees your search and IP address. Both have usage limits. You can add a dedicated Firecrawl key. Weather and place names use Open-Meteo and GeoNames.
+- **Calendar** is optional. Checking availability reads times from visible calendars. The approval asks separately for titles when they’re needed.
 - **Approximate location** starts off. Enable it in Tools & MCP and grant Android permission for local questions. You can always name a town instead. Local weather sends rounded coordinates to Open-Meteo and returns a forecast without coordinates to the model.
-- **Notebook** keeps notes and tasks for this profile. Open **+ → Notebook** to manage them. Tasks have no alarms. The model cannot use notebook tools in temporary chats.
-- **Phone actions** open timers, alarms, maps, a dialler or drafts for texts, email and calendar events. You finish a draft or place a call in the other app.
+- **Notebook** keeps notes and tasks for this profile. Open **+ → Notebook** to manage them. Choose **Add a reminder** for a local notification. Assistant reminders and calendar reading are separate opt-ins. Android can delay alerts. The model cannot use notebook tools in temporary chats.
+- **Phone actions** open apps, settings, timers, alarms, maps, a dialler or drafts for texts, email and calendar events. You finish a draft or place a call in the other app.
 - **MCP** supports several reviewed servers per profile. Choose **Add MCP server** to see example addresses or enter your own. Model-driven requests require a model and route with native tool support.
 
 [Privacy and networking](docs/privacy.md) · [Tool contracts](docs/tools.md) · [Compatibility](docs/capabilities.md) · [Regression tests](docs/testing.md) · [v0.2.1 release notes](releases/v0.2.1.md)

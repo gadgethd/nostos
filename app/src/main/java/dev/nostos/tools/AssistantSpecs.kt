@@ -37,7 +37,7 @@ internal object AssistantSpecs {
                 "site?" to text(253, "Restrict to a domain like nasa.gov, including subdomains."),
                 "kind?" to options("web", "news"),
                 "period?" to options("any", "day", "week", "month", "year"))
-            Ability.Weather -> spec("Get current weather, rain chances, sunrise, sunset and a daily forecast. " +
+            Ability.Weather -> spec("Get current weather, the next six hours, rain chances, sunrise, sunset and a daily forecast. " +
                 if (canLocate) "Use place 'here' for local weather." else "Ask for a town if unknown.",
                 "place" to text(120, if (canLocate) "Town, postcode or 'here'." else "Town or postcode."),
                 country, "days?" to number(1, 7, "Days including today, default 3."),
@@ -80,6 +80,10 @@ internal object AssistantSpecs {
             Ability.SaveNote -> spec("Save a personal note on this device for future chats in this profile.", body)
             Ability.AddTask -> spec("Add a to-do or shopping item. No alert or reminder will fire.",
                 "task" to text(300), "list?" to text(64))
+            Ability.Reminder -> spec("Schedule a task notification on this phone within a year. " +
+                "Use exactly one of in_minutes for a delay, or at for an absolute date. Android may delay delivery.",
+                "task" to text(300), "at?" to text(16, "YYYY-MM-DDTHH:mm, phone local time."),
+                "in_minutes?" to number(1, 527040), "list?" to text(64))
             Ability.FindItems -> spec("Look up notes or tasks from this profile's notebook. Omit filters to list recent entries.",
                 "query?" to text(100), "kind?" to options("note", "task"), "include_done?" to field("boolean"))
             Ability.CompleteTask -> spec("Mark one matching task as done. Supply its exact ID from find_items.",

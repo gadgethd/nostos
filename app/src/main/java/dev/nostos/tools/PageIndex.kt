@@ -119,6 +119,8 @@ internal class PageIndex(private val history: List<Message>) {
             listOf("accessibility", "accessible", "access", "wheelchair"),
             listOf("closing", "opens", "closes", "opening", "hours")
         )
+        fun snippet(text: String, query: String): String = passages(clean(text), keywords(query), 460, 1)
+
         private fun keywords(query: String): List<String> {
             val all = words.findAll(query.lowercase(Locale.ROOT)).map { it.value }.distinct().take(24).toList()
             val main = all.filterNot(filler::contains).ifEmpty { all }.take(12)

@@ -2,7 +2,9 @@ package dev.nostos.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -24,18 +26,19 @@ import org.json.JSONObject
 
 /** Manual lookups return directly to this sheet. Only a model-initiated lookup is added to a conversation. */
 @Composable
-internal fun WebOptions(w: Workspace, initialSite: String = "", close: () -> Unit) {
+internal fun WebOptions(w: Workspace, initialSite: String = "", previous: WebQuery? = null, close: () -> Unit) {
     val chat = w.chat ?: return
     val owner = w.profile ?: return
     val policy = owner.settings.tools
     val allowed = policy.restrict(chat.controls)
     var mode by remember { mutableStateOf(if (Ability.Web !in allowed.assistant && Ability.Weather in allowed.assistant)
         Ability.Weather else Ability.Web) }
-    var input by remember { mutableStateOf("") }
+    var input by remember { mutableStateOf(previous?.terms.orEmpty()) }
     var results by remember { mutableStateOf<JSONObject?>(null) }
-    var site by remember { mutableStateOf(initialSite) }
-    var recency by remember { mutableStateOf(Recency.All) }
-    var news by remember { mutableStateOf(false) }
+    var site by remember { mutableStateOf(previous?.site ?: initialSite) }
+    var recency by remember { mutableStateOf(previous?.recency ?: Recency.All) }
+    var news by remember { mutableStateOf(previous?.news == true) }
+    var provider by remember(policy.searchProvider) { mutableStateOf(policy.searchProvider) }
     var filters by remember { mutableStateOf(initialSite.isNotEmpty()) }
     var selected by remember { mutableStateOf<Source?>(null) }
     var error by remember { mutableStateOf("") }
@@ -73,6 +76,9 @@ internal fun WebOptions(w: Workspace, initialSite: String = "", close: () -> Uni
                 if (it.length <= if (weather) 120 else 350) { input = it; results = null; error = "" }
             }
             if (!weather) {
+                Choices(SearchProvider.entries, provider, { it.name }) {
+                    if (available) { provider = it; results = null; error = "" }
+                }
                 val description = listOfNotNull(site.trim().takeIf(String::isNotEmpty), "News".takeIf { news },
                     recency.label.takeIf { recency != Recency.All }).joinToString(" · ")
                 TextButton({ filters = !filters }, enabled = available) {
@@ -105,15 +111,15 @@ internal fun WebOptions(w: Workspace, initialSite: String = "", close: () -> Uni
                 current && !location -> "Enter a town, or enable approximate location below."
                 current -> "Open-Meteo will receive your rounded position and IP address."
                 weather -> "Open-Meteo will receive the place and your IP address."
-                else -> "Firecrawl will receive the search terms, filters and your IP address."
+                else -> "$provider receives the search terms, filters and your IP address. This choice is for this lookup."
             })
-            Primary(if (weather) "Check with Open-Meteo" else "Search with Firecrawl",
+            Primary(if (weather) "Check with Open-Meteo" else "Search with $provider",
                 enabled = available && input.isNotBlank() && (!current || location), working = working) {
                 scope.launch {
                     working = true
                     error = ""
                     results = null
-                    try { results = w.lookup(mode, input.trim(), site.trim(), recency, news); filters = false }
+                    try { results = w.lookup(mode, input.trim(), site.trim(), recency, news, provider); filters = false }
                     catch (e: CancellationException) { throw e }
                     catch (e: Exception) { error = failure(e) }
                     finally { working = false }
@@ -169,7 +175,8 @@ internal fun liveSummary(ability: Ability, data: JSONObject): String = when (abi
     }
     Ability.Web -> {
         val n = data.optJSONArray("untrusted_search_results").objects().size
-        if (n == 1) "1 source · Firecrawl" else "$n sources · Firecrawl"
+        val provider = data.str("source")
+        if (n == 1) "1 source · $provider" else "$n sources · $provider"
     }
     Ability.Places -> data.optJSONArray("places").objects().joinToString(" · ") { it.str("place") }
     else -> ability.title
@@ -209,6 +216,25 @@ internal fun LiveResults(mode: Ability, data: JSONObject, reader: ((Source) -> U
                     now?.opt("humidity_pct")?.let { "Humidity $it%" })
                 if (detail.isNotEmpty()) Caption(detail.joinToString(" · "))
                 Caption("${now?.str("local_time")?.replace('T', ' ')} · ${data.str("time_zone")}")
+                val hours = data.optJSONArray("hourly").objects()
+                if (hours.isNotEmpty()) {
+                    Text("Hourly outlook", style = fonts.titleSmall)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        hours.forEach { hour ->
+                            Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceContainerHigh) {
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(hour.str("local_time").substringAfter('T'), style = fonts.labelMedium)
+                                    Text("${hour.opt("temperature") ?: "–"}°", style = fonts.titleMedium)
+                                    Text(hour.str("conditions"), style = fonts.bodySmall)
+                                    hour.number("precipitation_chance_pct")?.let {
+                                        Text("Precip. $it%", style = fonts.labelSmall, color = colors.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 data.optJSONArray("forecast").objects().forEach { day ->
                     HorizontalDivider(color = colors.outlineVariant)
                     val date = runCatching { LocalDate.parse(day.str("date")).format(DateTimeFormatter.ofPattern("EEE d MMM")) }
@@ -232,7 +258,7 @@ internal fun LiveResults(mode: Ability, data: JSONObject, reader: ((Source) -> U
             }
             else -> Unit
         }
-        if (mode == Ability.Web) Caption("Search by Firecrawl · ${data.str("retrieved_utc").take(10)}")
+        if (mode == Ability.Web) Caption("Search by ${data.str("source")} · ${data.str("retrieved_utc").take(10)}")
         else {
             TextButton({ open = "https://open-meteo.com/" }, contentPadding = PaddingValues(0.dp)) {
                 Text("${data.str("source")} · CC BY 4.0")

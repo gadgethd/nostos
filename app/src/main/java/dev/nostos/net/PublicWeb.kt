@@ -112,6 +112,7 @@ internal fun Response.pageBody(): PageBody {
     return PageBody(content, html)
 }
 
+internal const val PARALLEL_ENDPOINT = "https://mcp.parallel.ai/mcp"
 internal const val SEARCH_ENDPOINT = "https://api.firecrawl.dev/v2/search"
 internal const val GEOCODE_ENDPOINT = "https://geocoding-api.open-meteo.com/v1/search"
 internal const val FORECAST_ENDPOINT = "https://api.open-meteo.com/v1/forecast"

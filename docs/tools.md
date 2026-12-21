@@ -1,10 +1,12 @@
-# Agent tools
+# Personal assistant tools
 
-A server may run tools within its own infrastructure. Nostos displays catalog entries and supported server events as reported. Those actions remain under server control. The client registry advertises only the allowed local functions and approved external tools for the current conversation. It exposes no shell, general HTTP client, settings editor, file path access or mechanism to install more tools.
+Nostos runs its tool registry **on the Android device**. The model receives enabled function definitions, proposes arguments, and uses the approved results to answer. The phone handles discovery, validation, consent, direct provider requests, Android actions and local storage. No search, location, calendar or MCP plug-in is needed on the inference gateway. A server that independently runs its own tools still controls those actions. Client permissions apply only to calls handled by Nostos.
 
 ## Permissions
 
-Open **Settings → Tools & MCP** for the selected server. You can also reach the tools for a conversation’s server from its **+** menu. Chat controls can narrow the profile permissions. Turning on a new capability in a profile does not grant it to an existing conversation. Each new external tool needs explicit review and a per-chat grant. Models that declare no tool support receive no client functions.
+Open **Settings → Tools & MCP** for the selected profile, or choose **+ → Tools & MCP** in a chat. New profiles offer search, page reading, weather, conversions, local time, phone actions and notebook tools. **Location, calendar reading and reminder alerts are separate opt-ins.** On upgrade choose **Try assistant tools** to enable the starter set. Declining leaves existing grants unchanged.
+
+Profile changes made from the current chat can also apply to that chat. Other existing conversations retain their choices. **Chat controls** can narrow access but never grant a tool the profile blocks. Each external tool requires a reviewed definition. A model that declares no function support gets no client tools. Manual search, weather and the notebook still work without sending a model request.
 
 **YOLO mode is off by default.** Every action beyond local display asks for a decision, including calculation, clock access, saved-page search and repeated requests. Read the destination and arguments before tapping **Allow once**. In a call you can also say yes or no when prompted. Unclear speech never grants permission. If there’s no decision before the timeout the request is denied.
 
@@ -14,21 +16,40 @@ Enabling YOLO for a profile approves **every enabled action** in that profile, i
 
 ## On-device MCP
 
-Two built-in servers run inside the Android process. **Nostos Utilities** provides arithmetic and the device clock. **Nostos Web** reads and searches web material. The app uses [MCP initialization](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle), `tools/list` and `tools/call` over a [custom in-memory transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports). The phone opens no listening port and launches no external process. These tools work without an external MCP connection.
+Six small MCP servers run in-process. Utilities, Web, Live information, Everyday utilities, Phone actions and Notebook use the same [initialization](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle), tool listing and dispatch boundary. No port is opened. Native function calls work in text conversations, turn-based voice, Realtime and Android’s assistant shortcut when the model and endpoint support them.
 
-The calculator is enabled initially. Time and web tools start off. Results and receipts become part of the conversation. The model must support native function calls.
+| Tools | Behaviour |
+| --- | --- |
+| `calculator`, `local_time` | Arithmetic and the current date and time with UTC offset. |
+| `world_time`, `date_math`, `convert_units` | Convert a meeting time between IANA zones, work out dates or convert compatible units. Ambiguous and skipped local times need clarification. |
+| `battery_status` | Current battery level and charging state. |
+| `get_weather` | Conditions, upcoming hours and up to seven days, metric or imperial. Name a town or postcode, optionally with country. With location enabled, use “here”. |
+| `find_places` | Match towns or postcodes to coordinates and time zones. |
+| `get_location` | Send a rounded position to the model for a local question. Requires Android approximate location permission and an unlocked foreground activity. |
+| `read_agenda` | Read one to seven days of visible calendars in the phone’s time zone. Default to event times and availability. Asking for titles changes both the projection and the approval text. A maximum of 16 events is returned, with an incomplete flag if needed. |
+| `set_timer`, `set_alarm` | Request a countdown or the next occurrence of a time in the clock app. The clock may ask for confirmation. |
+| `draft_event`, `draft_text`, `draft_email` | Open the calendar or message editor. Review and save or send there. No write access to calendars or direct sending. |
+| `open_dialer`, `open_map` | Prepare a number or a place. You place the call or start navigation. |
+| `open_app`, `open_settings` | Match a unique launcher label locally, or show one of eight settings screens. The model cannot supply intents, package names as targets, arbitrary components or settings values. |
+| `save_note`, `add_task`, `find_items`, `complete_task` | Save or search per-profile items. Marking a task done checks its ID and text. Notebook functions are unavailable in temporary chats. |
+| `set_reminder` | Save a timed task with a local notification. Specify a future phone-local `at` time or a delay in `in_minutes`, within one year. |
+| `web_search`, `read_web_page`, `lookup_wikipedia`, `search_pages` | Search a live index, read a public page, look up an English article, or find passages in this chat. |
 
-| Tool | Arguments | Behaviour |
-| --- | --- | --- |
-| `calculator` | `operation`, `a`, `b` | Local decimal arithmetic. |
-| `local_time` | Empty object | Current date and time with the local UTC offset. No location or calendar permission. |
-| `read_web_page` | `url`, optional `focus` | Fetch one approved public HTTPS page, extract readable text and up to five links, then rank passages locally using the focus words. |
-| `lookup_wikipedia` | `title`, optional `focus` | Read the public English Wikipedia page for a title such as “Moon”. The prompt shows the exact address when YOLO is off. |
-| `search_pages` | `query` | Search the 24 most recent distinct web excerpts in this chat, including earlier turns after a restart. Return up to five matches with source links. |
+### Search and follow-up questions
 
-The search scope is the conversation’s saved page excerpts. Live reading needs a source address or article title. There is no hosted search API, background crawler or cross-chat index. The device sends the selected page address to the site. Focus words and saved-page search terms are processed locally. The model can see its own arguments and returned matches.
+Try “What’s the little underground train in London that carried letters? Check the official site for how long it takes.” For deeper questions, ask for a primary source, give a domain, or ask for a comparison with links. The built-in instructions tell the model to start with distinguishing clues, refine weak queries, open relevant sources and identify missing evidence. Results still depend on the model and the index.
 
-The reader handles HTML, Markdown and plain text up to 2,000,000 bytes. It extracts up to 4,800 characters and bounds the encoded result. Sites requiring scripts, cookies, logins or redirects may need a different public URL. Read each proposed address carefully. Untrusted page content can influence a model’s next request. With YOLO off, a previously approved host still needs approval on each call. See [network boundaries](privacy.md#public-page-reads).
+- `web_search` sends `query` and optional `site`, `kind` (web or news) and `period` (day, week, month, year or any time) to your selected service. Parallel uses a fixed read-only MCP call and receives a search objective and keywords based on these inputs. Firecrawl accepts the terms and index filters directly. Nostos also enforces the domain locally and returns up to seven distinct public HTTPS results. Parallel queries include any date constraint and the app excludes undated or out-of-range results when that filter is on. Firecrawl date filters are index hints. Check publication dates, especially for breaking news.
+- `read_web_page` accepts `url` and optional `focus` words. The phone fetches up to 2,000,000 bytes of HTML, Markdown or plain text. The reader can follow three same-host HTTPS redirects. It never fetches linked pages, images or scripts on its own. It ranks passages locally and returns up to 4,800 characters of text and five links. Sites requiring sign-in or JavaScript may be unreadable.
+- `search_pages` works offline. During a turn or voice session it can search up to four recently read page bodies (240,000 characters each). After that it can still search the latest 24 distinct saved excerpts in this chat. Up to five matches return. Focus terms and local passage searches never go to the site.
+- **Sources** lists actual device results, with opened excerpts separated from search snippets. Extra links in a generated answer are flagged. Matching a link cannot prove the claim is true. Use **Read on phone** to check a source, follow its links or search the same site.
+- **+ → Web search** also works manually. The selected provider receives your request and IP address. Manual results stay outside model context and chat history. See [network boundaries](privacy.md#public-page-reads).
+
+Choose **Settings → Tools & MCP → Search provider** to change the provider for all enabled searches in a profile. New profiles use Parallel. You can use Firecrawl without an account or save a separate Firecrawl key for higher limits. Account usage may incur charges. A manual search allows a one-off provider choice without changing the profile. When an index is rate limited, Nostos stops requests to it for that turn. Use **Review search & provider** to reopen the proposed query and filters without sending anything. Choosing a provider never automatically retries the request.
+
+### Notebook and reminders
+
+Open **+ → Notebook** to review or remove items. Regular tasks have no alert. Choose **Add a reminder** for a local notification. Android can delay inexact alarms, especially in power-saving modes. Use the Clock app for time-critical alarms. A notification opens the task with buttons to mark it done or snooze for ten minutes. Completing or deleting the task cancels its alert. Disabling the tool prevents new model requests and keeps existing reminders. Force-stopping the app prevents delivery until it can run again. The receiver checks local tasks on reboot and update without connecting to any server.
 
 ## On-screen panels
 
@@ -63,14 +84,18 @@ A tool result of `displayed: true` and `selection: "local_only"` acknowledges lo
 
 1. Open **Settings → Tools & MCP** and add an MCP server. Use the full service URL including its path. Enter a bearer credential if required.
 2. Choose **Connect & review tools**. This contacts the server for initialization and discovery. Review the descriptions and schemas and approve only tools you intend to use.
-3. Select **Approve selected tools**, then enable individual tools in **Chat controls**. The current chat’s restrictions apply when switching between text and voice.
+3. Choose whether to enable the selection for new chats and the shortcut, the current chat, or neither. Tap **Approve selected tools**. Adjust individual grants later in **Chat controls**. The current chat’s restrictions apply when switching between text and voice.
 4. With YOLO off, confirm or deny each external call after inspecting its destination and validated arguments. Descriptions and results come from the other server and can be misleading.
 
-Nostos supports a bounded subset of MCP [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and [tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools). It uses one connection per profile, negotiates compatible protocol versions, and reads up to 16 compatible tools from the first page. It accepts flat object schemas with up to 16 primitive properties, required fields, enum values, numeric bounds and string lengths. Results must contain text. There is no local stdio transport, server-initiated sampling, resource access, dynamic code loading or OAuth flow.
+A profile can connect to 12 independent servers and approve up to 64 tools in total. The examples include public transport, exchange rates, museums, language learning and technical documentation. They are optional addresses, with no traffic until review. Servers can change availability, limit calls or require a key. The model sees the reviewed name, description, schema and optional label. Give each server a recognizable label.
+
+The client implements a bounded subset of MCP [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and [tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools). It reads up to eight catalog pages and 64 supported definitions per review. Supported schemas include nested objects, arrays, enums, bounded numbers, strings, booleans and a small set of unions, local enum references and known patterns. Unsupported definitions are skipped. Results are bounded text or structured JSON. No stdio, sampling, resource access, dynamic code loading or OAuth flow is offered.
+
+Reconnecting rechecks the definitions. A changed definition requires a fresh review. Disconnecting removes the key and tool approvals for that server. If a tool fails after dispatch, verify the outcome before trying again.
 
 ## Execution and recovery
 
-The client assembles fragments by call or item index, waits for completion and retains provider call IDs. Chat uses tool-role messages. Responses and Realtime use `function_call_output`. A turn can have four tool rounds and eight calls. Approvals expire after 90 seconds and external calls time out after 20 seconds.
+The client assembles fragments by call or item index, waits for completion and retains provider call IDs. Chat uses tool-role messages. Responses and Realtime use `function_call_output`. A turn allows up to eight calls in four rounds. Web-only research can continue up to six rounds, with only reading tools available after round four. The last response can summarize the evidence without adding more calls. Approvals expire after 90 seconds and external calls time out after 20 seconds.
 
 Before dispatching an external action, Nostos claims a fingerprint (in memory for temporary chats, durable for saved chats) for the turn, destination, tool and validated arguments, then checks the server’s current definition. A cancelled or uncertain action cannot be repeated automatically. Retrying the same turn in a branch carries the original turn identity. Changed arguments and new user turns are separate requests and prompt again when YOLO is off. A lost connection cannot prove what happened remotely. Inspect the service before requesting the action again.
 

@@ -41,6 +41,8 @@ class AssistantToolsTest {
         "country_code":"GB","latitude":51.50853,"longitude":-0.12574,"timezone":"Europe/London"}]}""")
     private val weather = JSONObject("""{"latitude":51.549,"longitude":-0.11,"timezone":"Europe/London",
         "current":{"time":"2026-06-30T13:00","temperature_2m":17.6,"weather_code":61,"wind_speed_10m":9.2},
+        "hourly":{"time":["2026-06-30T13:00","2026-06-30T14:00"],"weather_code":[61,1],
+        "temperature_2m":[17.6,18.5],"precipitation_probability":[80,5]},
         "daily":{"time":["2026-06-30","2026-07-01"],"weather_code":[61,0],"temperature_2m_max":[19,20],
         "temperature_2m_min":[12,10],"precipitation_probability_max":[80,null]}}""")
     private val all = Ability.entries.toSet()
@@ -95,6 +97,20 @@ class AssistantToolsTest {
         assertEquals(0, sent.size)
     }
 
+    @Test fun reminderMustBeRequestedExplicitlyAndResolveToOneRealFutureTime() = runBlocking {
+        assertFalse(Ability.Reminder in Ability.starter)
+        val kit = assistant()
+        val entry = obj("task" to "Walk", "in_minutes" to 15)
+        assertEquals(clock.instant().plusSeconds(900), ReminderTime.at(entry, clock).toInstant())
+        assertEquals("Completed", kit.runTool(Ability.Reminder, entry).stage)
+        assertTrue("In 15 minutes" in approvals.single().review!!.summary)
+        for (bad in listOf(obj(), obj("in_minutes" to 0), obj("at" to "2026-06-30T14:00", "in_minutes" to 5),
+            obj("at" to "2026-10-25T01:30"), obj("at" to "2026-06-30T12:00"), obj("at" to "2027-12-01T09:00")))
+            assertEquals("Blocked", kit.runTool(Ability.Reminder, bad.put("task", "Walk")).stage)
+        assertEquals(1, approvals.size)
+        assertEquals(0, sent.size)
+    }
+
     @Test fun choosingASettingsScreenOrLauncherNameCannotSupplyAnIntent() = runBlocking {
         val kit = assistant()
         val launcher = kit.runTool(Ability.Launch, obj("name" to "Calendar"))
@@ -146,9 +162,11 @@ class AssistantToolsTest {
         assertEquals("London", sent.first().first.queryParameter("name"))
         assertEquals("51.51", sent.last().first.queryParameter("latitude"))
         assertEquals("2", sent.last().first.queryParameter("forecast_days"))
+        assertEquals("7", sent.last().first.queryParameter("forecast_hours"))
         val report = JSONObject(result.result)
         assertTrue("London" in report.str("place"))
         assertEquals("Light rain", report.getJSONObject("current").str("conditions"))
+        assertEquals(5, report.getJSONArray("hourly").getJSONObject(1).number("precipitation_chance_pct"))
         assertEquals("Clear sky", report.getJSONArray("forecast").getJSONObject(1).str("conditions"))
         assertFalse(report.getJSONArray("forecast").getJSONObject(1).has("precipitation_chance_pct"))
         assertFalse(result.result.contains("latitude"))

@@ -51,7 +51,7 @@ class AssistantToolsUiTest {
         try {
             deviceServer().use { server ->
                 val profile = Profile(name = "Studio", model = "Orion", base = server.base(), trusted = true,
-                    stream = false).withTools(if (old) ToolPolicy.read(obj("calculator" to true)) else ToolPolicy())
+                    stream = false).withTools(if (old) ToolPolicy.read(obj("calculator" to true)) else ToolPolicy(searchProvider = SearchProvider.Firecrawl))
                 db.save(profile)
                 db.preferences(Preferences(welcomeDone = true, selected = profile.id))
                 val w = Workspace(app, db, pageRequest = { url ->
@@ -67,6 +67,9 @@ class AssistantToolsUiTest {
                             "timezone":"Europe/London","current":{"time":"2026-02-10T10:30",
                             "temperature_2m":8,"apparent_temperature":5,"weather_code":3},
                             "daily":{"time":["2026-02-10"],"weather_code":[61],"precipitation_probability_max":[75]}}""")
+                        "mcp.parallel.ai" -> obj("results" to JSONArray().put(obj(
+                            "title" to "Park finder", "excerpts" to JSONArray().put("Accessible gardens"),
+                            "url" to "https://example.org/gardens"))).also { check(data?.str("objective") == "Bath parks") }
                         "api.firecrawl.dev" -> obj("success" to true, "data" to obj("web" to JSONArray().put(obj(
                             "title" to "City guide", "description" to "A historic city",
                             "url" to "https://example.org/bath?q=parks")))).also { check(data?.str("query") == "Bath parks") }
@@ -134,12 +137,18 @@ class AssistantToolsUiTest {
         icon("Review source").performScrollTo().performClick()
         text("Open this source?").assertIsDisplayed()
         text("Cancel").performClick()
+        tap("Parallel")
+        assertEquals(listOf("api.firecrawl.dev"), lookups)
+        tap("Search with Parallel")
+        await("Park finder")
+        assertEquals("mcp.parallel.ai", lookups.last())
+        assertEquals(SearchProvider.Firecrawl, w.policy.searchProvider)
         tap("Weather")
         fill("Town or postcode", "Bath")
         ui.activateAfterEdit("Check with Open-Meteo")
         await("Precip. 75%")
         text("8°C · Overcast").assertExists()
-        assertEquals(3, lookups.size)
+        assertEquals(4, lookups.size)
         assertEquals(0, server.requestCount)
         assertTrue(w.messages.isEmpty())
     }

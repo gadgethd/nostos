@@ -47,7 +47,7 @@ fun ToolSettings(w: Workspace) {
             w.assistantTools(owner, it, applyHere = sameProfile)
         }
         Panel {
-            listOf(Ability.Location, Ability.Agenda).forEach { ability ->
+            Ability.optional.forEach { ability ->
                 key(owner.id, ability) {
                     AccessToggle(ability, ability in policy.assistant, !w.busy, policy.yolo, "Optional.") { enabled ->
                         val grants = if (enabled) policy.assistant + ability else policy.assistant - ability
@@ -58,7 +58,8 @@ fun ToolSettings(w: Workspace) {
             }
             Line(Icons.Rounded.Bookmarks, "Open notebook", "Review notes and manage to-do items on this device.", !w.busy) { notebook = true }
         }
-        Caption("Searching sends the query to Firecrawl. Place names and forecasts use Open-Meteo and GeoNames. These services can see your IP address. Notebook tools are off in temporary chats.")
+        SearchSettings(w, owner)
+        Caption("Place names and forecasts use Open-Meteo and GeoNames. These services can see your IP address. Notebook tools are off in temporary chats.")
         Section("Other tools")
         Panel {
             Toggle("Calculator", policy.calculator, "Basic arithmetic. Results go to your model.", !w.busy) {
@@ -148,7 +149,7 @@ fun ControlsSheet(w: Workspace, close: () -> Unit) {
             controls = controls.copy(assistant = it)
         }
         Panel {
-            listOf(Ability.Location, Ability.Agenda).forEachIndexed { index, ability ->
+            Ability.optional.filterNot { c.temporary && it == Ability.Reminder }.forEachIndexed { index, ability ->
                 if (index > 0) Rule()
                 key(c.id, ability) {
                     AccessToggle(ability, ability in controls.assistant, ability in policy.assistant, policy.yolo,

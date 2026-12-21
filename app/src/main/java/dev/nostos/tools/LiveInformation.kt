@@ -31,25 +31,38 @@ internal fun String.clean(max: Int): String = take(max * 2)
 internal class LiveInformation(
     private val request: suspend (HttpUrl, JSONObject?) -> JSONObject,
     private val location: suspend () -> ApproximatePosition,
-    private val clock: Clock = Clock.systemUTC()
+    private val clock: Clock = Clock.systemUTC(),
+    val provider: SearchProvider = SearchProvider.Firecrawl
 ) {
     private suspend fun fetch(url: HttpUrl, body: JSONObject? = null): JSONObject = try {
         request(url, body)
     } catch (e: CancellationException) { throw e }
     catch (e: Exception) {
-        val provider = if (url.host == "api.firecrawl.dev") "Web search" else "Open-Meteo"
+        val provider = if (body != null) this.provider.name else "Open-Meteo"
+        if (body != null && e is Problem && e.status == null && e.reason.startsWith("Parallel")) throw e
+        if (e is java.io.InterruptedIOException) throw Problem("$provider timed out. Nothing was resent.")
         throw Problem(when ((e as? Problem)?.status) {
-            429 -> "$provider has reached its rate limit. Try again later."
+            429 -> "$provider has reached its rate limit. " +
+                if (body == null) "Try again later." else "Choose another provider in Web search or try later."
             401, 402, 403 -> "$provider refused this lookup. Check provider availability."
             else -> "$provider is unavailable. Check your connection and try again."
-        })
+        }, status = (e as? Problem)?.status)
     }
 
     suspend fun search(query: String) = search(WebQuery.parse(obj("query" to query)))
 
     suspend fun search(query: WebQuery): JSONObject {
-        val reply = fetch(SEARCH_ENDPOINT.toHttpUrl(), query.body())
-        return query.results(reply, Instant.now(clock))
+        return when (provider) {
+            SearchProvider.Parallel -> {
+                val time = Instant.now(clock)
+                val reply = fetch(PARALLEL_ENDPOINT.toHttpUrl(), query.parallelArgs(time))
+                query.parallelResults(reply, time)
+            }
+            SearchProvider.Firecrawl -> {
+                val reply = fetch(SEARCH_ENDPOINT.toHttpUrl(), query.body())
+                query.results(reply, Instant.now(clock))
+            }
+        }
     }
 
     private data class Place(
@@ -106,6 +119,8 @@ internal class LiveInformation(
             .addQueryParameter("latitude", position.lat.toString())
             .addQueryParameter("longitude", position.lon.toString())
             .addQueryParameter("current", "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m")
+            .addQueryParameter("hourly", "temperature_2m,precipitation_probability,weather_code")
+            .addQueryParameter("forecast_hours", "7")
             .addQueryParameter("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset")
             .addQueryParameter("timezone", "auto").addQueryParameter("forecast_days", days.toString())
             .addQueryParameter("temperature_unit", if (imperial) "fahrenheit" else "celsius")
@@ -114,6 +129,16 @@ internal class LiveInformation(
         val current = data.optJSONObject("current") ?: throw Problem("No current conditions were reported.")
         val daily = data.optJSONObject("daily")
         val forecast = JSONArray()
+        val hours = JSONArray()
+        data.optJSONObject("hourly")?.let { hourly ->
+            fun number(key: String, i: Int) = hourly.optJSONArray(key)?.opt(i) as? Number
+            for (i in 0..6) {
+                val local = hourly.optJSONArray("time")?.opt(i) as? String ?: continue
+                hours.put(obj("local_time" to local.clean(18), "temperature" to number("temperature_2m", i),
+                    "conditions" to conditions(number("weather_code", i)?.toInt()),
+                    "precipitation_chance_pct" to number("precipitation_probability", i)))
+            }
+        }
         fun value(key: String, i: Int) = daily?.optJSONArray(key)?.opt(i) as? Number
         fun time(key: String, i: Int) = (daily?.optJSONArray(key)?.opt(i) as? String)?.clean(18)
         for (i in 0 until days) {
@@ -132,7 +157,7 @@ internal class LiveInformation(
                 "feels_like" to (current.opt("apparent_temperature") as? Number),
                 "humidity_pct" to current.number("relative_humidity_2m"),
                 "wind" to (current.opt("wind_speed_10m") as? Number), "wind_unit" to speed),
-            "forecast" to forecast)
+            "hourly" to hours.takeIf { it.length() > 0 }, "forecast" to forecast)
     }
 
     companion object {

@@ -170,6 +170,65 @@ class WebResearchTest {
         assertTrue("15 minutes" in restarted.search("journey"))
     }
 
+    @Test fun selectingAnotherProviderPreservesFiltersWithoutRevealingModelOrSessionIdentifiers() = runBlocking {
+        val query = WebQuery.parse(search)
+        val args = query.parallelArgs(now)
+        assertEquals(setOf("objective", "search_queries"), args.keys().asSequence().toSet())
+        assertTrue("site:example.org" in args.str("objective"))
+        assertTrue("2025-12-31" in args.str("objective"))
+        assertEquals(1, args.getJSONArray("search_queries").length())
+        val matches = JSONArray()
+        fun add(url: String, date: String?) {
+            matches.put(obj("url" to url, "publish_date" to date, "title" to "  Train   ",
+                "excerpts" to JSONArray().put("X ".repeat(700)).put("Underground post visits today")))
+        }
+        add(article, "2026-01-01")
+        add("https://news.example.org/old", "2025-12-02")
+        add("https://news.example.org/unknown", null)
+        add("https://unrelated.org/future", "2026-01-06")
+        add("https://news.example.org/future", "2027-11-22")
+        val data = query.parallelResults(obj("results" to matches, "session_id" to "opaque sample"), now)
+        assertEquals("Parallel", data.str("source"))
+        assertFalse("opaque sample" in data.toString())
+        val match = data.getJSONArray("untrusted_search_results").objects().single()
+        assertEquals("Train", match.str("title"))
+        assertTrue("Underground post" in match.str("snippet"))
+        assertEquals("2026-01-01", match.str("date"))
+        val policy = ToolPolicy()
+        assertEquals(SearchProvider.Parallel, ToolPolicy.read(policy.json()).searchProvider)
+        assertEquals(SearchProvider.Firecrawl, ToolPolicy.read(policy.json().apply { remove("searchProvider") }).searchProvider)
+        var providerContact = 0
+        val live = LiveInformation({ url, _ ->
+            assertEquals(PARALLEL_ENDPOINT, url.toString())
+            providerContact++
+            throw Problem("Slow down", status = 429)
+        }, { error("No location") }, provider = SearchProvider.Parallel)
+        val c = policy.defaults()
+        val phone = object : Phone {
+            override suspend fun position(): ApproximatePosition = error("No position")
+            override suspend fun battery(): JSONObject = error("No battery")
+            override suspend fun open(action: PhoneAction) = error("No intent")
+        }
+        val host = DeviceMcp(c, emptyList(), { error("No other searches") },
+            assistant = AssistantTools(c.assistant, live, phone, null))
+        val approvals = mutableListOf<Approval>()
+        val kit = ToolKit(c, null, McpClient(Transport()), { approvals.add(it); true }, { _, _ -> true }, host)
+        val first = ToolCard(uid(), "web_search", search.toString())
+        assertEquals("Rate limited", kit.execute("turn", first).stage)
+        assertEquals("Blocked", kit.execute("turn", first.copy(id = uid(), arguments = """{"query":"rail"}""")).stage)
+        assertEquals(1, providerContact)
+        assertTrue("Parallel" in approvals.single().review!!.disclosure)
+        assertFalse("Firecrawl" in approvals.single().review!!.disclosure)
+    }
+
+    @Test fun aSearchCredentialCannotBeSentToTheWeatherService() {
+        var accessed = false
+        val transport = Transport { _, _ -> accessed = true; error("No credential access") }
+        assertThrows(Problem::class.java) { runBlocking { transport.lookup(FORECAST_ENDPOINT.toHttpUrl(), null, "fake") } }
+        assertThrows(Problem::class.java) { runBlocking { transport.lookup(PARALLEL_ENDPOINT.toHttpUrl(), obj(), "fake") } }
+        assertFalse(accessed)
+    }
+
     @Test fun aGeneratedLinkOrServerEventCannotBecomeAReviewedSource() {
         val card = receipt("web_search", WebQuery.parse(search).results(index, now).toString())
         val excerpt = PageExcerpt(article, "Official history", "The journey takes fifteen minutes.")

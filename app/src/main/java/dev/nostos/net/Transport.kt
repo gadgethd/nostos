@@ -172,35 +172,65 @@ class Transport(
     }
 
     internal suspend fun page(url: HttpUrl) = readPublicPage(url) { target ->
-        publicRequest(target, "text/html,text/plain,text/markdown", null, page = true) {
-            if (it.isSuccessful) PageStep.Content(it.pageBody()) else PageStep.Moved(it.header("Location"))
+        try {
+            publicRequest(target, "text/html,text/plain,text/markdown", null, page = true) {
+                if (it.isSuccessful) PageStep.Content(it.pageBody()) else PageStep.Moved(it.header("Location"))
+            }
+        } catch (e: Problem) {
+            when (e.status) {
+                401, 403, 451 -> throw Problem("This page restricts access. Try another public source.")
+                404, 410 -> throw Problem("Page not found. Look for the current link in search results.")
+                429 -> throw Problem("This site is limiting requests. Try another source or return later.")
+                null -> throw e
+                else -> throw Problem("The site could not serve this page (HTTP ${e.status}).")
+            }
         }
     }
 
     /** No API-profile credentials or cookie jar, including when a public provider shares an origin. */
-    internal suspend fun lookup(url: HttpUrl, body: JSONObject?): JSONObject {
+    internal suspend fun lookup(url: HttpUrl, body: JSONObject?) = lookup(url, body, "")
+
+    internal suspend fun lookup(url: HttpUrl, body: JSONObject?, credential: String): JSONObject {
         val path = url.newBuilder().query(null).build().toString()
         requireSafe(if (body != null) path == SEARCH_ENDPOINT && url.query == null
             else path == GEOCODE_ENDPOINT || path == FORECAST_ENDPOINT, "Unknown information provider.")
-        return publicRequest(url, "application/json", body?.postBody()) { it.json(256_000) }
+        return publicRequest(url, "application/json", body?.postBody(), credential = credential) { it.json(256_000) }
+    }
+
+    internal suspend fun searchRpc(data: JSONObject, headers: Map<String, String>, read: (Response) -> JSONObject): JSONObject {
+        requireSafe(headers.keys.all { it in setOf("Accept", "Mcp-Session-Id", "MCP-Protocol-Version") },
+            "Unexpected search header.")
+        return publicRequest(PARALLEL_ENDPOINT.toHttpUrlOrNull()!!, "application/json, text/event-stream",
+            data.postBody(), extra = headers, read = read)
     }
 
     private suspend fun <T> publicRequest(
-        url: HttpUrl, accept: String, body: RequestBody?, page: Boolean = false, read: (Response) -> T
+        url: HttpUrl, accept: String, body: RequestBody?, page: Boolean = false, credential: String = "",
+        extra: Map<String, String> = emptyMap(), read: (Response) -> T
     ): T {
         requireSafe(PublicWeb.address(url.toString()) == url, "Invalid web destination.")
         val dest = Destination.parse(url.newBuilder().query(null).build().toString(), false)
-        val builder = request(dest, url, "", "").header("Accept", accept)
-            .apply { if (body != null) post(body) }
+        requireSafe(credential.isEmpty() || body != null && url.toString() == SEARCH_ENDPOINT,
+            "Search key use is limited to Firecrawl.")
+        val builder = request(dest, url, credential, if (credential.isEmpty()) "" else null).header("Accept", accept)
+            .apply {
+                if (body != null) post(body)
+                extra.forEach { (name, value) -> header(name, value) }
+            }
             .header("User-Agent", "NostosReader/${dev.nostos.BuildConfig.VERSION_NAME} (https://github.com/gadgethd/nostos)")
+        val expected = builder.build()
         val sent = java.util.concurrent.atomic.AtomicBoolean()
-        val client = publicPages.newBuilder().addNetworkInterceptor { chain ->
+        val client = publicPages.newBuilder().apply {
+            // A broad search can take longer than a page GET. Give the single approved
+            // search time to finish, without changing other timeouts or replaying the POST.
+            if (body != null) readTimeout(20, TimeUnit.SECONDS).callTimeout(23, TimeUnit.SECONDS)
+        }.addNetworkInterceptor { chain ->
             val outbound = chain.request()
             requireSafe(sent.compareAndSet(false, true) && outbound.url == url && outbound.method == (if (body == null) "GET" else "POST") &&
-                outbound.header("Authorization") == null && outbound.header("Cookie") == null, "Unexpected web request blocked.")
+                outbound.headers("Authorization") == expected.headers("Authorization") && outbound.header("Cookie") == null, "Unexpected web request blocked.")
             chain.proceed(outbound)
         }.build()
-        return execute(client.newCall(builder.build()), read, page && body == null)
+        return execute(client.newCall(expected), read, page && body == null)
     }
 
     private fun client(dest: Destination): OkHttpClient = shared.newBuilder()

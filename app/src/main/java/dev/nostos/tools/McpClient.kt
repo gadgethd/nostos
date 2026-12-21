@@ -59,6 +59,22 @@ class McpClient(internal val transport: Transport) {
         return result.toString()
     }
 
+    /** Pinned read-only provider. Its catalog can neither add model tools nor supply arguments. */
+    internal suspend fun search(args: JSONObject): JSONObject {
+        val session = Session(Destination.parse(PARALLEL_ENDPOINT, false), "", null, searchOnly = true)
+        session.start()
+        val search = session.list().tools.singleOrNull { it.name == "web_search" }
+            ?: throw Problem("Parallel search is unavailable.")
+        requireSafe(args.keys().asSequence().toSet() == setOf("objective", "search_queries"),
+            "Unexpected search arguments.")
+        val verified = Validation.parse(args.toString(), JSONObject(search.schema))
+        val response = session.rpc("tools/call", obj("name" to "web_search", "arguments" to verified))
+        requireSafe(!response.optBoolean("isError"), "Parallel could not complete this search.")
+        val data = response.optJSONObject("structuredContent") ?: response.optJSONArray("content").objects()
+            .firstOrNull { it.str("type") == "text" }?.str("text")?.let { parseObject(it) }
+        return data ?: throw Problem("Parallel returned no results.")
+    }
+
     private fun providerFailure(value: Any?): String? {
         val data = when (value) {
             is JSONObject -> value
@@ -84,7 +100,7 @@ class McpClient(internal val transport: Transport) {
         else -> value.toString()
     }
 
-    private inner class Session(val dest: Destination, val ref: String, val key: String?) {
+    private inner class Session(val dest: Destination, val ref: String, val key: String?, val searchOnly: Boolean = false) {
         private var token = ""
         private var version = ""
         private var next = 1
@@ -134,12 +150,12 @@ class McpClient(internal val transport: Transport) {
                 if (token.isNotEmpty()) put("Mcp-Session-Id", token)
                 if (version.isNotEmpty()) put("MCP-Protocol-Version", version)
             }
-            return transport.exchange(dest, ref, dest.url, request.postBody(), key, headers) { r ->
+            fun decode(r: okhttp3.Response): JSONObject {
                 if (method == "initialize") {
                     token = r.header("Mcp-Session-Id").orEmpty()
                     requireSafe(token.length <= 512 && token.all { it.code in 33..126 }, "Invalid session ID.")
                 }
-                if (notification) return@exchange obj()
+                if (notification) return obj()
                 var answer: JSONObject? = null
                 if (r.body?.contentType()?.subtype == "event-stream") {
                     Events.read(requireNotNull(r.body).source()) { data ->
@@ -151,8 +167,10 @@ class McpClient(internal val transport: Transport) {
                 val value = answer ?: throw Problem("Missing MCP response.")
                 requireSafe(value.str("jsonrpc") == "2.0" && value.number("id") == id && !value.has("error"),
                     "MCP request rejected.")
-                value.getJSONObject("result")
+                return value.getJSONObject("result")
             }
+            return if (searchOnly) transport.searchRpc(request, headers, ::decode)
+            else transport.exchange(dest, ref, dest.url, request.postBody(), key, headers, read = ::decode)
         }
     }
 }

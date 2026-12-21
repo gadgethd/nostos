@@ -98,8 +98,8 @@ internal class AssistantTools(
         val phoneAction = if (ability.group == ToolGroup.Phone) PhoneAction.parse(ability, args, clock) else null
         val label = args.str("label")
         return when (ability) {
-            Ability.Web -> review("Search the web?", "send the search shown to Firecrawl", WebQuery.parse(args).summary,
-                "Firecrawl sees this query and your IP address. Result links and snippets return to your model.")
+            Ability.Web -> review("Search the web?", "send the search shown to ${live.provider}", WebQuery.parse(args).summary,
+                "${live.provider} sees this query and your IP address. Result links and snippets return to your model.")
             Ability.Weather -> {
                 val here = LiveInformation.local(args.str("place"))
                 requireSafe(!here || canLocate, "Location is off. Ask for a town or city.")
@@ -154,6 +154,11 @@ internal class AssistantTools(
                 lines(args.str("to"), args.str("subject"), args.str("body")))
             Ability.SaveNote -> review("Save this note?", "save the note shown", args.str("body"))
             Ability.AddTask -> review("Add a task?", "add this task to your notebook", lines(args.str("list"), args.str("task")))
+            Ability.Reminder -> {
+                val due = ReminderTime.describe(args, clock)
+                review("Set a reminder?", "set a reminder for $due", lines(args.str("task"), due, args.str("list")),
+                    "This task and its notification stay on the phone. Android may deliver the alert late.")
+            }
             Ability.CompleteTask -> review("Complete this task?", "mark the task shown as done", args.str("task"))
             Ability.FindItems -> review("Search your notebook?", "share matching notebook entries with your model",
                 lines(args.str("query"), when (args.str("kind")) {
@@ -179,7 +184,7 @@ internal class AssistantTools(
                 Ability.Dates -> Everyday.dates(args)
                 Ability.WorldTime -> Everyday.time(args, clock)
                 Ability.Units -> Everyday.convert(args)
-                Ability.SaveNote, Ability.AddTask, Ability.FindItems, Ability.CompleteTask ->
+                Ability.SaveNote, Ability.AddTask, Ability.FindItems, Ability.CompleteTask, Ability.Reminder ->
                     requireNotNull(notebook).invoke(ability, args)
                 else -> {
                     phone.open(PhoneAction.parse(ability, args, clock))

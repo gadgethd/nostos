@@ -507,7 +507,12 @@ class CallUiTest {
         waitFor { w.voice.phase == Phase.Speaking }
         server.takeRequest()
         val messages = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages").objects()
-        assertEquals(listOf("user"), messages.map { it.str("role") })
+        assertEquals(listOf("system", "user"), messages.map { it.str("role") })
+        // The assistant still needs the enabled tools and consent rules, even for full-length replies.
+        val system = messages.first().str("content")
+        assertTrue(system.contains("a personal assistant on Android"))
+        assertFalse(system.contains("You are in a voice conversation"))
+        assertFalse(system.contains("one short sentence"))
         assertEquals("", w.chat?.controls?.instructions)
     }
 

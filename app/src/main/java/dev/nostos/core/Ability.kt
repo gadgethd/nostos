@@ -2,6 +2,8 @@ package dev.nostos.core
 
 import org.json.JSONArray
 
+enum class SearchProvider { Parallel, Firecrawl }
+
 enum class ToolGroup(val title: String) {
     Live("Live information"), Everyday("Everyday utilities"), Phone("Phone actions"), Organizer("Notebook")
 }
@@ -9,7 +11,7 @@ enum class ToolGroup(val title: String) {
 /** Stable function names double as persisted IDs. New abilities never inherit an older grant. */
 enum class Ability(val group: ToolGroup, val tool: String, val title: String, val detail: String) {
     Web(ToolGroup.Live, "web_search", "Search the web",
-        "Send a search query to Firecrawl. Return live results and source links to your model."),
+        "Search with the selected provider. Return results and source links to your model."),
     Weather(ToolGroup.Live, "get_weather", "Weather & forecasts",
         "Send a place name or rounded coordinates to Open-Meteo for current conditions and up to seven days."),
     Places(ToolGroup.Live, "find_places", "Find towns & cities",
@@ -50,6 +52,8 @@ enum class Ability(val group: ToolGroup, val tool: String, val title: String, va
         "Keep tasks and shopping lists in this profile. No notifications."),
     FindItems(ToolGroup.Organizer, "find_items", "Find notes & tasks",
         "Share matching notebook entries from this profile with your model."),
+    Reminder(ToolGroup.Organizer, "set_reminder", "Reminders",
+        "Add timed tasks with local notifications. Android may delay them. Existing reminders stay active if you switch this tool off."),
     CompleteTask(ToolGroup.Organizer, "complete_task", "Complete tasks",
         "Mark a specific to-do item done. You can undo it in Notebook.");
 
@@ -57,6 +61,7 @@ enum class Ability(val group: ToolGroup, val tool: String, val title: String, va
         // Explicit so adding an enum entry does not silently enable it for new profiles.
         val starter = setOf(Web, Weather, Places, WorldTime, Dates, Units, Battery, Launch, Settings, Timer, Alarm,
             Event, Map, Dial, Text, Email, SaveNote, AddTask, FindItems, CompleteTask)
+        val optional = listOf(Location, Agenda, Reminder)
         fun named(name: String) = entries.firstOrNull { it.tool == name }
         fun read(array: JSONArray?) = array.strings().mapNotNull(::named).toSet()
     }

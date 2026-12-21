@@ -75,6 +75,11 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
                 done INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)""")
             db.execSQL("CREATE INDEX by_owner ON notebook(profile, done, id)")
         }
+        if (oldVersion < 5 && newVersion >= 5) {
+            db.execSQL("ALTER TABLE notebook ADD COLUMN remindAt INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE notebook ADD COLUMN alerted INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("CREATE INDEX by_due ON notebook(remindAt) WHERE remindAt>0 AND done=0 AND alerted=0")
+        }
     }
 
     /** Runs inside SQLiteOpenHelper's upgrade transaction. A failed upgrade is rolled back. */
@@ -280,7 +285,7 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
     }
 
     companion object {
-        const val VERSION = 4
+        const val VERSION = 5
         fun createV1(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE preferences(id INTEGER PRIMARY KEY, data TEXT NOT NULL)")
             db.execSQL("CREATE TABLE profiles(id TEXT PRIMARY KEY, data TEXT NOT NULL)")

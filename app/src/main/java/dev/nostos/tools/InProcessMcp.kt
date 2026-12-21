@@ -59,14 +59,16 @@ internal class InProcessMcp(val name: String, val specs: List<FunctionSpec>) {
                         ?: return error(id,-32602,"Invalid arguments") else obj()
                     val args = try { Validation.parse(raw.toString(), spec.schema) }
                         catch (_: Exception) { return error(id,-32602,"Invalid arguments") }
-                    fun content(text: String, failure: Boolean) = success(obj("isError" to failure,
+                    // Preserve status for local retry policy without exposing transport details in model text.
+                    fun content(text: String, failure: Boolean, status: Int? = null) = success(obj("isError" to failure,
+                        "_meta" to status?.let { obj("dev.nostos/httpStatus" to it) },
                         "content" to JSONArray().put(obj("type" to "text", "text" to text))))
                     try {
                         val result = run(spec.name, args)
                         requireSafe(result.length <= 8192, "Tool result too large.")
                         content(result, false)
                     } catch (e: CancellationException) { throw e }
-                    catch (e: Problem) { content(e.reason, true) }
+                    catch (e: Problem) { content(e.reason, true, e.status) }
                     catch (_: Exception) { content("The device tool could not complete this request.", true) }
                 }
                 else -> error(id,-32601,"Unknown method")
@@ -101,7 +103,8 @@ internal class InProcessMcp(val name: String, val specs: List<FunctionSpec>) {
         val result = rpc("tools/call", obj("name" to spec.name, "arguments" to args))
         val block = result.getJSONArray("content").getJSONObject(0)
         requireSafe(block.str("type") == "text", "Unexpected device tool result.")
-        if (result.flag("isError") == true) throw Problem(block.str("text"))
+        if (result.flag("isError") == true) throw Problem(block.str("text"),
+            status = result.optJSONObject("_meta")?.number("dev.nostos/httpStatus"))
         return block.getString("text")
     }
 }

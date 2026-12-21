@@ -30,6 +30,7 @@ import dev.nostos.core.*
 import dev.nostos.core.Role
 import dev.nostos.data.Attachments
 import dev.nostos.net.parseObject
+import dev.nostos.tools.WebQuery
 import dev.nostos.tools.DeviceMcp
 import dev.nostos.tools.PageExcerpt
 import dev.nostos.tools.PageMatches
@@ -268,7 +269,7 @@ fun MessageView(w: Workspace, m: Message, compact: Boolean) {
                             if (summary) Text(m.summary, Modifier.padding(16.dp), style = fonts.bodyMedium)
                         }
                     }
-                    m.cards.forEach { ToolTile(it, active = w.chat?.panel?.card == it) }
+                    m.cards.forEach { ToolTile(w, it, active = w.chat?.panel?.card == it) }
                     if (m.text.isNotEmpty()) Markdown(m.text)
                     WebSources(w, m)
                     if (m.note.isNotBlank()) Hint(m.note, error = m.status == Status.Failed, warning = m.status == Status.Interrupted)
@@ -347,7 +348,13 @@ fun MessageView(w: Workspace, m: Message, compact: Boolean) {
         "Regenerate", { retry = false }) { w.branch(m, retry = true) }
 }
 @Composable
-private fun ToolTile(card: ToolCard, active: Boolean) {
+private fun ToolTile(w: Workspace, card: ToolCard, active: Boolean) {
+    val retry = remember(card) {
+        if (!card.server && card.name == Ability.Web.tool && card.stage in setOf("Rate limited", "Blocked"))
+            runCatching { WebQuery.parse(parseObject(card.arguments)) }.getOrNull() else null
+    }
+    var search by remember(card.id) { mutableStateOf(false) }
+    if (search && retry != null) WebOptions(w, previous = retry) { search = false }
     var expanded by remember(card.id) { mutableStateOf(false) }
     val panel = remember(card) { dev.nostos.tools.ShowPanel.from(card) }
     val page = remember(card) { PageExcerpt.restore(card) }
@@ -400,6 +407,8 @@ private fun ToolTile(card: ToolCard, active: Boolean) {
                     Ability.Web.tool, Ability.Places.tool -> Icons.Rounded.Public
                     Ability.Weather.tool -> Icons.Rounded.WbSunny
                     Ability.Location.tool -> Icons.Rounded.LocationOn
+                    Ability.Agenda.tool -> Icons.Rounded.CalendarToday
+                    Ability.Reminder.tool -> Icons.Rounded.Notifications
                     DeviceMcp.TIME -> Icons.Rounded.Schedule
                     DeviceMcp.WIKI, DeviceMcp.READ -> Icons.Rounded.Public
                     DeviceMcp.SEARCH -> Icons.AutoMirrored.Rounded.ManageSearch
@@ -412,6 +421,9 @@ private fun ToolTile(card: ToolCard, active: Boolean) {
                 }
                 Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                     if (expanded) "Hide tool details" else "Inspect tool call")
+            }
+            if (retry != null && (expanded || card.stage == "Rate limited")) {
+                TextButton({ search = true }, enabled = !w.busy) { Text("Review search & provider") }
             }
             if (expanded) {
                 // A dismissed or superseded card is still readable offline. Only the

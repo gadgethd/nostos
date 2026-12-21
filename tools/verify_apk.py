@@ -54,6 +54,7 @@ def verify(tag, directory):
     allowed = PERMISSIONS
     if tag not in LEGACY_TAGS and tag != "v0.2.0":
         allowed = allowed | {"android.permission.ACCESS_COARSE_LOCATION", "android.permission.READ_CALENDAR",
+                             "android.permission.POST_NOTIFICATIONS", "android.permission.RECEIVE_BOOT_COMPLETED",
                              "com.android.alarm.permission.SET_ALARM"}
     check(set(re.findall(r"^uses-permission[^:]*: name='([^']+)'", badging, flags=re.M)) == allowed,
           "Permission list changed. Review before shipping.")

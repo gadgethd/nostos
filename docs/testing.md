@@ -29,6 +29,9 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 | [Sending safely](../app/src/test/java/dev/nostos/DispatchTest.kt) | Idle connections, failed uploads, avoiding a repeated recording and keeping unsent content out of later turns |
 | [Conversation state](../app/src/test/java/dev/nostos/ContinuityTest.kt) | Delivering the latest panel choice once, blocking active markup and checking permissions before and after approval |
 | [Tools](../app/src/test/java/dev/nostos/ToolTest.kt) | Strict arguments, local panels, MCP negotiation, schema changes, cancellation after dispatch and duplicate suppression |
+| [Assistant functions](../app/src/test/java/dev/nostos/AssistantToolsTest.kt) | Profile grants and denial, coarse location, weather reports, time zones, calendar privacy, task alerts, drafts and prompt configuration. |
+| [Web research](../app/src/test/java/dev/nostos/WebResearchTest.kt) | Both provider formats, date and site boundaries, tracking removal, same-host redirects, rate limits, source attribution, local full-page matching and final answer limits. |
+| [External MCP](../app/src/test/java/dev/nostos/ConnectedToolsTest.kt) | Pagination, duplicate names, nested schemas, changed definitions, server rejection and bounded structured results. |
 | [On-device MCP](../app/src/test/java/dev/nostos/DeviceMcpTest.kt) | In-memory sessions, opt-ins, clock, public DNS validation, denied and duplicate requests, inert extraction, boundary words, per-chat search, size limits and cancellation |
 | [Voice](../app/src/test/java/dev/nostos/VoiceTest.kt) | Session negotiation, reconnection, playback truncation, noise, focus, transcript review, model-specific pre-warming, stalled and rejected wake-up requests, mute, barge-in, split services, an approved calculation and a fixture page read with reply-only speech |
 | [Streaming speech](../app/src/test/java/dev/nostos/StreamingSpeechTest.kt) | One connection for multiple phrases, playback before completion, opt-in by destination and no fallback on a broken stream |
@@ -62,6 +65,10 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 | [Upgrade](../app/src/androidTest/java/dev/nostos/UpgradeTest.kt) | Database migration, offline continuity, old service selections and rollback |
 | [Storage and credentials](../app/src/androidTest/java/dev/nostos/StorageTest.kt) | Migration and offline search, credential scope, protected exports, redirect refusal, picker access and image metadata removal |
 | [Startup recovery](../app/src/androidTest/java/dev/nostos/HistoryStartupTest.kt) | A damaged test database stays in place with its original audio. After restoring the fixture, Try again opens the saved draft and reply offline. |
+| [Assistant UI](../app/src/androidTest/java/dev/nostos/AssistantToolsUiTest.kt) | Upgrade opt-in, denial, manual weather and search, reading sources, notebook changes and a complete custom MCP connection and call. |
+| [Calendar and notebook](../app/src/androidTest/java/dev/nostos/AssistantDataTest.kt) | Calendar projection and boundaries, cross-profile isolation, Android handoffs and preserving upgraded preferences. |
+| [Local reminders](../app/src/androidTest/java/dev/nostos/ReminderTest.kt) | SQLite scheduling and rollback, reopened history, snoozing, stale actions, revoked permission and profile removal with a simulated notification service. |
+| [Assistant entry](../app/src/androidTest/java/dev/nostos/ShortcutEntranceTest.kt) | Default-assistant control position and cold entry. [Launcher artwork](../app/src/androidTest/java/dev/nostos/LauncherArtworkTest.kt) checks adaptive icon padding against the live orb. |
 | [Android device tools](../app/src/androidTest/java/dev/nostos/DeviceToolsUiTest.kt) | New-chat defaults, opt-in for an existing conversation, hidden addresses, URL approval before network access, denial, time and empty local search |
 | [Android](../app/src/androidTest/java/dev/nostos) | Keystore isolation, migrations, pending message recovery, picker access, image sanitization, local-only navigation, HTTP policy, offline search, branching, separate voice service, persistence of pre-warm settings and assistant isolation |
 
@@ -122,6 +129,17 @@ With the fixture still running, use `adb reverse --no-rebind tcp:8765 tcp:8765` 
 2. Choose **Find models**. Check the fixture reports one request to the model list. Review `Orion` for chat, `Listen` for transcription, `Sonata` and `Cove` for speech and `Call` for Realtime. Choose `Wren` in Realtime. **Continue** should work without any inference. On a separate run, try **Test services**, cancel a running check and verify only finished results are retained.
 3. Preview speech with the fixture available. Check that the synthesis model becomes **Used here** and remains available after a refresh. Stop the fixture. Open each picker offline and check that a failed refresh leaves previous choices intact.
 4. For the v0.2.0 signing change, check that Android rejects an in-place update over v0.1.4 on a disposable emulator. Use a fresh emulator to test v0.2.0 installation. For later upgrades, start with v0.2.0 on a separate test emulator. Save a conversation, a draft, service overrides, voice IDs and the pre-warm toggle. Install a newer variant with the same package and signing certificate using `adb install -r`. Check the original settings offline before refreshing and verify the selection after a fresh lookup. A debug-to-debug upgrade checks migration but cannot verify the production signature.
+
+### Personal assistant walkthrough
+
+Use synthetic inputs on a disposable AVD. CI runs local peers. Live checks use a separately configured endpoint and public services and must keep keys, hostnames and real user data outside the repository.
+
+1. Ask about weather without naming a place and keep location off. Expect a clarification. Give a town and check local time, units, next few hours and source. Deny and then grant approximate location on the AVD. With simulated coordinates, check that a local forecast exposes no coordinates in the result.
+2. Search for a place from vague clues, ask for a specific page on its official site, then check two details buried in different sections. Open **Sources** and verify each claim. Check a site filter, recent news and empty results. Deny one page. Verify the app sends no hidden requests to another service after an error.
+3. Review a public read-only server, enable one tool for this conversation and approve a request. Check the response content. Verify that no unsupported tool appears. Disable it, replace the definition at a local peer and confirm the action cannot run.
+4. Save and recall a note. Create a shopping task, find it and mark it done. Deny notifications, grant access, schedule a timed task and leave the app. Open its notification, snooze and complete it. Confirm the prior alarm cannot fire again. Check startup after a reboot.
+5. Ask for availability, then an agenda with titles. Confirm the approval changes and raw event data is absent from stored receipts. Verify manual drafts never send a message or save an event. Try a nonexistent app name and check the error.
+6. Invoke the Android assistant from Home in both voice modes. Check spoken approval and denial, push-to-talk and hands-free, the context warning on a server with no confirmation, playback, interruption and microphone release. Try the system animation scale at zero. Inspect the drawer icon, cold splash and warm return to a saved conversation.
 
 ### On-device tools
 
