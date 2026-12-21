@@ -113,6 +113,43 @@ class RealtimeUiTest {
         assertFalse(audio.listening)
     }
 
+    @Test fun collapsedSelectionStaysLocalAndDismissingAReplacementDropsItsChoice() {
+        peer.replacePanel = true
+        begin()
+        turn()
+        ui.onNode(hasText("Pine") and isSelectable()).assertIsNotSelected()
+        choose("Pine")
+        icon("Expand panel").performScrollTo().performClick()
+        assertTrue(w.chat!!.panel!!.expanded)
+        icon("Collapse panel").performScrollTo().performClick()
+        assertTrue(w.chat!!.panel!!.collapsed)
+        assertFalse(w.chat!!.panel!!.expanded)
+        ui.onNode(hasText("Pine") and isSelectable()).assertDoesNotExist()
+        icon("Show panel").performScrollTo().performClick()
+        ui.onNode(hasText("Pine") and isSelectable()).assertIsSelected()
+        assertEquals(1, peer.items.size)
+        turn()
+        assertEquals(3, peer.items.size)
+        val sent = peer.items[1].getJSONArray("content").getJSONObject(0).str("text")
+        assertEquals("Pine", JSONObject(sent.substringAfter('\n')).str("label"))
+        assertEquals("panel-3", peer.items[2].str("call_id"))
+        text("Trail names").assertExists()
+        ui.onNode(hasText("Pine") and isSelectable()).assertIsNotSelected()
+        assertFalse(w.chat!!.panel!!.pending)
+        choose("Oak")
+        assertTrue(w.chat!!.panel!!.pending)
+        icon("Dismiss panel").performScrollTo().performClick()
+        assertNull(w.chat!!.panel)
+        turn()
+        assertEquals(3, w.voice.turns)
+        assertEquals(3, peer.items.size)
+        assertEquals(1, socket.requestCount)
+        assertEquals(0, chat.requestCount)
+        assertNull(w.consent)
+        icon("End call").performClick()
+        waitFor { !w.voice.active && !audio.listening }
+    }
+
     @Test fun declinedTextTransferKeepsTheDraftAndPanelThenExplicitSendUsesOneChoice() {
         val id = w.chat!!.id
         begin()
@@ -192,6 +229,7 @@ class RealtimeUiTest {
 
 /** Intentionally omits one microphone transcript. All audio is synthetic, 24 kHz PCM16. */
 private class PanelPeer : WebSocketListener() {
+    @Volatile var replacePanel = false
     val items = CopyOnWriteArrayList<JSONObject>()
     private var turn = 0
     private var number = 0
@@ -216,13 +254,14 @@ private class PanelPeer : WebSocketListener() {
                 val id = "reply-${++number}"
                 val output = JSONArray()
                 emit("response.created", "response" to obj("id" to id))
-                if (number == 1) {
-                    val panel = obj("title" to "Trees", "markdown" to "Pick a tree.", "choices" to JSONArray().apply {
+                if (number == 1 || (replacePanel && number == 3)) {
+                    val title = if (number == 1) "Trees" else "Trail names"
+                    val panel = obj("title" to title, "markdown" to "Choose one.", "choices" to JSONArray().apply {
                         put(obj("label" to "Oak", "value" to "Broadleaf", "detail" to "Deciduous"))
                         put(obj("label" to "Pine", "value" to "Conifer", "detail" to "Evergreen"))
                     })
-                    val action = obj("type" to "function_call", "id" to "tool-1",
-                        "name" to "show_panel", "call_id" to "panel-1", "arguments" to panel.toString())
+                    val action = obj("type" to "function_call", "id" to "tool-$number",
+                        "name" to "show_panel", "call_id" to "panel-$number", "arguments" to panel.toString())
                     output.put(action)
                     emit("response.output_item.added", "response_id" to id, "item" to action)
                 } else {

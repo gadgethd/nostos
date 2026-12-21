@@ -2,10 +2,13 @@ package dev.nostos
 
 import dev.nostos.core.*
 import dev.nostos.net.*
+import dev.nostos.voice.Pcm
+import dev.nostos.voice.Wave
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import okhttp3.mockwebserver.*
+import okio.Buffer
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -72,6 +75,41 @@ class DiscoveryTest {
             assertEquals(1, requests.size)
             assertEquals("/nested/test/v1/models", requests.first().path)
             assertTrue(requests.all { it.method == "GET" && it.bodySize == 0L && it.getHeader("Authorization") == "Bearer demo" })
+        }
+    }
+
+    @Test fun aWorkingRecognizerOrSpeakerNeverCountsAsBidirectionalVoice() = runBlocking {
+        for (service in listOf(Service.Transcription, Service.Speech)) {
+            MockWebServer().use { server ->
+                val transport = Transport()
+                val p = server.profile().copy(model = "")
+                val index = index("""{"id":"Solo","supported_endpoints":["/v1/${service.route}"]}""")
+                server.enqueue(index)
+                val discovered = transport.discover(p)
+                val voice = VoiceSettings().suggest(discovered).copy(ttsVoice = "Bay")
+                val chosen = discovered.withVoice(voice)
+                assertEquals("Solo", chosen.selection(service))
+                assertEquals(listOf(Service.Models, service), chosen.checkRoles())
+                assertEquals("", voice.realtimeModel)
+                assertFalse(chosen.info("Solo").matches(Service.Realtime))
+                assertEquals(service == Service.Transcription, voice.hasTranscription)
+                assertEquals(service == Service.Speech, voice.hasSpeechModel)
+                assertEquals(1, server.requestCount)
+                if (service == Service.Transcription) {
+                    server.enqueue(mockJson("""{"text":"Hello"}"""))
+                } else {
+                    val wave = Wave.wrap(ByteArray(12_000) { 42 }, Pcm(24_000))
+                    server.enqueue(MockResponse().setHeader("Content-Type", "audio/wav")
+                        .setChunkedBody(Buffer().write(wave), 501))
+                }
+                val result = ServiceChecks(transport).check(chosen, listOf(chosen), service)
+                assertTrue(result.passed)
+                assertEquals(service, result.service)
+                assertEquals(chosen.binding(service), result.binding)
+                assertEquals(2, server.requestCount)
+                assertEquals("/nested/test/v1/models", server.takeRequest().path)
+                assertEquals("/nested/test/v1/${service.route}", server.takeRequest().path)
+            }
         }
     }
 
