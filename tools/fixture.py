@@ -44,6 +44,19 @@ def event(name):
     print(f"{time.monotonic():.3f} {name} {COUNTS[name]}", flush=True)
 
 
+async def status(_):
+    """Identify this fixture to the test driver and expose fixed, non-content counters only."""
+    return web.json_response({"fixture": "nostos-local-v1", "counts": dict(COUNTS)})
+
+
+@web.middleware
+async def count_requests(request, handler):
+    if handler is not status:
+        # Include unexpected routes and methods, even if no registered handler accepts them.
+        event("requests")
+    return await handler(request)
+
+
 def speech(text):
     # Test-only, offline synthesis. Neither process receives user commands.
     wav = subprocess.run(["espeak-ng", "-s", "138", "--stdout", "--stdin"],
@@ -335,7 +348,8 @@ async def realtime(request):
 
 
 def application():
-    app = web.Application(client_max_size=24_000_000)
+    app = web.Application(client_max_size=24_000_000, middlewares=[count_requests])
+    app.router.add_get("/__nostos_fixture__", status)
     app.router.add_get(PREFIX + "/models", models)
     for path in DIRECTORY:
         app.router.add_get(PREFIX + path, metadata)

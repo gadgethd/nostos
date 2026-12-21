@@ -1,4 +1,4 @@
-"""Black-box check of an already signed release. Use a fresh English phone AVD.
+"""Black-box check of an already signed APK. Use a fresh English phone AVD.
 
 Start the loopback fixture in a second terminal first. This script needs adb, aapt
 and apksigner on PATH and an explicit ANDROID_SERIAL. It refuses a physical
@@ -6,7 +6,9 @@ device or existing installation. It never prints text from the accessibility tre
 """
 import argparse
 import hashlib
+import http.client
 import ipaddress
+import json
 import os
 from pathlib import Path
 import re
@@ -16,7 +18,8 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
-PACKAGE = "dev.nostos"
+APP_ID = "dev.nostos"
+PACKAGE = APP_ID
 PORT = 8765
 LOOPBACK = str(ipaddress.IPv4Address(socket.INADDR_LOOPBACK))
 
@@ -75,66 +78,111 @@ def hit(label, **kwargs):
 
 
 def enter(label, value):
-    hit(label, scroll=True)
     if not re.fullmatch("[a-zA-Z0-9 ./:-]+", value):
         raise ValueError("Only fixed synthetic input is supported")
-    shell("input", "text", value.replace(" ", "%s"))
-    time.sleep(.3)
-    if "mInputShown=true" in shell("dumpsys", "input_method"):
-        shell("input", "keyevent", "BACK")
-        time.sleep(.4)
+    hit(label, scroll=True)
+    # Android timestamps the whole input batch at once. On a busy emulator it
+    # can discard the tail of longer batches as stale. Verify before transmitting.
+    for offset in range(0, len(value), 6):
+        shell("input", "text", value[offset:offset + 6].replace(" ", "%s"))
+    point(value)
+    # The hardware keyboard's navigation strip can also report mInputShown.
+    # BACK would leave the form. Subsequent actions locate their own targets.
 
 
 def launch():
-    shell("am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+    shell("am", "start", "-W", "-n", f"{PACKAGE}/{APP_ID}.MainActivity")
     time.sleep(.7)
 
 
-def main(apk):
-    if not os.environ.get("ANDROID_SERIAL", "").startswith("emulator-") or shell("getprop", "ro.kernel.qemu") != "1":
+def guard_device():
+    if not re.fullmatch(r"emulator-[0-9]+", os.environ.get("ANDROID_SERIAL", "")) or shell("getprop", "ro.kernel.qemu") != "1":
         raise SystemExit("Select a dedicated AVD using ANDROID_SERIAL.")
-    if f"package:{PACKAGE}" in shell("pm", "list", "packages", PACKAGE).splitlines():
-        raise SystemExit("The release app is already installed.")
+    packages = shell("pm", "list", "packages", "-u").splitlines()
+    if not packages or any(not entry.startswith("package:") for entry in packages):
+        raise SystemExit("Could not verify installed packages. Use an unlocked, dedicated AVD.")
+    if any(entry == f"package:{APP_ID}" or entry.startswith(f"package:{APP_ID}.") for entry in packages):
+        raise SystemExit("Nostos or its tests already exist on this device. Use a clean disposable AVD.")
+
+
+def guard_apk(apk, debug):
     manifest = subprocess.check_output(["aapt", "dump", "badging", str(apk)]).decode()
-    if f"package: name='{PACKAGE}'" not in manifest or "application-debuggable" in manifest:
-        raise SystemExit("Expected a release APK.")
+    package = APP_ID + (".debug" if debug else "")
+    if not any(line.startswith(f"package: name='{package}'") for line in manifest.splitlines()) or \
+            ("application-debuggable" in manifest.splitlines()) != debug:
+        raise SystemExit("Expected the debug APK." if debug else "Expected a release APK.")
     subprocess.run(["apksigner", "verify", str(apk)], check=True)
     print("APK SHA-256", hashlib.sha256(apk.read_bytes()).hexdigest(), flush=True)
-    with socket.create_connection((LOOPBACK, PORT), timeout=2):
+    return package
+
+
+def fixture_counts(port):
+    # Use a literal loopback address and no redirects, system proxies or external dependencies.
+    if not 1 <= port <= 65535:
+        raise SystemExit("Invalid fixture port.")
+    client = http.client.HTTPConnection(LOOPBACK, port, timeout=4)
+    try:
+        client.request("GET", "/__nostos_fixture__")
+        response = client.getresponse()
+        if response.status == 200:
+            data = json.loads(response.read(4096))
+            if isinstance(data, dict) and data.get("fixture") == "nostos-local-v1":
+                counts = data.get("counts")
+                if isinstance(counts, dict) and all(type(v) is int and v >= 0 for v in counts.values()):
+                    return counts
+    except (OSError, ValueError, http.client.HTTPException):
         pass
+    finally:
+        client.close()
+    raise SystemExit("Start tools/fixture.py on the selected loopback port.")
+
+
+def main(apk, debug=False, port=PORT):
+    global PACKAGE
+    guard_device()
+    PACKAGE = guard_apk(apk, debug)
+    before = fixture_counts(port)
+    if any(row.split()[1:2] == [f"tcp:{PORT}"] for row in adb("reverse", "--list").decode().splitlines()):
+        raise SystemExit("Device reverse port is already in use. Select a clean AVD.")
     if b"Success" not in adb("install", str(apk), timeout=120):
         raise RuntimeError("Installation failed")
     shell("wm", "dismiss-keyguard")
     address = f"tcp:{PORT}"
-    adb("reverse", "--no-rebind", address, address)
+    adb("reverse", "--no-rebind", address, f"tcp:{port}")
     try:
         launch()
-        hit("Connect an endpoint")
-        enter("Endpoint name", "Harbour")
-        enter("Base URL", f"http://{LOOPBACK}:{PORT}/demo/v1")
-        hit("Save")
+        enter("Server address", f"http://{LOOPBACK}:{PORT}/demo/v1/")
+        hit("Find models", scroll=True)
         point("Trusted LAN is off", contains=True, scroll=True)
+        if before != fixture_counts(port):
+            raise RuntimeError("Unexpected traffic before granting LAN trust.")
         # Return to the top of the form before enabling the exact test address.
         for _ in range(2):
             width, height = dump()[0][1]
             shell("input", "swipe", width, int(height * .55), width, int(height * 1.65), 300)
         time.sleep(.7)
-        hit("Trust this LAN endpoint")
-        hit("Save & set up voice", scroll=True)
-        point("Choose a model")
-        hit("Orion")
-        point("Voice setup")
-        point("Listen", scroll=True)
-        hit("Browse speech models", scroll=True)
-        hit("Sonata")
+        hit("Trust unencrypted LAN", scroll=True)
+        hit("Find models", scroll=True)
+        point("6 models found", contains=True)
+        for model in ("Orion", "Listen", "Sonata", "Call"):
+            point(model, contains=True, scroll=True)
+        hit("Speech")
         hit("Browse speech voices", scroll=True)
         hit("Cove")
-        hit("Save")
+        hit("Done", scroll=True)
+        hit("Continue", scroll=True)
+        hit("Skip")
+        if fixture_counts(port) != dict(before, catalog=before.get("catalog", 0) + 1,
+                                       requests=before.get("requests", 0) + 1):
+            raise RuntimeError("Discovery must contact only the configured catalog once.")
         print("One server discovered chat, transcription, speech models and voice names.", flush=True)
         enter("Message", "Plan a morning walk")
         hit("Send message")
         point("just after sunrise", contains=True)
-        point("cached", contains=True)
+        point("84 in · 26 out", contains=True)
+        hit("Reply actions")
+        point("Cached input · 32 tokens", contains=True)
+        shell("input", "keyevent", "BACK")
         print("Streamed answer and token counts received.", flush=True)
         enter("Message", "Calculate six times seven")
         hit("Send message")
@@ -145,19 +193,24 @@ def main(apk):
         enter("Message", "Draft for later")
         print("Approved calculator completed and returned its result.", flush=True)
 
-        shell("am", "start", "-W", "-a", "android.intent.action.ASSIST", "-n", f"{PACKAGE}/.AssistantActivity")
+        shell("am", "start", "-W", "-a", "android.intent.action.ASSIST", "-n", f"{PACKAGE}/{APP_ID}.AssistantActivity")
         hit("Assistant options")
         hit("Type a message")
         enter("Message", "Compare routes")
         hit("Send message")
-        point("Three ways to the harbour")
         point("Choose one to see the details", contains=True)
+        point("Three ways to the harbour", scroll=True)
+        hit("Collapse panel", scroll=True)
+        hit("Show panel")
         hit("Assistant options")
-        hit("Collapse details")
-        hit("Show details")
-        point("Three ways to the harbour")
+        point("Open Nostos")
+        shell("input", "keyevent", "BACK")
         hit("Close assistant")
         point("Draft for later")
+        after = fixture_counts(port)
+        for marker in ("panel-returned", "calculator-returned"):
+            if after.get(marker, 0) != before.get(marker, 0) + 1:
+                raise RuntimeError("Expected one panel and one approved action.")
         print("Assistant received a native panel and restored the original draft.", flush=True)
     finally:
         adb("reverse", "--remove", address)
@@ -173,21 +226,28 @@ def main(apk):
     print("Cold start, draft, history and offline reopen passed.", flush=True)
     hit("Conversations")
     hit("Settings")
-    hit("Voice")
+    hit("Voice & dictation", scroll=True)
     hit("Realtime", scroll=True)
-    point("Call", scroll=True)
+    hit("Call", contains=True, scroll=True)
     hit("Browse realtime voices", scroll=True)
     point("Wren")
     shell("input", "keyevent", "BACK")
+    hit("Done", scroll=True)
+    for _ in range(2):
+        width, height = dump()[0][1]
+        shell("input", "swipe", width, int(height * .55), width, int(height * 1.65), 300)
     hit("Turn-based")
-    point("Sonata", scroll=True)
-    point("Cove", scroll=True)
-    shell("input", "keyevent", "BACK")
-    shell("input", "keyevent", "BACK")
+    point("Sonata", contains=True, scroll=True)
+    point("Cove", contains=True, scroll=True)
+    if fixture_counts(port) != after:
+        raise RuntimeError("Unexpected traffic during offline navigation.")
     print("Offline service lists, Realtime and saved voice selections passed.", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--debug", action="store_true", help="Require the separate debug package and debuggable flag")
+    parser.add_argument("--port", type=int, default=PORT, help="Loopback fixture port on the host")
     parser.add_argument("apk", type=Path)
-    main(parser.parse_args().apk)
+    args = parser.parse_args()
+    main(args.apk, args.debug, args.port)

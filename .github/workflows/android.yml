@@ -2,7 +2,7 @@ name: Android
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/**']
     tags: ['v*.*.*']
   pull_request:
     branches: [main]
@@ -47,10 +47,41 @@ jobs:
       - name: Assemble release without signing credentials
         run: ./gradlew --no-daemon --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleRelease
 
+  device:
+    name: First install and Android UI tests (API 34)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the Gradle wrapper
+        run: |
+          echo '55243ef57851f12b070ad14f7f5bb8302daceeebc5bce5ece5fa6edb23e1145c  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check -
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_RELEASE }}
+      - name: Prepare disposable emulator and isolated loopback peer
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' "build-tools;$TOOLS" \
+            'platform-tools' 'emulator' 'system-images;android-34;google_apis;x86_64'
+          python3 -m venv "$RUNNER_TEMP/peer"
+          "$RUNNER_TEMP/peer/bin/python3" -m pip install -r tools/requirements.txt
+          echo "$RUNNER_TEMP/peer/bin" >> "$GITHUB_PATH"
+      - name: Build app and device tests
+        run: |
+          ./gradlew --no-daemon --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
+            :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Check clean install, offline use and native user flows
+        run: bash tools/ci_emulator.sh
+
   publish:
     name: Verify and publish the tested APK
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: checks
+    needs: [checks, device]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
