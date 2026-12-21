@@ -1,5 +1,6 @@
 package dev.nostos
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -22,10 +23,26 @@ class FirstRunTest {
     private fun waitFor(test: () -> Boolean) = ui.waitUntil(timeoutMillis = 15_000, condition = test)
     private fun field(label: String) = ui.onNode(hasSetTextAction() and hasText(label))
     private fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
-    // A matching model inserts a details row, and the IME can move the entire form.
-    // Exercise the visible accessibility action here. The APK smoke test also taps by position.
-    private fun activateAfterEdit(label: String) = ui.onNode(hasText(label) and hasClickAction())
-        .performScrollTo().assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+    // Trust reveals the resolved route, matching a model inserts details, and Android
+    // may still be resizing the window for the keyboard after Compose becomes idle.
+    // Only scroll again if needed. Never repeat the action or the network request.
+    private fun activateAfterEdit(label: String) {
+        val button = ui.onNode(hasText(label) and hasClickAction()).performScrollTo()
+        var previous: Rect? = null
+        waitFor {
+            if (!button.isDisplayed()) {
+                previous = null
+                button.performScrollTo()
+                false
+            } else {
+                val bounds = button.fetchSemanticsNode().boundsInRoot
+                val settled = !bounds.isEmpty && bounds == previous
+                previous = bounds
+                settled
+            }
+        }
+        button.assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+    }
 
     @Before fun start() {
         waitFor { w.ready && w.page == Page.Welcome }
@@ -33,6 +50,7 @@ class FirstRunTest {
         field("Server address").assertTextContains(server.base())
         activateAfterEdit("Trust unencrypted LAN")
         ui.onNode(hasText("Trust unencrypted LAN") and isToggleable()).assertIsOn()
+        ui.onNodeWithText("Model list · GET", substring = true).assertExists()
         assertEquals(0, server.requestCount)
     }
 
