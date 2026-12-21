@@ -455,10 +455,13 @@ class VoiceSession(
         // A single Realtime turn may have spoken segments on either side of a tool.
         if (!config.chat.temporary && replyAudio == null) replyAudio = ReplyAudio()
         val player = device.playback(scope) {
+            // Record the playback head event here. A busy UI dispatcher may not
+            // process it until after the socket has delivered a tool proposal.
+            val started = System.nanoTime()
             scope.launch {
                 if (turnVersion == version && output != null) {
                     emit(state.copy(phase = if (state.phase == Phase.Tool) Phase.Tool else Phase.Speaking,
-                        firstAudioMs = state.firstAudioMs ?: (System.nanoTime() - turnStart) / 1_000_000))
+                        firstAudioMs = state.firstAudioMs ?: (started - turnStart) / 1_000_000))
                     energyJob?.cancel()
                     energyJob = launch {
                         while (turnVersion == version && output != null && isActive) {

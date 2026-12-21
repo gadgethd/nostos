@@ -184,9 +184,11 @@ class VoiceTest {
                 session.push()
                 audio.audio()
                 session.releasePush()
-                eventually { latest.phase == Phase.Tool && audio.players.size == 1 }
+                // Socket and playback callbacks are independent. The first
+                // player must have actually reported onset before we drain it.
+                eventually { latest.phase == Phase.Tool && audio.players.size == 1 && latest.firstAudioMs != null }
                 assertFalse(sent.any { it.str("type") == "conversation.item.create" })
-                val onset = latest.firstAudioMs
+                val onset = checkNotNull(latest.firstAudioMs)
                 audio.autoDrain = true
                 audio.players.single().gate.complete(Unit)
                 eventually { latest.phase == Phase.Ready && latest.turns == 1 }
