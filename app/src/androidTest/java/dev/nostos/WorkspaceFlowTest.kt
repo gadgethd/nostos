@@ -229,9 +229,14 @@ class WorkspaceFlowTest {
             }
         }
         draft().performTextReplacement("Continue the walk")
-        icon("Send message").performClick()
+        draft().assertTextEquals("Continue the walk")
+        ui.runOnIdle {
+            assertEquals("Continue the walk", w.chat?.draft)
+            assertTrue(w.canSend)
+        }
+        ui.tapSend()
         try {
-            assertTrue(sent.await(10, TimeUnit.SECONDS))
+            assertTrue("The first request never reached the test server", sent.await(10, TimeUnit.SECONDS))
             icon("Stop response").assertExists()
             draft().performTextReplacement("A separate question")
         } finally {
@@ -244,7 +249,7 @@ class WorkspaceFlowTest {
         ui.onNodeWithText("Context limit reached", substring = true).assertExists()
         draft().assertTextEquals("A separate question")
         assertEquals(1, first.requestCount)
-        icon("Send message").performClick()
+        ui.tapSend()
         waitFor { !w.sending && w.messages.size == 6 }
         val partial = w.messages.last()
         assertEquals(Status.Failed, partial.status)
@@ -459,7 +464,7 @@ class WorkspaceFlowTest {
             .setBody("""{"choices":[{"message":{"content":"$words"},"finish_reason":"stop"}]}""")
         fun submit(words: String) {
             draft().performTextInput(words)
-            icon("Send message").performClick()
+            ui.tapSend()
         }
         fun advertised(): List<String> {
             val body = org.json.JSONObject(first.takeRequest(5, TimeUnit.SECONDS)!!.body.readUtf8())

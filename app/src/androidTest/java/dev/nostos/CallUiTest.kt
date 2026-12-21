@@ -487,7 +487,7 @@ class CallUiTest {
         waitFor { w.recordings.size == 2 }
         assertTrue(w.recordings.all { it.format == Pcm(48_000) && !it.partial })
         server.enqueue(answer("Now we are typing."))
-        button("Send message").performClick()
+        ui.tapSend()
         waitFor { !w.sending && w.messages.size == 6 }
         assertEquals(7, server.requestCount)
         val followUp = server.takeRequest().body.readUtf8()
@@ -789,7 +789,7 @@ class CallUiTest {
         for ((i, words) in listOf("How much power?", "And how much memory?").withIndex()) {
             server.enqueue(answer("Follow-up $i."))
             ui.onNodeWithTag("draft").performTextInput(words)
-            button("Send message").performClick()
+            ui.tapSend()
             waitFor { !w.sending && w.messages.last().text == "Follow-up $i." }
             val body = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages").objects()
             val choices = body.filter { it.str("role") == "user" }

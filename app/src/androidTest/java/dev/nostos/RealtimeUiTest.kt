@@ -188,7 +188,7 @@ class RealtimeUiTest {
         waitFor { !audio.listening && w.page == Page.Chat }
         icon("Open panel").assertExists()
         ui.onNodeWithTag("draft").performTextInput("Which one grows taller?")
-        icon("Send message").performClick()
+        ui.tapSend()
         text("Share this conversation?").assertExists()
         text("Cancel").performClick()
         assertEquals(0, chat.requestCount)
@@ -200,7 +200,7 @@ class RealtimeUiTest {
         assertFalse(w.voice.active || audio.listening)
         chat.enqueue(MockResponse().setHeader("Content-Type", "application/json")
             .setBody("""{"choices":[{"message":{"content":"The oak."},"finish_reason":"stop"}]}"""))
-        icon("Send message").performClick()
+        ui.tapSend()
         text("Continue").performClick()
         waitFor { !w.sending && w.messages.lastOrNull()?.text == "The oak." }
         val body = JSONObject(chat.takeRequest().body.readUtf8()).getJSONArray("messages")

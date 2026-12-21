@@ -85,7 +85,7 @@ class DeviceToolsUiTest {
                 server.enqueue(stream(obj("choices" to JSONArray().put(obj("delta" to obj("content" to "Local lookup complete."),
                     "finish_reason" to "stop")))))
                 button("Message").performTextInput("Look up a public page")
-                button("Send message").performClick()
+                ui.tapSend()
                 await("Read this web page?")
                 text("example.org").assertExists()
                 text(url).assertExists()

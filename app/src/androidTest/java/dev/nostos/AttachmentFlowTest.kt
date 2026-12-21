@@ -140,7 +140,7 @@ class AttachmentFlowTest {
         icon("Send message").assertIsNotEnabled()
         ui.runOnIdle { w.choose(profile, "Vision") }
         answer("Blue.")
-        icon("Send message").performClick()
+        ui.tapSend()
         waitFor { !w.sending && w.messages.lastOrNull()?.text == "Blue." }
         val body = JSONObject(server.takeRequest().body.readUtf8())
         val content = body.getJSONArray("messages").objects().last().getJSONArray("content")
@@ -180,7 +180,7 @@ class AttachmentFlowTest {
         val original = w.chat!!.id
         answer("The last ferry leaves at dusk.")
         draft().performTextInput("Ferry times")
-        icon("Send message").performClick()
+        ui.tapSend()
         waitFor { !w.sending && w.messages.lastOrNull()?.status == Status.Complete }
         val output = file(".md")
         next = uri(output)
@@ -216,7 +216,7 @@ class AttachmentFlowTest {
         val response = "**Double it**\n\n${backticks}kotlin\n$code\n$backticks"
         answer(response)
         draft().performTextInput("Show a formula")
-        icon("Send message").performClick()
+        ui.tapSend()
         waitFor { !w.sending && w.messages.lastOrNull()?.text == response }
         val body = server.takeRequest().body.readUtf8()
         assertTrue("Sample: 21 twice" in body)
