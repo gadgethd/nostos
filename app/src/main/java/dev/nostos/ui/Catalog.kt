@@ -27,7 +27,7 @@ private fun Profile.report(service: Service): String {
     return buildList {
         if (used(service)) add("Used here")
         else if (service in directory.reported || count > 0) add("Reported")
-        if (count > 0) add(if (count == 1) "1 model" else "$count models")
+        if (count > 0) add(modelCount(count))
         if (alternate > 0) add(if (alternate == 1) "1 alternate profile" else "$alternate alternate profiles")
         if (possible > 0) add("$possible by name")
         directory.gateway?.let { hints ->

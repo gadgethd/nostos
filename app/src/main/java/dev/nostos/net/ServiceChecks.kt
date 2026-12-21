@@ -15,7 +15,7 @@ class ServiceChecks(private val transport: Transport) {
         try {
             val result = withTimeoutOrNull(45_000) {
                 when (role) {
-                    Service.Models -> "${transport.discover(provider).catalog.size} models returned"
+                    Service.Models -> "${modelCount(transport.discover(provider).catalog.size)} returned"
                     Service.Chat, Service.Responses -> {
                         val protocol = if (role == Service.Chat) Protocol.Chat else Protocol.Responses
                         val p = provider.copy(protocol = protocol)

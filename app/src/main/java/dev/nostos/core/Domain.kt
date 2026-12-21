@@ -27,6 +27,9 @@ enum class Status { Writing, Complete, Stopped, Failed, Interrupted, Playing }
 enum class Role { User, Assistant }
 enum class Kind { Image, Text, Pdf }
 
+internal fun modelCount(count: Int) = if (count == 1) "1 model" else "$count models"
+internal fun tokenCount(count: Int) = if (count == 1) "1 token" else "$count tokens"
+
 data class ModelInfo(
     val id: String,
     val context: Int? = null,

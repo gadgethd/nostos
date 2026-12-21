@@ -330,6 +330,8 @@ class WorkspaceFlowTest {
     @Test fun switchChangesOnlyNewChatsAndAssistantIncludingDisabledServices() {
         openSettings()
         text("Switch").performClick()
+        ui.onNodeWithText("Orion · 2 models", substring = true).assertExists()
+        ui.onNodeWithText("Atlas · 1 model ·", substring = true).assertExists()
         tap("Set as default")
         text("Use Workshop by default?").assertExists()
         ui.onAllNodesWithText("Set as default").onLast().performClick()

@@ -312,7 +312,7 @@ fun MessageView(w: Workspace, m: Message, compact: Boolean) {
                 m.usage.input?.let { add("Input tokens · $it") }
                 m.usage.output?.let { add("Output tokens · $it") }
                 m.usage.reasoning?.let { add("Reasoning tokens · $it") }
-                m.usage.cached?.let { add("Cached input · $it tokens") }
+                m.usage.cached?.let { add("Cached input · ${tokenCount(it)}") }
                 recording?.let { add("Saved audio · ${it.durationMs} ms · ${it.format.rate} Hz · ${it.format.channels} ch") }
             }
             if (info.isNotEmpty()) Text(info.joinToString("\n"), style = fonts.bodyMedium)

@@ -52,7 +52,7 @@ fun Endpoints(w: Workspace) {
                 Panel {
                     Line(title = p.name, detail = buildList {
                         if (p.model.isNotEmpty()) add(p.model)
-                        if (p.catalog.isNotEmpty()) add("${p.catalog.size} models")
+                        if (p.catalog.isNotEmpty()) add(modelCount(p.catalog.size))
                         if (p.model.isEmpty()) add("Voice service")
                         if (!w.prefs.hideHosts) add(p.host())
                     }.joinToString(" · "), end = {
@@ -227,11 +227,8 @@ fun EndpointEditor(w: Workspace) {
                     FormPage.Review -> {
                         if (f.isNew) {
                             Caption(p.name)
-                            Text(when (p.catalog.size) {
-                                0 -> "Choose your models"
-                                1 -> "1 model found"
-                                else -> "${p.catalog.size} models found"
-                            }, style = fonts.headlineMedium)
+                            Text(if (p.catalog.isEmpty()) "Choose your models" else "${modelCount(p.catalog.size)} found",
+                                style = fonts.headlineMedium)
                             Caption(when {
                                 p.catalog.isEmpty() -> "Enter a model ID for the services you want to use."
                                 p.catalog.none { it.services.isNotEmpty() } -> "Your server lists names only. Model roles are unknown."
@@ -401,7 +398,7 @@ private fun ModelSummary(w: Workspace, p: Profile, split: Boolean, select: (Serv
             }
             val status = when {
                 check != null -> check.shortResult()
-                model.isEmpty() && available > 0 -> if (available == 1) "1 model listed" else "$available models listed"
+                model.isEmpty() && available > 0 -> "${modelCount(available)} listed"
                 model.isEmpty() -> ""
                 reported?.evidence(role) == Evidence.Used -> "Used here"
                 reported?.evidence(role) == Evidence.Reported ->
@@ -438,7 +435,7 @@ fun ModelDetails(info: ModelInfo, close: () -> Unit) {
                     Text(label); Text(flag(value), color = colors.primary)
                 }
             }
-            info.context?.let { Text("Context window · $it tokens") }
+            info.context?.let { Text("Context window · ${tokenCount(it)}") }
             if (info.alternate.isNotEmpty()) Text("Alternate server profile only · " + info.alternate.joinToString())
             if (info.serverTools.isNotEmpty()) Text("Remote tools · " + info.serverTools.joinToString())
             Section("Observed in this app")

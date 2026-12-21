@@ -128,7 +128,7 @@ class CompactLayoutTest {
     }
 
     @Test fun tokenCountsMoveTogetherAndHaveOneDescriptiveReadingStop() {
-        val answer = Message(role = Role.Assistant, text = "A short walk.", usage = Usage(1084, 351))
+        val answer = Message(role = Role.Assistant, text = "A short walk.", usage = Usage(1084, 351, cached = 1))
         ui.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(282.dp, 400.dp)) then
                 DeviceConfigurationOverride.FontScale(1.6f)) {
@@ -142,5 +142,8 @@ class CompactLayoutTest {
         assertTrue(counts.boundsInRoot.height < actions.boundsInRoot.height)
         ui.onNodeWithContentDescription("Read aloud").assertIsDisplayed()
         ui.onNodeWithContentDescription("Regenerate").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Reply actions").performClick()
+        ui.onNodeWithText("Cached input · 1 token", substring = true).assertExists()
+        ui.onNodeWithText("Cached input · 1 tokens", substring = true).assertDoesNotExist()
     }
 }

@@ -24,6 +24,18 @@ class DiscoveryTest {
     private fun index(vararg records: String) = mockJson("""{"data":[${records.joinToString()}]}""")
     private fun missing() = MockResponse().setResponseCode(404)
 
+    @Test fun discoveryReceiptCountsDistinctModels() = runBlocking {
+        MockWebServer().use { server ->
+            val p = server.profile()
+            val checks = ServiceChecks(Transport())
+            val first = """{"id":"Atlas"}"""
+            server.enqueue(index(first, first))
+            server.enqueue(index(first, """{"id":"Cirrus"}"""))
+            assertEquals("1 model returned", checks.check(p, listOf(p), Service.Models).note)
+            assertEquals("2 models returned", checks.check(p, listOf(p), Service.Models).note)
+        }
+    }
+
     @Test fun bareAddressIsSecureAndExplicitPrefixesArePreserved() {
         val host = InetAddress.getLoopbackAddress().hostAddress!!.let { if (':' in it) "[$it]" else it }
         assertEquals("https://$host:8888/v1", apiBase(" $host:8888 ", false))
