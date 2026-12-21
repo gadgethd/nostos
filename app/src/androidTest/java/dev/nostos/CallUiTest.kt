@@ -15,6 +15,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.nostos.core.*
+import dev.nostos.net.splitsSpeech
 import dev.nostos.voice.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -237,6 +238,46 @@ class CallUiTest {
         assertEquals(message.text, JSONObject(request.body.readUtf8()).getString("input"))
         assertTrue(w.recordings.isEmpty())
         assertEquals(message, fixture.db.messages(w.chat!!.id).last())
+    }
+
+    @Test fun optInToShorterSpeechRequestsFromSettingsKeepsOneRecording() {
+        button("Conversations").performClick()
+        button("Settings").performClick()
+        tap("Voice & dictation")
+        tap("Speech output")
+        val toggle = text("Split long replies")
+        toggle.performScrollTo().assertIsOff().performClick().assertIsOn()
+        tap("Done")
+        text("Streaming WAV · Split").performScrollTo().assertIsDisplayed()
+        text("Save").performClick()
+        waitFor { owner.splitsSpeech(w.voiceSettings) }
+        button("Back").performClick()
+        assertEquals(0, server.requestCount)
+        val list = (1..20).joinToString(", ") + "."
+        enqueueTurn(list)
+        server.enqueue(speech())
+        button("Voice mode").performClick()
+        waitFor { audio.listening }
+        ui.runOnIdle { audio.speak() }
+        waitFor { server.requestCount == 4 && w.voice.phase == Phase.Speaking }
+        assertFalse(audio.listening)
+        audio.player.done.complete(Unit)
+        waitFor { w.recordings.size == 1 && audio.listening }
+        button("End call").performClick()
+        val recording = w.recordings.single()
+        assertEquals(19_200L, recording.bytes)
+        assertFalse(recording.partial)
+        assertEquals(w.messages.last().id, recording.message)
+        assertEquals(list, w.messages.last().text)
+        assertEquals("/demo/v1/audio/transcriptions", server.takeRequest().path)
+        assertEquals("/demo/v1/chat/completions", server.takeRequest().path)
+        val parts = List(2) {
+            val request = server.takeRequest()
+            assertEquals("/demo/v1/audio/speech", request.path)
+            JSONObject(request.body.readUtf8()).getString("input")
+        }
+        assertEquals(list, parts.joinToString(" "))
+        assertEquals(4, server.requestCount)
     }
 
     @Test fun twoHandsFreeTurnsRearmAndTypingStopsTheSession() {

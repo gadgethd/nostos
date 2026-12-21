@@ -35,7 +35,10 @@ fun Profile.binding(service: Service, voice: VoiceSettings = settings.voice): St
     val options = when (service) {
         Service.Chat, Service.Responses -> listOf(model, stream, usage, settings.templateOptions)
         Service.Transcription, Service.ChatAudio -> listOf(voice.sttModel, voice.chatAudio, voice.defaultStt)
-        Service.Speech -> listOf(voice.ttsModel, voice.ttsVoice, voice.rawPcm, voice.streamSpeech, voice.defaultSpeech)
+        Service.Speech -> buildList<Any> {
+            addAll(listOf(voice.ttsModel, voice.ttsVoice, voice.rawPcm, voice.streamSpeech, voice.defaultSpeech))
+            if (splitsSpeech(voice)) add("split")
+        }
         Service.Realtime -> buildList<Any> {
             addAll(listOf(voice.realtimeModel, voice.realtimeVoice, voice.transcription, acceptsMissingLimit(voice)))
             if (cancelsWithoutTrim(voice)) add("cancelOnly")
@@ -84,6 +87,18 @@ fun Profile.acceptsMissingLimit(voice: VoiceSettings): Boolean =
 
 fun Profile.cancelsWithoutTrim(voice: VoiceSettings): Boolean =
     voice.cancelOnlyScope.isNotEmpty() && voice.cancelOnlyScope == realtimeScope(voice)
+
+/** A different endpoint or speaker may have its own per-request charges. */
+fun Profile.speechScope(voice: VoiceSettings): String {
+    if (voice.tts != id || !voice.hasSpeechModel || voice.streamSpeech) return ""
+    val route = runCatching { resolve(Service.Speech) }.getOrNull() ?: return ""
+    val value = JSONArray(listOf(id, route.url.toString(), route.credential, voice.ttsModel.trim(),
+        voice.ttsVoice.trim(), voice.defaultSpeech, voice.rawPcm)).toString()
+    return MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+fun Profile.splitsSpeech(voice: VoiceSettings): Boolean =
+    voice.splitSpeechScope.isNotEmpty() && voice.splitSpeechScope == speechScope(voice)
 
 fun VoiceSettings.validate() {
     requireSafe(listOf(sttModel, ttsModel, realtimeModel, transcription).all { it.isEmpty() || it.validId() },

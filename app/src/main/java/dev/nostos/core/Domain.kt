@@ -255,7 +255,7 @@ data class VoiceSettings(
     val pauseMs: Int = 720, val unconfirmedLimitScope: String = "",
     val serverDictation: Boolean = false, val showTranscript: Boolean = false,
     val listeningPreset: String = "Balanced", val defaultStt: Boolean = false,
-    val cancelOnlyScope: String = "",
+    val cancelOnlyScope: String = "", val splitSpeechScope: String = "",
 ) {
     fun prewarms(chat: Chat) = mode == VoiceMode.Turns && !chat.realtime &&
         PrewarmTarget(chat.profileId, chat.model) in prewarm
@@ -271,7 +271,7 @@ data class VoiceSettings(
     /** A provider change requires an explicit choice of its model and voice. */
     fun selectTranscription(id: String) = if (stt == id) this else copy(stt = id, sttModel = "", defaultStt = false)
     fun selectSpeech(id: String) = if (tts == id) this else copy(tts = id, ttsModel = "",
-        ttsVoice = "", defaultSpeech = false, rawPcm = false, streamSpeech = false)
+        ttsVoice = "", defaultSpeech = false, rawPcm = false, streamSpeech = false, splitSpeechScope = "")
     fun selectRealtime(id: String) = if (realtime == id) this else copy(realtime = id,
         realtimeModel = "", realtimeVoice = "", transcription = "", unconfirmedLimitScope = "", cancelOnlyScope = "")
 
@@ -280,7 +280,7 @@ data class VoiceSettings(
         "ttsModel" to ttsModel, "ttsVoice" to ttsVoice, "listenOnOpen" to handsFree,
         "voiceInterruptions" to voiceInterruptions, "streamSpeech" to streamSpeech,
         "pauseMs" to pauseMs, "unconfirmedLimitScope" to unconfirmedLimitScope, "serverDictation" to serverDictation,
-        "cancelOnlyScope" to cancelOnlyScope,
+        "cancelOnlyScope" to cancelOnlyScope, "splitSpeechScope" to splitSpeechScope,
         "showTranscript" to showTranscript, "listeningPreset" to listeningPreset, "defaultStt" to defaultStt,
         "threshold" to vadThreshold, "transcription" to transcription, "rawPcm" to rawPcm, "chatAudio" to chatAudio, "defaultSpeech" to defaultSpeech,
         "reviewTranscript" to reviewTranscript,
@@ -298,7 +298,7 @@ data class VoiceSettings(
             j.optBoolean("serverDictation"), j.optBoolean("showTranscript"),
             j.str("listeningPreset", if (j.optInt("threshold", 700) == 700) "Balanced" else "Custom"),
             j.optBoolean("defaultStt", j.str("stt").isNotEmpty() && j.str("sttModel").isBlank() && !j.optBoolean("chatAudio")),
-            j.str("cancelOnlyScope"))
+            j.str("cancelOnlyScope"), j.str("splitSpeechScope"))
     }
 }
 

@@ -123,11 +123,13 @@ fun VoiceSetup(w: Workspace) {
                     Rule()
                     Setting("Speech", option(Service.Speech)) { service = Service.Speech }
                     Rule()
-                    Setting("Speech output", when {
+                    val format = when {
                         v.streamSpeech -> "Legacy socket"
                         v.rawPcm -> "PCM · 24 kHz"
                         else -> "Streaming WAV"
-                    }) { service = Service.Speech }
+                    }
+                    val split = summary.provider(Service.Speech, w.profiles)?.splitsSpeech(v) == true
+                    Setting("Speech output", if (split) "$format · Split" else format) { service = Service.Speech }
                 }
             }
             if (realtime) {

@@ -899,7 +899,8 @@ class Workspace(
         }
         if (message.text.isBlank()) { notify("There’s no transcript to read aloud."); return }
         val destination = if (v.streamSpeech) "${server.name} · speech socket" else server.destination(Service.Speech)
-        val details = "This sends the reply text to $destination. The new voice may sound different."
+        val requests = if (server.splitsSpeech(v)) " in up to 8 requests" else ""
+        val details = "This sends the reply text to $destination$requests. The new voice may sound different."
         confirm(if (message.voice) "Regenerate speech?" else "Read aloud?", details, "Play") {
             play(message.id) {
                 playSample(app) { output ->

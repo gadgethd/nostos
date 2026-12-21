@@ -106,7 +106,7 @@ fun ServiceFields(
             Toggle("Legacy speech socket", v.streamSpeech,
                 "Only for compatible gateways. Sends finished reply text to /api/tts/stream on this server, without an API key. Independent of Realtime.",
                 enabled = v.streamSpeech || gatewayAddress(server.base) && Service.Speech !in server.settings.overrides) {
-                change(provider(server.id).copy(streamSpeech = it, defaultSpeech = false, rawPcm = false))
+                change(provider(server.id).copy(streamSpeech = it, defaultSpeech = false, rawPcm = false, splitSpeechScope = ""))
             }
         }
         if (v.streamSpeech) {
@@ -118,6 +118,14 @@ fun ServiceFields(
             }
             Caption(if (v.rawPcm) "PCM16 little-endian, mono, 24 kHz only."
                 else "Playback starts as audio arrives and follows the rate in the WAV header.")
+            val scope = remember(server, v) { server.speechScope(v) }
+            Panel {
+                Toggle("Split long replies", scope.isNotEmpty() && v.splitSpeechScope == scope,
+                    "For speech servers that struggle with long replies or lists. Sends up to 8 requests per reply. This can cost more.",
+                    enabled = scope.isNotEmpty()) {
+                    change(v.copy(splitSpeechScope = if (it) scope else ""))
+                }
+            }
         }
     }
 }

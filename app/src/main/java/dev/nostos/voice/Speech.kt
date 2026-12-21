@@ -2,6 +2,8 @@ package dev.nostos.voice
 
 import dev.nostos.core.*
 import dev.nostos.net.*
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -145,7 +147,35 @@ class Speech(private val transport: Transport) {
         requireSafe(text.isNotBlank() && text.length <= 16_000, "Reply saved as text. It is too long or empty for speech.")
         requireSafe(settings.hasSpeechModel, "Choose a speech model or explicitly use the server default.")
         if (settings.streamSpeech) return transport.streamSpeech(profile, settings, text, output)
-        val (dest, target, credential) = profile.resolve(Service.Speech)
+        val route = profile.resolve(Service.Speech)
+        val split = profile.splitsSpeech(settings)
+        val parts = if (split) SpeechParts.split(text) else listOf(text)
+        var expected: Pcm? = null
+        var total = 0L
+        for (part in parts) {
+            currentCoroutineContext().ensureActive()
+            try {
+                requestSpeech(route, settings, part) { format, bytes ->
+                    if (expected == null) expected = format
+                    requireSafe(format == expected, "Speech format changed during playback.")
+                    total += bytes.size
+                    requireSafe(total <= 18_000_000L, "Speech safety limit reached.")
+                    output(format, bytes)
+                }
+            } catch (e: Problem) {
+                if (!split && total == 0L && (e.status == 413 || e.status == 500) &&
+                    SpeechParts.split(text).size > 1) {
+                    throw Problem("${e.reason} If this happens on lists or longer replies, try Split long replies in Speech output.",
+                        status = e.status)
+                }
+                throw e
+            }
+        }
+    }
+
+    private suspend fun requestSpeech(route: ResolvedRoute, settings: VoiceSettings, text: String,
+                                      output: (Pcm, ByteArray) -> Unit) {
+        val (dest, target, credential) = route
         val body = obj("input" to text, "model" to settings.ttsModel.takeIf { it.isNotBlank() },
             "voice" to settings.ttsVoice.takeIf { it.isNotBlank() },
             "response_format" to if (settings.rawPcm) "pcm" else "wav")

@@ -50,6 +50,8 @@ Home keeps the microphone off. Tap Beacon or the waveform to enter voice. Choose
 | Realtime | One explicitly selected WebSocket service handles audio both ways. It needs compatible session settings and audio events. A failed connection stops the call and shows the failed step. |
 | Streaming speech | WAV playback starts as data arrives. An optional legacy speech socket is available on compatible gateways for turn-based output. |
 
+If your speech server struggles with long text or lists, try **Voice & dictation → Speech output → Split long replies**. This setting is off by default. It can make up to eight requests per reply and may cost more.
+
 Realtime normally asks the server to remove the part of a reply you didn’t hear. If your server supports cancellation alone, you can enable **Cancel without trimming** for that model and route. The server may then use unheard words in later replies. See [Realtime privacy and compatibility](docs/privacy.md).
 
 **Pause & sensitivity** includes a local microphone check. The microphone controls in a call show the audio route, captions and transcript. When original assistant audio is saved you can replay it offline. Set a size limit in **Privacy & data** to remove the oldest recordings first. Regenerating missing audio asks before contacting the speech service. Nostos does not archive microphone recordings.
