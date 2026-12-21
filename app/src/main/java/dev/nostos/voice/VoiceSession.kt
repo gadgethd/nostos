@@ -75,12 +75,13 @@ class VoiceSession(
     private var levelClock = 0
     private var capture = false
     private var micGeneration = 0
+    private data class MicFrame(val generation: Int, val bytes: ByteArray, val level: Int, val echo: Boolean)
     // AudioRecord can run ahead while Android draws a cold assistant overlay.
     // Bound the queue to four seconds of mono PCM (192 kB) without dropping the first words.
-    private val frames = Channel<Pair<Int, ByteArray>>(4_000 / FRAME_MS)
+    private val frames = Channel<MicFrame>(4_000 / FRAME_MS)
     private var warming: Job? = null
     private var working: Job? = null
-    private var playback: Playback? = null
+    @Volatile private var playback: Playback? = null
     private var output: Message? = null
     private var turnStart = 0L
     private var activeTurn = ""
@@ -127,9 +128,9 @@ class VoiceSession(
             if (state.active) emit(state.copy(routes = routes, selectedRoute = selected))
         }
         scope.launch {
-            for ((generation, frame) in frames) if (generation == micGeneration && state.hasMic && !state.muted) {
+            for (frame in frames) if (frame.generation == micGeneration && state.hasMic && !state.muted) {
                 val listener = approvalFrame
-                if (listener == null) accept(frame) else listener(frame)
+                if (listener == null) accept(frame) else listener(frame.bytes)
             }
         }
         if (rtMode) {
@@ -193,7 +194,13 @@ class VoiceSession(
         val generation = ++micGeneration
         if (on) {
             device.listen(scope) { bytes ->
-                if (frames.trySend(generation to bytes).isFailure && lifetime.isActive) throw Problem("Microphone buffer overflow.")
+                // Measure against the playback head at capture time, on the recorder's IO
+                // worker. A busy UI can consume these frames several hundred ms later.
+                val level = Wave.rms(bytes)
+                val echo = settings.handsFree && settings.voiceInterruptions &&
+                    level > settings.vadThreshold && playback?.isEcho(bytes) == true
+                if (frames.trySend(MicFrame(generation, bytes, level, echo)).isFailure && lifetime.isActive)
+                    throw Problem("Microphone buffer overflow.")
             }
         } else {
             device.silence()
@@ -336,14 +343,12 @@ class VoiceSession(
         while (preroll.isNotEmpty()) append(preroll.removeFirst())
     }
 
-    private fun accept(input: ByteArray) {
-        val level = Wave.rms(input)
+    private fun accept(input: MicFrame) {
         // Only veto high-confidence echo before an optional spoken interruption.
         // Silence in the pre-roll preserves timing without forwarding the echoed reply.
-        val echo = !capture && state.handsFree && settings.voiceInterruptions &&
-            level > settings.vadThreshold && playback?.isEcho(input) == true
-        val frame = if (echo) ByteArray(input.size) else input
-        val rms = if (echo) 0 else level
+        val echo = !capture && input.echo
+        val frame = if (echo) ByteArray(input.bytes.size) else input.bytes
+        val rms = if (echo) 0 else input.level
         if (++levelClock % 3 == 0) emit(state.copy(level = (rms / 5000f).coerceIn(0f, 1f)))
         if (!state.handsFree) {
             if (capture) append(frame)
