@@ -14,7 +14,7 @@ android {
         minSdk = 31
         targetSdk = 37
         versionCode = 8
-        versionName = "0.2.0-dev"
+        versionName = "0.2.0"
         testInstrumentationRunner = "dev.nostos.FixtureRunner"
     }
     if (releaseStore != null) {

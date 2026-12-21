@@ -14,7 +14,7 @@ echo '55243ef57851f12b070ad14f7f5bb8302daceeebc5bce5ece5fa6edb23e1145c  gradle/w
 
 The Gradle wrapper pins version 9.4.1 and checks the distribution digest. The project pins Android Gradle Plugin 9.2.1 and Kotlin and Compose compiler plugins 2.2.21. Without release credentials, these commands produce an installable debug build and an unsigned release build. See [testing](testing.md) for the separate emulator checks.
 
-The development build currently uses version code 8 and the name `0.2.0-dev`. Install the debug APK as `dev.nostos.debug` for testing. It has its own history and credentials. The published app uses `dev.nostos`. An unsigned APK cannot be installed as an update.
+The [v0.2.0 build](../releases/v0.2.0.md) uses version code 8 and the name `0.2.0`. Install the debug APK as `dev.nostos.debug` for testing. It has its own history and credentials. The published app uses `dev.nostos`. An unsigned APK cannot be installed as an update.
 
 ## Signing and verification
 

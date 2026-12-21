@@ -4,7 +4,7 @@
 
 Built in Kotlin with Jetpack Compose and Material 3. No Nostos account, analytics, Play Services dependency or built-in inference provider. Android 12 or newer.
 
-**Development preview** · This branch contains the Beacon redesign. The screenshots show synthetic conversations on test devices. The [published v0.1.4 app](https://github.com/gadgethd/nostos/releases/tag/v0.1.4) has the previous interface.
+**[Nostos v0.2.0](releases/v0.2.0.md)** · This branch contains the Beacon redesign. The screenshots show synthetic conversations on test devices. The [published v0.1.4 app](https://github.com/gadgethd/nostos/releases/tag/v0.1.4) has the previous interface.
 
 | Home | A conversation | Hands-free voice |
 | :---: | :---: | :---: |
@@ -72,7 +72,7 @@ Choose **Settings → Tools & MCP** for the profile, then restrict individual ch
 
 Built-in tools support arithmetic, local time, approved public HTTPS pages, Wikipedia and local search of saved web excerpts. External MCP tools require a reviewed connection and per-chat grants.
 
-[Privacy and networking](docs/privacy.md) · [Tool contracts](docs/tools.md) · [Compatibility](docs/capabilities.md) · [Regression tests](docs/testing.md) · [Development notes](releases/UNRELEASED.md)
+[Privacy and networking](docs/privacy.md) · [Tool contracts](docs/tools.md) · [Compatibility](docs/capabilities.md) · [Regression tests](docs/testing.md) · [v0.2.0 release notes](releases/v0.2.0.md)
 
 ## Build
 

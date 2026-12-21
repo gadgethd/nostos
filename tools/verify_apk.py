@@ -41,7 +41,7 @@ def verify(tag, directory):
     check("package: name='dev.nostos'" in badging and f"versionName='{tag[1:]}'" in badging,
           "Incorrect package or version")
     check("sdkVersion:'31'" in badging and "targetSdkVersion:'37'" in badging, "Unexpected Android API range")
-    codes = {"v0.1.0": 1, "v0.1.1": 2, "v0.1.2": 4, "v0.1.3": 6, "v0.1.4": 7}
+    codes = {"v0.1.0": 1, "v0.1.1": 2, "v0.1.2": 4, "v0.1.3": 6, "v0.1.4": 7, "v0.2.0": 8}
     if tag in codes:
         check(f"versionCode='{codes[tag]}'" in badging, "Unexpected version code")
     check("application-debuggable" not in badging, "A debug package cannot be released")
