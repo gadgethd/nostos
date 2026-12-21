@@ -1,15 +1,21 @@
 package dev.nostos
 
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.nostos.core.*
 import dev.nostos.net.*
 import okhttp3.mockwebserver.MockResponse
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
 /** Real navigation across two unrelated, isolated loopback origins. */
@@ -58,6 +64,41 @@ class WorkspaceFlowTest {
         ui.runOnIdle { w.stop(); w.pauseAudio() }
         first.shutdown()
         second.shutdown()
+    }
+
+    @Test fun assistantSetupOpensSettingsAndNeverTreatsAnActivityResultAsARoleGrant() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val actions = CopyOnWriteArrayList<String>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult {
+                actions.add(intent.action.orEmpty())
+                // A successful activity result alone never proves that the user selected Nostos.
+                return Instrumentation.ActivityResult(Activity.RESULT_OK, null)
+            }
+        }
+        draft().performTextReplacement("A local draft")
+        openSettings()
+        tap("Default assistant")
+        waitFor { w.page == Page.Assistant }
+        val chosen = ui.onAllNodesWithText("Nostos is your assistant").fetchSemanticsNodes().isNotEmpty()
+        instrumentation.addMonitor(monitor)
+        try {
+            tap(if (chosen) "Manage default assistant" else "Set as default assistant")
+            waitFor { actions.isNotEmpty() }
+            ui.waitForIdle()
+            assertEquals(listOf(Settings.ACTION_VOICE_INPUT_SETTINGS), actions.toList())
+            tap("Open Android default apps")
+            waitFor { actions.size > 1 }
+            ui.waitForIdle()
+            assertEquals(listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+                actions.toList())
+            assertEquals(chosen, ui.onAllNodesWithText("Nostos is your assistant").fetchSemanticsNodes().isNotEmpty())
+            assertFalse(w.inAssistant || w.voice.active || w.dictation.active)
+            assertEquals("A local draft", w.chat?.draft)
+            assertEquals(0, first.requestCount + second.requestCount)
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
     }
 
     @Test fun switchChangesOnlyNewChatsAndAssistantIncludingDisabledServices() {

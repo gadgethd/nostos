@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -37,31 +38,38 @@ fun AssistantSetup(w: Workspace) {
     val role = RoleManager.ROLE_ASSISTANT
     fun held() = manager?.isRoleHeld(role) == true
     var chosen by remember { mutableStateOf(held()) }
+    var selecting by rememberSaveable { mutableStateOf(false) }
     val offer = w.setupOffer
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (!it) w.notify("Microphone off. Text chat is ready.")
         if (offer) w.back()
     }
-    fun afterSelection() {
+    fun afterSelection(askForMic: Boolean) {
         chosen = held()
-        if (chosen && context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (chosen && askForMic && context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             permissions.launch(Manifest.permission.RECORD_AUDIO)
         } else if (offer) w.back()
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { afterSelection() }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        afterSelection(selecting)
+        selecting = false
+    }
     LifecycleResumeEffect(Unit) {
         chosen = held()
         onPauseOrDispose {}
     }
-    fun settings() {
+    fun settings(defaultApps: Boolean = false) {
+        // Android can advertise the assistant role but reject a role-request
+        // intent without displaying a picker. Open the system chooser directly.
+        selecting = !held()
         val options = buildList {
-            if (!chosen && manager?.isRoleAvailable(role) == true) add(manager.createRequestRoleIntent(role))
-            add(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+            if (!defaultApps) add(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
             add(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
         }
         for (intent in options) {
             try { picker.launch(intent); return } catch (_: Exception) { /* Try the next Android picker. */ }
         }
+        selecting = false
         w.notify("Choose Digital assistant app in Android’s default app settings.")
     }
 
@@ -76,10 +84,9 @@ fun AssistantSetup(w: Workspace) {
             Text("Use your phone’s assistant gesture or button to start a fresh conversation over another app.",
                 textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
         }
-        if (offer) {
-            if (!chosen) Primary("Set as default assistant", click = ::settings)
-            else Primary("Continue", click = ::afterSelection)
-        } else Primary(if (chosen) "Manage default assistant" else "Set as default assistant", click = ::settings)
+        if (!chosen) Caption("In Android settings, open Default digital assistant app, select Nostos and return here.")
+        if (offer && chosen) Primary("Continue") { afterSelection(true) }
+        else Primary(if (chosen) "Manage default assistant" else "Set as default assistant") { settings() }
         Panel {
             val p = w.selected
             Line(Icons.Rounded.Dns, "New conversations", p?.display(w.prefs.hideHosts) ?: "Add a server in Nostos to get started.")
@@ -93,8 +100,9 @@ fun AssistantSetup(w: Workspace) {
         Caption("Android may ask for microphone access after you choose Nostos. Granting access alone never starts a recording.")
         if (!offer) {
             Secondary("Try the overlay") { context.startActivity(Intent(context, AssistantActivity::class.java)) }
-            Caption("You can also select Nostos in Android Settings → Apps → Default apps → Digital assistant app. Shortcuts vary by device.")
         }
+        TextButton({ settings(defaultApps = true) }) { Text("Open Android default apps") }
+        Caption("Choose Digital assistant app in Android’s default apps. Shortcuts vary by device.")
     }
 }
 
