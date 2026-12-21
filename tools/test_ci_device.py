@@ -1,5 +1,7 @@
 """Offline checks for the first-boot gate on the dedicated CI emulator."""
 import subprocess
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -7,6 +9,43 @@ import ci_device as check
 
 
 class EmulatorBootTest(unittest.TestCase):
+    def test_android_37_decimal_target_is_repaired_only_on_the_new_ci_device(self):
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            home = Path(folder)
+            avd = home / "nostos-ci-37.avd"
+            avd.mkdir()
+            ini = avd.with_suffix(".ini")
+            image = "system-images;android-37.0;google_apis;x86_64"
+            header = f"avd.ini.encoding=UTF-8\npath={avd}\n"
+            for value in ["android-0", "android-37", "android-37.0"]:
+                ini.write_text(header + f"target={value}\n")
+                check.check_image(home, "37", image)
+                self.assertEqual(ini.read_text(), header + "target=android-37.0\n")
+            for data in [header, header + "target=android-35\n", header + "target=android-0\ntarget=android-37.0\n",
+                         "path=/other/device\ntarget=android-0\n"]:
+                ini.write_text(data)
+                with self.assertRaises(SystemExit):
+                    check.check_image(home, "37", image)
+                self.assertEqual(ini.read_text(), data)
+
+    def test_image_and_target_must_match_the_ci_matrix(self):
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            home = Path(folder)
+            for api in ("31", "34"):
+                avd = home / f"nostos-ci-{api}.avd"
+                avd.mkdir()
+                ini = avd.with_suffix(".ini")
+                image = f"system-images;android-{api};google_apis;x86_64"
+                expected = f"path={avd}\ntarget=android-{api}\n"
+                ini.write_text(expected)
+                check.check_image(home, api, image)
+                self.assertEqual(ini.read_text(), expected)
+                with self.assertRaises(SystemExit):
+                    check.check_image(home, "37", image)
+                ini.write_text(f"path={avd}\ntarget=android-0\n")
+                with self.assertRaises(SystemExit):
+                    check.check_image(home, api, image)
+
     def test_wait_is_only_for_the_system_ui_dialog_before_install(self):
         header = "mCurrentFocus=Window{a u0 Application Not Responding: "
         wait = {"package": "android", "resource-id": "android:id/aerr_wait", "text": "Wait"}

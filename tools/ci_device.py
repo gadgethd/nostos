@@ -1,10 +1,35 @@
 """Make sure Android has finished first boot before installing the test APK."""
 import os
+from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 
 import device_smoke as ui
+
+
+def check_image(home: Path, api: str, package: str):
+    """Check the newly created CI AVD before its first boot."""
+    target = {"31": "android-31", "34": "android-34", "37": "android-37.0"}.get(api)
+    if not target or package != f"system-images;{target};google_apis;x86_64":
+        raise SystemExit("Unexpected Android CI image.")
+    ini = home / f"nostos-ci-{api}.ini"
+    directory = ini.with_suffix(".avd")
+    if ini.is_symlink() or directory.is_symlink() or not directory.is_dir():
+        raise SystemExit("Expected a local CI emulator.")
+    source = ini.read_text()
+    if re.findall(r"^path=(.*)$", source, re.M) != [str(directory)]:
+        raise SystemExit("Unexpected emulator path.")
+    # Some command-line tools parse 37.0 as API 0. This selects legacy
+    # graphics defaults that can bring down System UI at startup.
+    seen = re.findall(r"^target=(.*)$", source, re.M)
+    if api == "37" and seen in (["android-0"], ["android-37"]):
+        ini.write_text(re.sub(r"^target=android-(?:0|37)$", f"target={target}", source, flags=re.M))
+        print("Corrected the Android 37.0 target on the new CI emulator.")
+    elif seen != [target]:
+        raise SystemExit("The emulator target does not match the selected system image.")
+    print(f"Android CI target verified · {target}")
 
 
 def verify_emulator():
@@ -81,4 +106,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--check-image"]:
+        check_image(Path(os.environ["ANDROID_AVD_HOME"]), os.environ["ANDROID_TEST_API"],
+                    os.environ["ANDROID_TEST_IMAGE"])
+    else:
+        main()

@@ -14,6 +14,7 @@ if [[ -n "$(adb devices | awk 'NR>1 && NF {print $1}')" ]]; then
   exit 1
 fi
 echo no | avdmanager create avd --name "$device" --package "$ANDROID_TEST_IMAGE" --device pixel_6
+python3 -u tools/ci_device.py --check-image
 cat >> "$ANDROID_AVD_HOME/$device.avd/config.ini" <<'END'
 hw.keyboard=yes
 hw.lcd.width=864
