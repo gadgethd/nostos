@@ -33,8 +33,10 @@ finish() {
   fi
 }
 trap finish EXIT
+cores=$(nproc)
+if (( cores > 4 )); then cores=4; fi
 emulator -avd "$device" -port 5554 -no-window -no-boot-anim -no-snapshot -no-audio -no-metrics \
-  -gpu swangle -cores 2 -camera-front none -camera-back emulated > "$RUNNER_TEMP/avd.log" 2>&1 &
+  -gpu swangle -cores "$cores" -camera-front none -camera-back emulated > "$RUNNER_TEMP/avd.log" 2>&1 &
 avd_pid=$!
 timeout 150 adb wait-for-device || { tail -50 "$RUNNER_TEMP/avd.log"; exit 1; }
 for attempt in {1..240}; do
@@ -45,33 +47,8 @@ done
 [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
 [[ "$(adb emu avd name | tr -d '\r' | head -n 1)" == "$device" ]]
 [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == "$ANDROID_TEST_API" ]]
-# On a first boot FallbackHome and System UI can still be starting, even
-# after sys.boot_completed. Only retry idempotent emulator preparation.
-prepare_display() {
-  adb shell wm dismiss-keyguard || return 1
-  local key
-  for key in window_animation_scale transition_animation_scale animator_duration_scale; do
-    adb shell settings put global "$key" 0 || return 1
-  done
-  adb shell settings put system screen_off_timeout 1800000 || return 1
-  adb shell settings put secure show_ime_with_hard_keyboard 0 || return 1
-  [[ "$(adb shell settings get secure show_ime_with_hard_keyboard | tr -d '\r')" == 0 ]] &&
-    [[ "$(adb shell settings get system screen_off_timeout | tr -d '\r')" == 1800000 ]]
-}
-prepared=0
-ready=0
-for attempt in {1..120}; do
-  kill -0 "$avd_pid"
-  if (( !prepared )) && prepare_display; then prepared=1; fi
-  if (( prepared )) && adb shell dumpsys window displays | grep -i 'mCurrentFocus=.*launcher' >/dev/null; then
-    ready=$((ready + 1))
-    if (( ready >= 8 )); then break; fi
-  else
-    ready=0
-  fi
-  sleep 2
-done
-(( ready >= 8 )) || { echo "Emulator display settings or launcher never became ready." >&2; exit 1; }
+python3 -u tools/ci_device.py
+kill -0 "$avd_pid"
 python3 -u tools/fixture.py --port "$port" &
 fixture_pid=$!
 for attempt in {1..30}; do

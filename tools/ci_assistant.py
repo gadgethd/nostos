@@ -1,9 +1,9 @@
 """System shortcut checks for CI's disposable, audio-disabled Android emulator."""
-import os
 import re
 import time
 
 import device_smoke as ui
+from ci_device import verify_emulator
 
 PACKAGE = "dev.nostos.debug"
 ROLE = "android.app.role.ASSISTANT"
@@ -47,12 +47,7 @@ def capturing():
 
 
 def main():
-    api = os.environ["ANDROID_TEST_API"]
-    expected = "nostos-ci-" + api
-    if (api not in {"31", "34", "37"} or ui.shell("getprop", "ro.kernel.qemu") != "1"
-            or ui.adb("emu", "avd", "name").splitlines()[0] != expected.encode()
-            or ui.shell("getprop", "ro.build.version.sdk") != api):
-        raise SystemExit("Assistant checks require the isolated CI emulator.")
+    api = verify_emulator()
     ui.PACKAGE = PACKAGE
     permission = "android.permission.RECORD_AUDIO"
     holder = current_holder(api)
