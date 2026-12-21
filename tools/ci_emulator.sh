@@ -6,14 +6,14 @@ export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/b
 export ANDROID_AVD_HOME
 ANDROID_AVD_HOME="$(mktemp -d "$RUNNER_TEMP/nostos-avd.XXXXXXXX")"
 export ANDROID_SERIAL=emulator-5554
-device=nostos-ci-34
+[[ "$ANDROID_TEST_API" =~ ^(31|34|37)$ ]]
+device="nostos-ci-$ANDROID_TEST_API"
 port=51847
-image='system-images;android-34;google_apis;x86_64'
 if [[ -n "$(adb devices | awk 'NR>1 && NF {print $1}')" ]]; then
   echo "Expected an empty runner without connected devices." >&2
   exit 1
 fi
-echo no | avdmanager create avd --name "$device" --package "$image" --device pixel_6
+echo no | avdmanager create avd --name "$device" --package "$ANDROID_TEST_IMAGE" --device pixel_6
 cat >> "$ANDROID_AVD_HOME/$device.avd/config.ini" <<'END'
 hw.keyboard=yes
 hw.lcd.width=864
@@ -44,6 +44,7 @@ for attempt in {1..240}; do
 done
 [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
 [[ "$(adb emu avd name | tr -d '\r' | head -n 1)" == "$device" ]]
+[[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == "$ANDROID_TEST_API" ]]
 adb shell input keyevent 82
 for key in window_animation_scale transition_animation_scale animator_duration_scale; do
   adb shell settings put global "$key" 0
@@ -80,9 +81,11 @@ python3 -u tools/device_smoke.py --debug --port "$port" app/build/outputs/apk/de
 # The reverse mapping has been removed. No microphone samples leave the AVD.
 python3 -u - <<'PY'
 from tools import device_smoke as ui
+import os
 import time
 
-if ui.shell("getprop", "ro.kernel.qemu") != "1" or ui.adb("emu", "avd", "name").splitlines()[0] != b"nostos-ci-34":
+expected = "nostos-ci-" + os.environ["ANDROID_TEST_API"]
+if ui.shell("getprop", "ro.kernel.qemu") != "1" or ui.adb("emu", "avd", "name").splitlines()[0] != expected.encode():
     raise SystemExit("Assistant checks require the isolated CI emulator.")
 ui.PACKAGE = package = "dev.nostos.debug"
 role = "android.app.role.ASSISTANT"

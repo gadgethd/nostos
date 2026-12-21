@@ -49,10 +49,24 @@ jobs:
         run: ./gradlew --no-daemon --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleRelease
 
   device:
-    name: First install and Android UI tests (API 34)
+    name: First install and Android UI tests (API ${{ matrix.api }})
     # Let checks finish saving the Gradle cache before
     # provisioning the emulator. No APK or signing key is passed between jobs.
     needs: checks
+    strategy:
+      # Keep independent results when one Android version regresses.
+      fail-fast: false
+      matrix:
+        include:
+          - api: 31
+            platform: '31'
+          - api: 34
+            platform: '34'
+          - api: 37
+            platform: '37.0'
+    env:
+      ANDROID_TEST_API: ${{ matrix.api }}
+      ANDROID_TEST_IMAGE: system-images;android-${{ matrix.platform }};google_apis;x86_64
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -72,7 +86,7 @@ jobs:
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' "build-tools;$TOOLS" \
-            'platform-tools' 'emulator' 'system-images;android-34;google_apis;x86_64'
+            'platform-tools' 'emulator' "$ANDROID_TEST_IMAGE"
           python3 -m venv "$RUNNER_TEMP/peer"
           "$RUNNER_TEMP/peer/bin/python3" -m pip install -r tools/requirements.txt
           echo "$RUNNER_TEMP/peer/bin" >> "$GITHUB_PATH"

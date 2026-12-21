@@ -47,7 +47,9 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 
 ## Continuous integration
 
-The [Android workflow](../.github/workflows/android.yml) checks the pinned wrapper, Python tests, JVM tests, lint and both app variants. Once those checks pass, the device job can reuse the [Gradle dependency cache](https://github.com/actions/setup-java#caching-packages-dependencies). It builds the debug APK from the same commit on its own runner, then starts an API 34 emulator and an isolated loopback fixture. It exercises the APK through Android’s accessibility tree, launches the system assistant twice from Home and checks audio capture and dismissal before running instrumentation. Only the disposable CI emulator changes the assistant role automatically. The job restores its original role and revokes the microphone grant before the instrumentation suite. A missing report or skipped Android test fails the job. Publishing a tagged build depends on both jobs. This workflow uses no private inference gateway, speech provider or signing credentials.
+The [Android workflow](../.github/workflows/android.yml) checks the pinned wrapper, Python tests, JVM tests, lint and both app variants. Three independent jobs then test Android 12, 14 and 17 (API 31, 34 and 37). Each builds the debug APK from the same commit and checks its emulator’s actual API level. All three report results even if one fails.
+
+Each job starts a disposable emulator and a local loopback fixture. It exercises the installed APK through Android’s accessibility tree, launches the system assistant twice from Home and checks audio capture and dismissal. It restores the original assistant role and revokes the microphone grant before running instrumentation with the keyboard enabled. A missing report or skipped Android test fails the job. All jobs must pass before a tagged build can be published. Tests use no private inference gateway, external speech provider or release credentials.
 
 ## Clean installation
 
