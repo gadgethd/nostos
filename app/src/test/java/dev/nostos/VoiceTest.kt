@@ -644,6 +644,34 @@ class VoiceTest {
         assertEquals(interruptible, VoiceSettings.read(interruptible.json()))
     }
 
+    @Test fun coldShortcutPreservesTheOpeningWordsWhileTheUiIsBusy() = runBlocking {
+        MockWebServer().use { server ->
+            val p = server.profile()
+            server.enqueue(mockJson(obj("text" to "Hi")))
+            server.enqueue(wave())
+            val call = create(VoiceSettings(ttsModel = "Speak"), p, p, p, Journal {
+                Message(role = Role.Assistant, text = "Hello", status = Status.Playing)
+            })
+            try {
+                call.start()
+                // AudioRecord continues on IO during the first composition. Deliver
+                // the entire burst without allowing the UI dispatcher to drain it.
+                val input = requireNotNull(audio.input)
+                repeat(82) { input(frame(3)) }
+                val beginning = frame(2345)
+                input(beginning)
+                repeat(23) { input(frame(1800)) }
+                repeat(36) { input(frame(0)) }
+                eventually { latest.turns == 1 && latest.phase == Phase.Listening }
+                assertEquals(2, server.requestCount)
+                val wav = server.takeRequest().body
+                assertTrue(wav.indexOf(okio.ByteString.of(*beginning)) >= 0)
+                assertTrue(latest.hasMic)
+                assertNull(latest.failure)
+            } finally { call.end() }
+        }
+    }
+
     @Test fun handsFreeWaitsForPlaybackThenListensAgainWithoutTouch() = runBlocking {
         MockWebServer().use { server ->
             val p = server.profile()

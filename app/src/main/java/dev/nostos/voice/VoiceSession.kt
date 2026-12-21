@@ -75,7 +75,9 @@ class VoiceSession(
     private var levelClock = 0
     private var capture = false
     private var micGeneration = 0
-    private val frames = Channel<Pair<Int, ByteArray>>(80)
+    // AudioRecord can run ahead while Android draws a cold assistant overlay.
+    // Bound the queue to four seconds of mono PCM (192 kB) without dropping the first words.
+    private val frames = Channel<Pair<Int, ByteArray>>(4_000 / FRAME_MS)
     private var warming: Job? = null
     private var working: Job? = null
     private var playback: Playback? = null
