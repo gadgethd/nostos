@@ -56,7 +56,9 @@ If the speech server rejects a long answer, **Hear reply in parts** can read tha
 
 Realtime normally asks the server to remove the part of a reply you didn’t hear. If your server supports cancellation alone, you can enable **Cancel without trimming** for that model and route. The server may then use unheard words in later replies. See [Realtime privacy and compatibility](docs/privacy.md).
 
-**Pause & sensitivity** includes a local microphone check. The microphone controls in a call show the audio route, captions and transcript. When original assistant audio is saved you can replay it offline. Set a size limit in **Privacy & data** to remove the oldest recordings first. Regenerating missing audio asks before contacting the speech service. Nostos does not archive microphone recordings.
+Use **Pause & sensitivity → Test listening** to practise a sentence with pauses. This check stays on the phone. Balanced waits 960 ms after speech. Choose Quick for shorter turns or Relaxed if the app cuts you off. Updates preserve existing timing and sensitivity. Older values may appear under Custom.
+
+The microphone controls in a call show the audio route, captions and transcript. When original assistant audio is saved you can replay it offline. Set a size limit in **Privacy & data** to remove the oldest recordings first. Regenerating missing audio asks before contacting the speech service. Nostos does not archive microphone recordings.
 
 Select Nostos as the Android assistant in setup or **Settings → Default assistant**. The system gesture or button opens a fresh conversation while unlocked. The overlay ignores the underlying screen and its contents. Dismiss to stop the call and return to the previous app, or open Nostos to continue. Gesture and audio routing support vary by device.
 

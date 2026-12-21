@@ -242,19 +242,34 @@ data class Chat(
 /** A wake-up request is an explicit opt-in for one model at one saved endpoint. */
 data class PrewarmTarget(val profileId: String, val model: String)
 
+enum class ListeningPreset(val pauseMs: Int) {
+    Quick(440), Balanced(960), Relaxed(1200);
+
+    companion object {
+        const val THRESHOLD = 700
+        // Builds before configurable pauses used 36 quiet frames. Keep the
+        // original timing on upgrade, even if the named preset has since moved.
+        fun savedPause(j: JSONObject) = j.optInt("pauseMs", 720).coerceIn(200, 2000)
+        fun savedName(j: JSONObject): String {
+            if (j.optInt("threshold", THRESHOLD) != THRESHOLD || j.str("listeningPreset") == "Custom") return "Custom"
+            return entries.firstOrNull { it.pauseMs == savedPause(j) }?.name ?: "Custom"
+        }
+    }
+}
+
 data class VoiceSettings(
     val mode: VoiceMode = VoiceMode.Turns,
     val realtime: String = "", val realtimeModel: String = "", val realtimeVoice: String = "",
     val stt: String = "", val sttModel: String = "",
     val tts: String = "", val ttsModel: String = "", val ttsVoice: String = "",
-    val handsFree: Boolean = true, val vadThreshold: Int = 700, val transcription: String = "",
+    val handsFree: Boolean = true, val vadThreshold: Int = ListeningPreset.THRESHOLD, val transcription: String = "",
     val rawPcm: Boolean = false, val chatAudio: Boolean = false, val defaultSpeech: Boolean = false,
     val reviewTranscript: Boolean = false,
     val prewarm: Set<PrewarmTarget> = emptySet(),
     val voiceInterruptions: Boolean = false, val streamSpeech: Boolean = false,
-    val pauseMs: Int = 720, val unconfirmedLimitScope: String = "",
+    val pauseMs: Int = ListeningPreset.Balanced.pauseMs, val unconfirmedLimitScope: String = "",
     val serverDictation: Boolean = false, val showTranscript: Boolean = false,
-    val listeningPreset: String = "Balanced", val defaultStt: Boolean = false,
+    val listeningPreset: String = ListeningPreset.Balanced.name, val defaultStt: Boolean = false,
     val cancelOnlyScope: String = "", val splitSpeechScope: String = "",
     val briefReplies: Boolean = true,
 ) {
@@ -268,6 +283,9 @@ data class VoiceSettings(
 
     val hasTranscription get() = sttModel.isNotBlank() || (!chatAudio && defaultStt)
     val hasSpeechModel get() = ttsModel.isNotBlank() || defaultSpeech
+
+    fun withPreset(preset: ListeningPreset) = copy(listeningPreset = preset.name, pauseMs = preset.pauseMs,
+        vadThreshold = ListeningPreset.THRESHOLD)
 
     /** A provider change requires an explicit choice of its model and voice. */
     fun selectTranscription(id: String) = if (stt == id) this else copy(stt = id, sttModel = "", defaultStt = false)
@@ -290,15 +308,15 @@ data class VoiceSettings(
     companion object {
         fun read(j: JSONObject) = VoiceSettings(j.enum("mode", VoiceMode.Turns), j.str("realtime"),
             j.str("model"), j.str("voice"), j.str("stt"), j.str("sttModel"), j.str("tts"),
-            j.str("ttsModel"), j.str("ttsVoice"), j.optBoolean("listenOnOpen", true), j.optInt("threshold", 700),
+            j.str("ttsModel"), j.str("ttsVoice"), j.optBoolean("listenOnOpen", true), j.optInt("threshold", ListeningPreset.THRESHOLD),
             j.str("transcription"), j.optBoolean("rawPcm"), j.optBoolean("chatAudio"), j.optBoolean("defaultSpeech"),
             j.optBoolean("reviewTranscript"), j.optJSONArray("prewarm").objects()
                 .map { PrewarmTarget(it.str("profile"), it.str("model")) }
                 .filter { it.profileId.isNotBlank() && it.model.isNotBlank() }.toSet(),
             j.optBoolean("voiceInterruptions"), j.optBoolean("streamSpeech"),
-            j.optInt("pauseMs", 720).coerceIn(200, 2000), j.str("unconfirmedLimitScope"),
+            ListeningPreset.savedPause(j), j.str("unconfirmedLimitScope"),
             j.optBoolean("serverDictation"), j.optBoolean("showTranscript"),
-            j.str("listeningPreset", if (j.optInt("threshold", 700) == 700) "Balanced" else "Custom"),
+            ListeningPreset.savedName(j),
             j.optBoolean("defaultStt", j.str("stt").isNotEmpty() && j.str("sttModel").isBlank() && !j.optBoolean("chatAudio")),
             j.str("cancelOnlyScope"), j.str("splitSpeechScope"), j.optBoolean("briefReplies", true))
     }

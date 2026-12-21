@@ -75,7 +75,7 @@ object Wave {
 }
 
 /** Adaptive floor, 120 ms attack and configurable pause. The caller retains pre-roll. */
-class VoiceGate(private val threshold: Int, pauseMs: Int = 720) {
+class VoiceGate(private val threshold: Int, pauseMs: Int = ListeningPreset.Balanced.pauseMs) {
     private val quietFrames = (pauseMs.coerceIn(200, 2000) + FRAME_MS - 1) / FRAME_MS
     private var noise = threshold * .35
     private var loud = 0

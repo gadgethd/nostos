@@ -280,6 +280,34 @@ class CallUiTest {
         assertEquals(message, fixture.db.messages(w.chat!!.id).last())
     }
 
+    @Test fun restoringBalancedSavesItsActualPauseAndKeepsBothClauses() {
+        button("Conversations").performClick()
+        button("Settings").performClick()
+        tap("Voice & dictation")
+        text("Custom · 200 ms").performScrollTo().assertIsDisplayed()
+        tap("Pause & sensitivity")
+        tap("Restore defaults")
+        text("Done").performClick()
+        text("Balanced · 960 ms").performScrollTo().assertIsDisplayed()
+        text("Save").performClick()
+        waitFor { w.voiceSettings.pauseMs == 960 && w.voiceSettings.listeningPreset == "Balanced" }
+        button("Back").performClick()
+        assertEquals(0, server.requestCount)
+        enqueueTurn("Together.")
+        button("Voice mode").performClick()
+        waitFor { audio.listening }
+        ui.runOnIdle { audio.speak(trailing = 42) }
+        waitFor { w.voice.phase == Phase.Capturing }
+        assertEquals(0, server.requestCount)
+        ui.runOnIdle { audio.speak(trailing = 48) }
+        waitFor { w.voice.phase == Phase.Speaking }
+        assertFalse(audio.listening)
+        audio.player.done.complete(Unit)
+        waitFor { audio.listening && w.voice.turns == 1 }
+        button("End call").performClick()
+        assertEquals(3, server.requestCount)
+    }
+
     @Test fun optInToShorterSpeechRequestsFromSettingsKeepsOneRecording() {
         button("Conversations").performClick()
         button("Settings").performClick()

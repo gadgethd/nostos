@@ -441,7 +441,7 @@ class VoiceTest {
     }
 
     @Test fun noiseFloorIgnoresShortBurstsAndRequiresTrailingQuiet() {
-        val gate = VoiceGate(800)
+        val gate = VoiceGate(800, 720)
         repeat(120) { assertEquals(VoiceGate.Edge.None,gate.accept(740)) }
         repeat(5) { assertEquals(VoiceGate.Edge.None,gate.accept(3200)) }
         assertEquals(VoiceGate.Edge.None,gate.accept(640))
@@ -849,6 +849,53 @@ class VoiceTest {
         assertEquals(interruptible, VoiceSettings.read(interruptible.json()))
     }
 
+    @Test fun savedPausesAndSensitivitySurvivePresetChanges() {
+        val defaults = VoiceSettings()
+        assertEquals(960, defaults.pauseMs)
+        assertEquals(defaults, VoiceSettings.read(defaults.json()))
+        val old = VoiceSettings.read(obj("threshold" to 700))
+        assertEquals(720, old.pauseMs)
+        assertEquals("Custom", old.listeningPreset)
+        assertEquals(old, VoiceSettings.read(old.json().put("listeningPreset", "Balanced")))
+        assertEquals(defaults, old.withPreset(ListeningPreset.Balanced))
+        for (preset in ListeningPreset.entries) {
+            val chosen = defaults.withPreset(preset)
+            assertEquals(chosen, VoiceSettings.read(chosen.json()))
+            val custom = chosen.copy(listeningPreset = "Custom")
+            assertEquals(custom, VoiceSettings.read(custom.json()))
+            assertEquals(custom.copy(vadThreshold = 350), VoiceSettings.read(chosen.json().put("threshold", 350)))
+        }
+    }
+
+    @Test fun balancedKeepsBothClausesInOneTranscriptionWithInterruptionsOn() = runBlocking {
+        MockWebServer().use { server ->
+            val p = server.profile()
+            server.enqueue(mockJson(obj("text" to "A question. One word please.")))
+            server.enqueue(wave())
+            val journal = Journal { Message(role = Role.Assistant, text = "Blue", status = Status.Playing) }
+            val call = create(VoiceSettings(ttsModel = "Speak", voiceInterruptions = true), p, p, p, journal)
+            try {
+                call.start()
+                audio.audio(18, 1800)
+                audio.audio(840 / FRAME_MS, 0)
+                assertEquals(Phase.Capturing, latest.phase)
+                audio.audio(18, 2300)
+                audio.audio(960 / FRAME_MS - 1, 0)
+                assertEquals(Phase.Capturing, latest.phase)
+                assertEquals(0, server.requestCount)
+                audio.audio(1, 0)
+                eventually { latest.turns == 1 && latest.phase == Phase.Listening }
+                assertEquals(2, server.requestCount)
+                val wav = server.takeRequest().body
+                val first = wav.indexOf(okio.ByteString.of(*frame(1800)))
+                assertTrue(first >= 0)
+                assertTrue(wav.indexOf(okio.ByteString.of(*frame(2300))) > first)
+                assertTrue(latest.hasMic)
+                assertNull(latest.failure)
+            } finally { call.end() }
+        }
+    }
+
     @Test fun coldShortcutPreservesTheOpeningWordsWhileTheUiIsBusy() = runBlocking {
         MockWebServer().use { server ->
             val p = server.profile()
@@ -866,7 +913,7 @@ class VoiceTest {
                 val beginning = frame(2345)
                 input(beginning)
                 repeat(23) { input(frame(1800)) }
-                repeat(36) { input(frame(0)) }
+                repeat(ListeningPreset.Balanced.pauseMs / FRAME_MS) { input(frame(0)) }
                 eventually { latest.turns == 1 && latest.phase == Phase.Listening }
                 assertEquals(2, server.requestCount)
                 val wav = server.takeRequest().body
@@ -897,7 +944,7 @@ class VoiceTest {
                     assertTrue(latest.hasMic)
                     val priorInput = requireNotNull(audio.input)
                     audio.audio()
-                    audio.audio(36, 0)
+                    audio.audio(ListeningPreset.Balanced.pauseMs / FRAME_MS, 0)
                     eventually { latest.phase == Phase.Speaking }
                     assertFalse(latest.hasMic)
                     assertNull(audio.input)
@@ -940,7 +987,7 @@ class VoiceTest {
                 audio.autoDrain = false
                 call.start()
                 audio.audio()
-                audio.audio(36, 0)
+                audio.audio(ListeningPreset.Balanced.pauseMs / FRAME_MS, 0)
                 eventually { latest.phase == Phase.Speaking && audio.players.single().size == output.size }
                 // Simulate the speaker returning to the mic 80 ms later at a lower level.
                 repeat(14) { i ->
@@ -974,7 +1021,7 @@ class VoiceTest {
             try {
                 call.start()
                 audio.audio()
-                audio.audio(36, 0)
+                audio.audio(ListeningPreset.Balanced.pauseMs / FRAME_MS, 0)
                 eventually { latest.phase == Phase.Speaking }
                 assertTrue(latest.hasMic)
                 audio.audio()
@@ -1062,7 +1109,7 @@ class VoiceTest {
                 call.mute()
                 audio.audio(10)
                 assertEquals(Phase.Capturing,latest.phase)
-                audio.audio(36,0)
+                audio.audio(ListeningPreset.Balanced.pauseMs / FRAME_MS, 0)
                 eventually { latest.phase == Phase.Disconnected }
                 assertTrue(latest.note.contains("401"))
                 assertTrue(latest.note.startsWith("Transcription failed."))

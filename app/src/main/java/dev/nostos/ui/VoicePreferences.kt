@@ -186,8 +186,8 @@ private fun Listening(w: Workspace, v: VoiceSettings, back: () -> Unit, set: (Vo
     val mic = w.dictation
     var denied by remember { mutableStateOf(false) }
     val start = microphoneAction({ denied = true }, { denied = false }) { w.startDictation(v) }
-    val presets = listOf(Triple("Quick", 440, "Short answers"), Triple("Balanced", 720, "Everyday conversation"),
-        Triple("Relaxed", 1200, "Time to think mid-sentence"))
+    val presets = listOf(ListeningPreset.Quick to "Short answers", ListeningPreset.Balanced to "Everyday conversation",
+        ListeningPreset.Relaxed to "Time to think mid-sentence")
     val custom = v.listeningPreset == "Custom"
     val sensitivity = when {
         v.vadThreshold < 480 -> "High"
@@ -198,14 +198,14 @@ private fun Listening(w: Workspace, v: VoiceSettings, back: () -> Unit, set: (Vo
         Caption("Hands-free voice")
         Text("How long should Nostos wait after you stop speaking?", style = fonts.titleMedium)
         Panel {
-            for ((name, pause, hint) in presets) {
-                val selected = v.listeningPreset == name
-                Line(title = name, detail = hint, enabled = !mic.active, end = {
+            for ((preset, hint) in presets) {
+                val selected = v.listeningPreset == preset.name
+                Line(title = preset.name, detail = hint, enabled = !mic.active, end = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Caption("$pause ms")
+                        Caption("${preset.pauseMs} ms")
                         if (selected) Icon(Icons.Rounded.Check, "Selected", Modifier.padding(start = 8.dp), tint = colors.primary)
                     }
-                }) { set(v.copy(listeningPreset = name, pauseMs = pause, vadThreshold = 700)) }
+                }) { set(v.withPreset(preset)) }
                 Rule()
             }
             Line(title = "Custom", detail = if (custom) "${v.pauseMs} ms · $sensitivity sensitivity" else "Set pause and sensitivity",
@@ -234,7 +234,7 @@ private fun Listening(w: Workspace, v: VoiceSettings, back: () -> Unit, set: (Vo
                     }
                 }
             }
-            TextButton({ set(v.copy(listeningPreset = "Balanced", pauseMs = 720, vadThreshold = 700)) },
+            TextButton({ set(v.withPreset(ListeningPreset.Balanced)) },
                 Modifier.align(Alignment.CenterHorizontally), enabled = !mic.active) { Text("Restore defaults") }
         }
         Text("Try a phrase with pauses. Test audio stays on this phone and is discarded.",
