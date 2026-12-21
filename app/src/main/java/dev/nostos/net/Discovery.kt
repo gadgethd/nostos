@@ -6,13 +6,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Keep explicit URLs verbatim. A bare server address is shorthand for its v1 API. */
-fun apiBase(input: String, trusted: Boolean): String {
+fun apiBase(input: String, trusted: Boolean, root: Boolean = false): String {
     val address = input.trim()
     if (address.isEmpty() || "://" in address) return address
     val scheme = if (trusted) "http" else "https"
     val authority = address.substringBefore('/')
     val host = if (!authority.startsWith('[') && authority.count { it == ':' } > 1) "[$authority]" else authority
-    return "$scheme://$host" + if ('/' in address) address.substring(authority.length) else "/v1"
+    return "$scheme://$host" + when {
+        '/' in address -> address.substring(authority.length)
+        root -> "/"
+        else -> "/v1"
+    }
 }
 
 private const val NO_CATALOG = "No service catalog found. You can still enter model IDs manually."

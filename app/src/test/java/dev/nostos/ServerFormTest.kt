@@ -15,6 +15,46 @@ class ServerFormTest {
         model = "Orion", settings = ProfileSettings(overrides = mapOf(
             Service.Models to RouteOverride("/list", credential = "index"))))
 
+    @Test fun rootPathsApplyToBareHostsAndNeverCarryAnEditedCredentialAcrossPaths() {
+        for (host in listOf("one.example", "one.example/", "https://one.example", "https://one.example/")) {
+            val f = ServerForm(null, null, "Home", false)
+            f.editAddress(host)
+            f.editedKey("test-value")
+            f.useRoot(true)
+            assertEquals("https://one.example/models", f.profile.copy(base = f.effectiveBase)
+                .resolve(Service.Models).url.toString())
+            assertTrue(f.addressKey.isEmpty() && !f.keys.dirty)
+            assertTrue(f.error.contains("Re-enter"))
+            f.useRoot(false)
+            assertEquals("https://one.example/v1", f.effectiveBase)
+        }
+        val f = ServerForm(null, null, "Home", false)
+        f.editAddress("one.example")
+        f.profile = f.profile.copy(gatewayCatalogs = true)
+        f.useRoot(true)
+        assertFalse(f.bareRoot)
+        assertEquals("https://one.example/v1", f.effectiveBase)
+    }
+
+    @Test fun changingConsentOnlyKeepsKeysForTheExactSameDestination() {
+        val host = java.net.InetAddress.getLoopbackAddress().hostAddress
+        val f = ServerForm(null, null, "Home", false)
+        f.editAddress("http://$host/demo")
+        f.editedKey("test-value")
+        f.editTrust(true)
+        assertEquals("test-value", f.addressKey)
+        f.editedKey("", remove = true)
+        f.editTrust(false)
+        assertTrue(f.clearKey)
+        f.editAddress("$host/demo")
+        f.editedKey("test-value")
+        assertEquals("https://$host/demo", f.effectiveBase)
+        f.editTrust(true)
+        assertEquals("http://$host/demo", f.effectiveBase)
+        assertTrue(f.addressKey.isEmpty() && !f.keys.dirty)
+        assertTrue(f.error.contains("Re-enter"))
+    }
+
     @Test fun temporaryKeysAreScopedAndNeverSerialized() {
         val pair = KeyEdits().change(base, null, "example-main-value").change(base, Service.Models, "example-catalog-value")
         val preview = pair.prepare(base, base)

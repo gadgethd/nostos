@@ -26,12 +26,16 @@ class ServerForm(val original: Profile?, firstRole: Service?, name: String, spli
     var discovery by mutableStateOf("")
     var addressKey by mutableStateOf("")
     var clearKey by mutableStateOf(false)
-    var bareRoot by mutableStateOf(original != null && original.base.substringAfter("://").substringAfter('/', "").isBlank())
+    private val initialRoot = original != null && !original.gatewayCatalogs &&
+        original.base.substringAfter("://").substringAfter('/', "").isBlank()
+    var bareRoot by mutableStateOf(initialRoot)
+        private set
     var routedFrom by mutableStateOf(FormPage.Review)
     val isNew get() = original == null
-    val dirty get() = profile != initial || keys.dirty || addressKey.isNotEmpty() || clearKey || separate != splitInitially
+    val dirty get() = profile != initial || keys.dirty || addressKey.isNotEmpty() || clearKey ||
+        separate != splitInitially || bareRoot != initialRoot
     val effectiveBase: String get() {
-        val input = profile.resolvedApi().trim()
+        val input = profile.resolvedApi(bareRoot).trim()
         val root = input.substringAfter("://").substringAfter('/', "").isEmpty()
         return if (root && input.isNotEmpty() && !bareRoot) input.trimEnd('/') + "/v1" else input
     }
@@ -55,6 +59,24 @@ class ServerForm(val original: Profile?, firstRole: Service?, name: String, spli
             ?: profile.withAddress(text).copy(usage = false)
         error = ""
         discovery = ""
+    }
+    fun editTrust(approved: Boolean) {
+        // For an explicit HTTP URL this only changes consent. With a bare IP it
+        // also changes HTTPS to HTTP, so an earlier key must not follow it.
+        val before = effectiveBase
+        profile = profile.copy(trusted = approved)
+        if (before == effectiveBase) editedKey(addressKey, clearKey) else clearDestinationKeys()
+    }
+    fun useRoot(enabled: Boolean) {
+        if (enabled == bareRoot || profile.gatewayCatalogs) return
+        bareRoot = enabled
+        clearDestinationKeys()
+    }
+    private fun clearDestinationKeys() {
+        val hadKey = addressKey.isNotBlank() || keys.dirty
+        keys = KeyEdits()
+        editedKey("")
+        if (hadKey) error = "The server address changed. Re-enter any keys for this address."
     }
     fun editedKey(value: String, remove: Boolean = false) {
         addressKey = value

@@ -101,6 +101,7 @@ class Destination private constructor(val url: HttpUrl, private val lan: Boolean
         const val WARNING = "HTTP and WS are unencrypted. Anyone on the route can read or change messages, audio and API keys."
         fun parse(input: String, trusted: Boolean): Destination {
             val raw = input.trim()
+            requireSafe(raw.isNotEmpty(), "Enter the server address first.")
             requireSafe(raw.startsWith("https://", true) || raw.startsWith("http://", true),
                 "Enter a full HTTPS base URL including the API prefix.")
             val path = raw.substringAfter("://").substringAfter('/', "")
@@ -112,8 +113,8 @@ class Destination private constructor(val url: HttpUrl, private val lan: Boolean
             requireSafe(u.username.isEmpty() && u.password.isEmpty() && u.query == null && u.fragment == null &&
                 u.port in 1..65535, "Use a base URL without a key, query or fragment.")
             if (!u.isHttps) {
-                requireSafe(trusted, "Trusted LAN is off. Enable it for this endpoint to use HTTP or WS.")
                 requireSafe(privateAddress(u.host), "HTTP needs a literal private LAN or loopback address. Use HTTPS for other hosts.")
+                requireSafe(trusted, "Trusted LAN is off. Enable it for this endpoint to use HTTP or WS.")
             }
             return Destination(u, trusted)
         }

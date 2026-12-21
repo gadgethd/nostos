@@ -54,7 +54,7 @@ fun OverrideSheet(w: Workspace, form: ServerForm, role: Service, close: () -> Un
             if (url.startsWith("http://") || url.startsWith("ws://") || (url.startsWith("/") && profile.trusted) || lan)
                 Panel {
                     Toggle("Trust this unencrypted route", lan, Destination.WARNING) {
-                        lan = it; key = ""; tested = null
+                        lan = it; tested = null
                     }
                 }
             Field(if (saved) "Replace route key" else "Route key (optional)", key, secret = true, enabled = !remove,

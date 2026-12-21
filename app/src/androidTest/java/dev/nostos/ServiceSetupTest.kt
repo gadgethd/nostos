@@ -27,6 +27,43 @@ class ServiceSetupTest {
     private fun field(label: String) = ui.onNode(hasSetTextAction() and hasText(label))
     private fun browse(label: String) = ui.onNodeWithContentDescription("Browse $label").performScrollTo().performClick()
 
+    @Test fun rootDiscoveryRetainsTheTypedKeyWhenApprovingTheSameHttpAddress() {
+        val name = "root-${uid()}.db"
+        val db = History(app, name)
+        try {
+            deviceServer().use { server ->
+                val root = server.base().substringBefore("/demo/v1")
+                server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(
+                    """{"data":[{"id":"Orion","mode":"chat"}]}"""))
+                val w = Workspace(app, db)
+                ui.waitUntil(10_000) { w.ready }
+                ui.runOnIdle { w.editProfile() }
+                ui.setContent { NostosTheme(w.prefs) { EndpointEditor(w) } }
+                tap("Find models")
+                text("Enter the server address first.").assertExists()
+                field("Server address").performTextReplacement(root)
+                tap("Advanced")
+                tap("Use root paths")
+                tap("Done")
+                field("API key (optional)").performTextReplacement("fixture-only")
+                tap("Find models")
+                assertEquals(0, server.requestCount)
+                tap("Trust unencrypted LAN")
+                text("Model list · GET $root/models").assertExists()
+                tap("Find models")
+                await("1 model found")
+                val request = server.takeRequest()
+                assertEquals("/models", request.path)
+                assertTrue(request.getHeader("Authorization") == "Bearer fixture-only")
+                assertEquals(1, server.requestCount)
+                assertTrue(db.profiles().isEmpty())
+            }
+        } finally {
+            db.close()
+            app.deleteDatabase(name)
+        }
+    }
+
     @Test fun oneServerSaveDiscoversAndReusesVoiceChoicesOffline() {
         val name = "discovery-${uid()}.db"
         val db = History(app, name)

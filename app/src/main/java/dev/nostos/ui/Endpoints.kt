@@ -212,15 +212,14 @@ fun EndpointEditor(w: Workspace) {
                             Rule()
                             Toggle("Legacy gateway catalogs", p.gatewayCatalogs,
                                 "Also read compatible /api metadata on this host without a key. Only for a gateway at /v1.",
-                                enabled = p.gatewayCatalogs || gatewayAddress(f.effectiveBase)) {
+                                enabled = p.gatewayCatalogs || (!f.bareRoot && gatewayAddress(f.effectiveBase))) {
                                 f.profile = p.copy(gatewayCatalogs = it, catalog = emptyList(), directory = Directory()).retainUsage(p)
                             }
                             if (p.base.substringAfter("://").substringAfter('/', "").isEmpty()) {
                                 Rule()
-                                Toggle("Use root paths", f.bareRoot, "Keep the root address without adding /v1.") {
-                                    f.bareRoot = it
-                                    f.editedKey("")
-                                }
+                                Toggle("Use root paths", f.bareRoot, if (p.gatewayCatalogs)
+                                    "Turn off legacy gateway catalogs to use the root address."
+                                    else "Keep the root address without adding /v1.", enabled = !p.gatewayCatalogs) { f.useRoot(it) }
                             }
                         }
                         Primary("Done") { back() }
@@ -361,13 +360,12 @@ private fun AddressFields(f: ServerForm, enabled: Boolean) {
     val discovery = remember(p) { runCatching { p.copy(base = base).resolve(Service.Models).url.toString() }.getOrNull() }
     if (discovery != null) Caption("Model list · GET $discovery")
     else if (p.base.isBlank()) Caption("Paste one address. Include any reverse proxy path.")
-    val local = runCatching { Destination.parse(base, true) }.getOrNull()?.let { Destination.privateAddress(it.url.host) } == true
-    if (local || base.startsWith("http://", true) || p.trusted) {
+    val local = remember(base) {
+        runCatching { Destination.parse(base, true) }.getOrNull()?.let { Destination.privateAddress(it.url.host) } == true
+    }
+    if (local && !p.base.trim().startsWith("https://", true)) {
         Panel {
-            Toggle("Trust unencrypted LAN", p.trusted, Destination.WARNING, enabled) {
-                f.profile = p.copy(trusted = it)
-                f.editedKey("")
-            }
+            Toggle("Trust unencrypted LAN", p.trusted, Destination.WARNING, enabled) { f.editTrust(it) }
         }
     }
     if (parsed != null) LocalNetworkPermission(parsed.base, p.trusted)

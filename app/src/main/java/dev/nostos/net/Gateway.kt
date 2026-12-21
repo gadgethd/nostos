@@ -19,8 +19,8 @@ internal fun suggestGateway(address: String): Boolean {
     return Destination.privateAddress(dest.url.host)
 }
 
-internal fun Profile.resolvedApi(): String {
-    val normal = apiBase(base, trusted)
+internal fun Profile.resolvedApi(root: Boolean = false): String {
+    val normal = apiBase(base, trusted, root)
     if (!gatewayCatalogs || !gatewayAddress(base)) return normal
     return if (normal.substringAfter("://").substringAfter('/', "").isEmpty()) normal.trimEnd('/') + "/v1" else normal
 }
