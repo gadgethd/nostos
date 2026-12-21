@@ -20,6 +20,10 @@ Home opens with Beacon and a quiet microphone. Tap the composer to write, dictat
 
 When you hear an approval question, the microphone listens for a decision for up to eight seconds, even in push-to-talk mode. Check the proposed action on screen. An unclear answer leaves it waiting for a tap.
 
+New profiles use a slightly longer pause after speech to keep longer questions together. Updates preserve your current timing, which may appear under **Custom**. To try the new 960 ms pause, choose **Voice & dictation → Pause & sensitivity → Balanced**. Use **Test listening** to check it on the phone.
+
+If local history won’t open, Nostos keeps the database in place. You can check the phone’s available storage and try again. Clearing app data or uninstalling would erase local conversations and settings.
+
 Existing conversations and credentials migrate locally on an update signed with the distribution key. No published update is included here. Debug builds install separately, so they cannot open the signed app’s storage.
 
 See [Getting started](../README.md), [voice and server compatibility](../docs/capabilities.md), [privacy](../docs/privacy.md) and [tests](../docs/testing.md).
