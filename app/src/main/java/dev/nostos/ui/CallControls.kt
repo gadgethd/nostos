@@ -191,6 +191,7 @@ internal fun CallControls(w: Workspace, close: () -> Unit, setup: () -> Unit) {
             }
         }
         if (s.prewarm.isNotBlank()) Caption(s.prewarm)
+        else if (w.chat?.let(v::prewarms) == true) Caption("Model pre-warm on · Once per call")
         s.firstAudioMs?.let { Caption("Time to first audio · $it ms") }
         Secondary(if (s.active) "End call and open voice settings" else "Voice settings") {
             close()

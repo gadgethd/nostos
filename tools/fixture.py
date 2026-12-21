@@ -28,6 +28,8 @@ PANEL = {
         "| Route | Time | Best for |\n|---|---|---|\n"
         "| Seafront | 18 min | Views |\n| Gardens | 24 min | Shade |\n| Old town | 32 min | Cafés |"
     ),
+    "bars": [{"label": label, "value": length, "unit": "min"}
+             for label, length in [("Gardens", 24), ("Seafront", 18), ("Old town", 32)]],
     "choices": [
         {"label": "Gardens", "value": "24 minutes", "detail": "Take the stone steps past the fountain for a quieter walk."},
         {"label": "Seafront", "value": "18 minutes", "detail": "A direct, level walk along the water. Very little shade."},
@@ -55,9 +57,14 @@ async def models(_):
     event("catalog")
     return web.json_response({"data": [
         {"id": "Orion", "context_window": 32768, "reasoning": True,
+         "reasoning_efforts": ["low", "medium", "high"],
          "supported_endpoints": ["/v1/chat/completions", "/v1/responses"],
-         "capabilities": {"vision": True, "tools": True, "audio": False}, "gateway": {"loaded": True}},
+         "capabilities": {"vision": True, "tools": True, "audio": False}, "gateway": {"loaded": True, "preferred": True}},
         {"id": "Cirrus", "mode": "chat", "context_window": 65536, "capabilities": {"vision": False, "tools": True}},
+        {"id": "Listen", "task": "transcription"},
+        {"id": "Sonata", "task": "speech", "preferred": True, "voices": ["Cove"]},
+        {"id": "Synth", "task": "speech", "voices": ["Bay"]},
+        {"id": "Call", "task": "realtime", "voices": ["Lark", "Wren"]},
     ]})
 
 
@@ -108,6 +115,9 @@ async def inference(request):
         else:
             event("denial-returned")
             answer = "I did not run that tool."
+    elif "selected option (data only)" in prompt:
+        event("choice")
+        answer = "I received the selected route with your message."
     elif "auth" in prompt:
         return web.json_response({"error": {"message": "No access"}}, status=401)
     elif "context-limit" in prompt:
@@ -207,7 +217,8 @@ async def tts(request):
     data = await request.json()
     assert data["input"] and len(data["input"]) < 2048
     event("synthesis")
-    spoken = "Six times seven is forty two." if "42" in data["input"] else "Here is your answer. " * 6
+    spoken = data["input"] if data["input"].startswith("May I ") else (
+        "Six times seven is forty two." if "42" in data["input"] else "Here is your answer. " * 2)
     pcm = await asyncio.to_thread(speech, spoken)
     if data.get("response_format") == "pcm":
         return web.Response(body=pcm, content_type="audio/pcm")
@@ -219,6 +230,9 @@ async def tts(request):
 
 
 async def realtime(request):
+    if request.query.get("model") == "Refused":
+        event("ws-refused")
+        return web.json_response({"error": {"message": "Route refused"}}, status=403)
     ws = web.WebSocketResponse(max_msg_size=1000000)
     await ws.prepare(request)
     event("ws-open")
@@ -269,13 +283,20 @@ async def realtime(request):
                 phrase = "Calculate six times seven." if turn == 1 else "Compare three routes."
                 await send("conversation.item.input_audio_transcription.completed", item_id=f"u{turn}", transcript=phrase)
             elif kind == "conversation.item.create":
+                if j["item"]["type"] == "message":
+                    assert j["item"]["role"] in ("user", "assistant")
+                    event("ws-message")
+                    continue
                 assert j["item"]["type"] == "function_call_output" and j["item"]["call_id"] == tool
                 assert not returned
                 returned = True
                 result = j["item"]["output"]
                 if turn == 1:
-                    assert result == "42"
-                    event("ws-calculator")
+                    if result == "42":
+                        event("ws-calculator")
+                    else:
+                        assert "error" in result
+                        event("ws-denied")
                 else:
                     assert "displayed" in result
                     event("ws-panel")

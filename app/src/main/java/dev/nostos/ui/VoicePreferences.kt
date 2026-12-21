@@ -94,7 +94,7 @@ fun VoiceSetup(w: Workspace) {
                 Rule()
                 Toggle("Interrupt by speaking", v.voiceInterruptions, enabled = v.handsFree) { v = v.copy(voiceInterruptions = it) }
                 Rule()
-                Setting("Listening", "${v.listeningPreset} · ${v.pauseMs} ms") { listening = true }
+                Setting("Pause & sensitivity", "${v.listeningPreset} · ${v.pauseMs} ms") { listening = true }
             }
             if (!v.handsFree) Caption("Hold Beacon to speak. Release to send, or slide off to cancel.")
             else if (v.voiceInterruptions) Caption("The mic stays on during playback. A headset can help prevent speaker echo.")
@@ -152,7 +152,7 @@ fun VoiceSetup(w: Workspace) {
             Section("Message dictation")
             Panel {
                 Toggle("Use transcription server", v.serverDictation, if (v.serverDictation)
-                    "Send audio to ${option(v.transcriptionRole())}. The result goes into your draft."
+                    "Send audio to the selected service. You can edit the draft before sending."
                     else "Use installed on-device recognition only. Review the draft before sending.") {
                     v = v.copy(serverDictation = it)
                 }

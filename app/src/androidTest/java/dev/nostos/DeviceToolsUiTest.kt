@@ -52,19 +52,31 @@ class DeviceToolsUiTest {
                 }
                 ui.runOnIdle { w.navigate(Page.Tools) }
                 tap("Wikipedia")
-                tap("Search this chat’s pages")
-                ui.waitUntil(5_000) { db.preferences().defaultDevice.count == 2 }
+                tap("Web search")
+                ui.waitUntil(5_000) { db.profiles().single().settings.tools.device.count == 2 }
                 assertEquals(0,w.chat!!.controls.device.count)
-                ui.runOnIdle { w.navigate(Page.Chat); w.newChat() }
-                assertTrue(w.chat!!.controls.device.wikipedia)
-                button("Chat controls").performClick()
-                tap("Web & device tools")
-                ui.onNodeWithText(p.base, substring = true).assertDoesNotExist()
+                tap("Tools in this chat")
+                ui.onAllNodesWithText("Read web pages").onLast().assertIsNotEnabled()
+                ui.onAllNodesWithText("Local time").onLast().assertIsNotEnabled()
+                tap("Apply to this chat")
                 tap("Read web pages")
                 tap("Local time")
+                ui.waitUntil(5_000) { db.profiles().single().settings.tools.device.count == 4 }
+                ui.runOnIdle { w.navigate(Page.Chat); w.newChat() }
+                assertTrue(w.chat!!.controls.device.wikipedia)
+                button("Add").performClick()
+                text("Tools & MCP").performClick()
+                tap("Tools in this chat")
+                ui.onNodeWithText(p.base, substring = true).assertDoesNotExist()
+                ui.onAllNodesWithText("Local time").onLast().performScrollTo().performClick()
                 tap("Apply to this chat")
+                ui.waitUntil(5_000) { w.chat!!.controls.device.count == 3 }
+                assertEquals(4, w.profile!!.settings.tools.device.count)
+                tap("Tools in this chat")
+                ui.onAllNodesWithText("Local time").onLast().performScrollTo().performClick()
+                tap("Apply to this chat")
+                button("Back").performClick()
                 ui.waitUntil(5_000) { w.chat!!.controls.device.count == 4 }
-                assertEquals(2,w.prefs.defaultDevice.count)
                 assertEquals(0,server.requestCount)
                 val url = "https://example.org/handbook?topic=weather"
                 server.enqueue(tool(DeviceMcp.READ,obj("url" to url,"focus" to "Tomorrow")))
@@ -79,6 +91,12 @@ class DeviceToolsUiTest {
                 text(url).assertExists()
                 assertEquals(1,server.requestCount)
                 text("Deny").performClick()
+                await("Check local time?")
+                assertEquals(2, server.requestCount)
+                text("Allow once").performClick()
+                await("Search this chat’s pages?")
+                assertEquals(3, server.requestCount)
+                text("Allow once").performClick()
                 await("Local lookup complete.")
                 await("No saved pages in this chat")
                 val message = w.messages.last()

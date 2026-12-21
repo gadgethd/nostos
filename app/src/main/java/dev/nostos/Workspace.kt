@@ -876,7 +876,9 @@ class Workspace(
                         "Remove recording") { write { db.audio.remove(entry.message); syncAudio() } }
                     return@play
                 }
-                playSample(app) { output -> output(entry.format, bytes) }
+                playSample(app) { output ->
+                    withContext(Dispatchers.Default) { output(entry.format, bytes) }
+                }
             }
             return
         }
@@ -991,7 +993,7 @@ class Workspace(
         val owner = profile
         dismissFailure()
         if (role == null || owner == null) navigate(Page.VoiceSetup, owner)
-        else editProfile(owner.provider(role, profiles) ?: owner, role)
+        else editProfile(owner, role)
     }
     fun endVoice() { listenOnEntry = false; session?.end(); session = null }
     fun mute() { session?.mute() }

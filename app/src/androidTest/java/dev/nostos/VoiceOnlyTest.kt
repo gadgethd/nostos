@@ -24,10 +24,9 @@ class VoiceOnlyTest {
             try {
                 val p = Profile(name = "Studio", base = server.base(), trusted = true, model = "Orion")
                 val chat = Chat(profileId = p.id, model = p.model)
-                db.save(p)
+                db.save(p.withVoice(VoiceSettings(stt = p.id, sttModel = "Listen", tts = p.id, ttsModel = "Synth")))
                 db.create(chat)
-                db.preferences(Preferences(welcomeDone = true, selected = p.id, lastChat = chat.id,
-                    voice = VoiceSettings(stt = p.id, tts = p.id, ttsModel = "Synth")))
+                db.preferences(Preferences(welcomeDone = true, selected = p.id, lastChat = chat.id))
                 val w = Workspace(app, db)
                 ui.waitUntil(5_000) { w.ready }
                 ui.runOnIdle {
@@ -71,10 +70,9 @@ class VoiceOnlyTest {
             try {
                 val p = Profile(name = "Desk", base = server.base(), trusted = true, model = "Orion")
                 val c = Chat(profileId = p.id, model = p.model)
-                db.save(p)
+                db.save(p.withVoice(VoiceSettings(stt = p.id, sttModel = "Listen", tts = p.id, ttsModel = "Synth")))
                 db.create(c)
-                db.preferences(Preferences(welcomeDone = true, selected = p.id, lastChat = c.id,
-                    voice = VoiceSettings(stt = p.id, tts = p.id, ttsModel = "Synth")))
+                db.preferences(Preferences(welcomeDone = true, selected = p.id, lastChat = c.id))
                 val w = Workspace(app, db)
                 ui.setContent {
                     NostosTheme(w.prefs) {
@@ -86,15 +84,17 @@ class VoiceOnlyTest {
                 }
                 ui.waitUntil(5_000) { w.ready }
                 val toggle = hasText("Pre-warm chat model")
-                ui.onNodeWithContentDescription("Voice settings").performClick()
+                ui.onNodeWithContentDescription("Microphone controls").performClick()
+                ui.onNodeWithText("Voice settings").performScrollTo().performClick()
                 ui.onNode(toggle).performScrollTo().assert(SemanticsMatcher.expectValue(
                     androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Off")).performClick()
                 ui.onNodeWithText("Save").performClick()
+                ui.waitUntil(5_000) { db.profiles().single().settings.voice.prewarms(c) }
+                ui.onNodeWithContentDescription("Microphone controls").performClick()
                 ui.onNodeWithText("Model pre-warm on", substring = true).assertExists()
-                ui.waitUntil(5_000) { db.preferences().voice.prewarms(c) }
                 ui.runOnIdle { w.choose(p, "Cirrus") }
                 ui.onNodeWithText("Model pre-warm on", substring = true).assertDoesNotExist()
-                ui.onNodeWithContentDescription("Voice settings").performClick()
+                ui.onNodeWithText("Voice settings").performScrollTo().performClick()
                 ui.onNode(toggle).performScrollTo().assert(SemanticsMatcher.expectValue(
                     androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Off"))
                 ui.onNodeWithText("Realtime").performScrollTo().performClick()
@@ -114,9 +114,9 @@ class VoiceOnlyTest {
             val db = History(app, name)
             try {
                 val service = Profile(name = "Studio", base = server.base(), trusted = true)
-                db.save(service)
-                db.preferences(Preferences(welcomeDone = true, voice = VoiceSettings(
+                db.save(service.withVoice(VoiceSettings(
                     handsFree = false, mode = VoiceMode.Realtime, realtime = service.id, realtimeModel = "Call")))
+                db.preferences(Preferences(welcomeDone = true, selected = service.id))
                 val w = Workspace(app, db)
                 ui.setContent {
                     NostosTheme(w.prefs) {
@@ -128,19 +128,22 @@ class VoiceOnlyTest {
                     }
                 }
                 ui.waitUntil(5_000) { w.ready }
-                ui.onNodeWithText("New voice session").performClick()
-                ui.onNodeWithText("Realtime · WebSocket").assertIsDisplayed()
-                ui.onNodeWithText("Start call").assertIsEnabled()
+                ui.onNodeWithContentDescription("Voice mode").performClick()
+                ui.onNodeWithContentDescription("Start call").assertIsEnabled()
+                ui.onNodeWithText("Push to talk · Microphone off").assertIsDisplayed()
                 ui.runOnIdle {
-                    assertNull(w.chat)
+                    assertEquals("", w.chat?.model)
+                    assertTrue(w.voiceReady())
                     w.beginAssistant()
                 }
                 ui.onNodeWithContentDescription("Start voice call").assertIsEnabled()
-                ui.onNodeWithText("Realtime · Call", substring = true).assertIsDisplayed()
                 ui.onNodeWithContentDescription("Assistant options").performClick()
-                ui.onNodeWithText("Type a message").assertDoesNotExist()
+                ui.onNodeWithText("Type a message").performClick()
+                ui.onNodeWithContentDescription("Message").performTextInput("Hold this for later")
+                assertFalse(w.canSend)
+                assertFalse(w.voice.active)
                 ui.onNodeWithContentDescription("Close assistant").performClick()
-                ui.onNodeWithText("Start call").assertIsEnabled()
+                ui.onNodeWithContentDescription("Start call").assertIsEnabled()
                 assertEquals(0,server.requestCount)
             } finally {
                 db.close()

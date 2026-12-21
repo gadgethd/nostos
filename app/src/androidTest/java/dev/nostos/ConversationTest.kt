@@ -18,7 +18,8 @@ import org.junit.runner.RunWith
 /** Uses an isolated database. No devices or services outside the emulator are needed. */
 @RunWith(AndroidJUnit4::class)
 class ConversationTest {
-    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val fixture = FixtureState()
+    @get:Rule(order = 1) val ui = createAndroidComposeRule<MainActivity>()
 
     private fun await(matcher: SemanticsMatcher) {
         ui.waitUntil(timeoutMillis = 10_000) {
@@ -43,17 +44,23 @@ class ConversationTest {
                 """{"choices":[{"delta":{"content":"Six times "}}]}""",
                 """{"choices":[{"delta":{"content":"seven is **42**."},"finish_reason":"stop"}]}""",
                 """{"choices":[],"usage":{"prompt_tokens":24,"completion_tokens":8}}""","[DONE]"))
-            await(hasText("Welcome home"))
-            text("Connect an endpoint").performClick()
-            set("Endpoint name","Harbour")
-            set("Base URL",server.base())
-            set("Model or agent ID","Orion")
-            text("Discover on save").performScrollTo().performClick()
-            text("Save").performClick()
-            await(hasText("Trusted LAN is off",substring = true))
-            assertEquals(0,server.requestCount)
-            text("Trust this LAN endpoint").performScrollTo().performClick()
-            text("Save").performClick()
+            await(hasText("Server address"))
+            set("Server address", server.base() + "/")
+            text("Enter models manually").performScrollTo().performClick()
+            await(hasText("Trusted LAN is off", substring = true))
+            assertEquals(0, server.requestCount)
+            text("Trust unencrypted LAN").performScrollTo().performClick()
+            text("Advanced").performScrollTo().performClick()
+            set("Server name", "Studio")
+            text("Done").performScrollTo().performClick()
+            text("Enter models manually").performScrollTo().performClick()
+            text("Chat").performScrollTo().performClick()
+            set("Chat model", "Orion")
+            text("Done").performScrollTo().performClick()
+            text("Continue").performScrollTo().performClick()
+            await(hasText("Skip"))
+            text("Skip").performClick()
+            assertEquals(0, server.requestCount)
             await(hasContentDescription("Message"))
             button("Message").performTextInput("Calculate six times seven")
             button("Send message").performClick()
@@ -71,7 +78,8 @@ class ConversationTest {
             ui.activityRule.scenario.recreate()
             await(hasText("A saved draft"))
             button("Conversations").performClick()
-            await(hasText("Search chats"))
+            await(hasContentDescription("Search chats"))
+            button("Search chats").performClick()
             ui.onNode(hasSetTextAction() and hasText("Search chats")).performTextReplacement("six")
             await(hasText("Calculate six times seven"))
             text("Calculate six times seven").performClick()
@@ -110,8 +118,7 @@ class ConversationTest {
                 await(hasContentDescription("Assistant options"))
                 // Accessibility services must see the label on the full action, even if the drawing is clipped.
                 for (label in listOf("Assistant options", "Close assistant")) {
-                    ui.onNodeWithContentDescription(label, useUnmergedTree = true)
-                        .assertHasClickAction().assertIsDisplayed()
+                    button(label).assertHasClickAction().assertIsDisplayed()
                 }
                 ui.onNodeWithText("Ignored context").assertDoesNotExist()
                 button("Assistant options").performClick()
@@ -123,12 +130,13 @@ class ConversationTest {
                 val selected = hasText("Pier") and isSelectable()
                 ui.onAllNodes(selected).onLast().performScrollTo().performClick()
                 await(hasText("20 minutes"))
-                // The menu and the collapsed control enter the tree on separate frames.
                 button("Assistant options").performClick()
-                await(hasText("Collapse details"))
-                text("Collapse details").performScrollTo().performClick()
-                await(hasText("Show details"))
-                text("Show details").performClick()
+                await(hasText("Microphone controls"))
+                assertEquals(4, server.requestCount)
+                androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                button("Collapse panel").performScrollTo().performClick()
+                await(hasContentDescription("Show panel"))
+                button("Show panel").performScrollTo().performClick()
                 await(hasText("20 minutes"))
                 ui.onAllNodes(selected).onLast().assertIsSelected()
                 assertEquals(4,server.requestCount)

@@ -95,7 +95,7 @@ fun PlusMenu(w: Workspace, voice: () -> Unit, mic: (() -> Unit)? = null, expand:
     val call = w.page == Page.Voice && !assistant
     val canAct = (!w.busy || w.voice.active) && w.chat?.archived != true
     Box {
-        Glyph(Icons.Rounded.Add, "Add", canAct) { show = true }
+        Glyph(Icons.Rounded.Add, if (assistant) "Assistant options" else "Add", canAct) { show = true }
         DropdownMenu(expanded = show, onDismissRequest = { show = false },
             modifier = Modifier.widthIn(min = 218.dp, max = 300.dp), shape = RoundedCornerShape(24.dp),
             containerColor = colors.surfaceContainerHigh, shadowElevation = 12.dp) {

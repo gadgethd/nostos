@@ -204,8 +204,8 @@ fun EndpointEditor(w: Workspace) {
                             Rule()
                             Toggle("Legacy gateway catalogs", p.gatewayCatalogs,
                                 "Also read compatible /api metadata on this host without a key. Only for a gateway at /v1.",
-                                enabled = p.gatewayCatalogs || gatewayAddress(p.base)) {
-                                f.profile = p.copy(gatewayCatalogs = it, catalog = emptyList(), directory = Directory())
+                                enabled = p.gatewayCatalogs || gatewayAddress(f.effectiveBase)) {
+                                f.profile = p.copy(gatewayCatalogs = it, catalog = emptyList(), directory = Directory()).retainUsage(p)
                             }
                             if (p.base.substringAfter("://").substringAfter('/', "").isEmpty()) {
                                 Rule()
@@ -290,6 +290,8 @@ fun EndpointEditor(w: Workspace) {
                         val server = p.provider(f.service, w.profiles)
                         if (server == null || server.id == p.id) {
                             Panel { Setting("Request route", if (key in p.settings.overrides) "Custom" else "Default") { override = key } }
+                        } else {
+                            Caption("The request uses ${server.name}. Change its route and key under Servers & models.")
                         }
                         Primary("Done") { back() }
                         Caption("Use ${if (f.isNew) "Continue" else "Save changes"} on the model review to apply these choices.")

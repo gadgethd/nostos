@@ -22,6 +22,8 @@ class ServiceSetupTest {
         ui.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty()
     }
     private fun text(label: String) = ui.onNodeWithText(label)
+    private fun tap(label: String) = text(label).performScrollTo().performClick()
+    private fun option(label: String) = ui.onNode(hasText(label) and hasAnyAncestor(hasScrollToIndexAction()))
     private fun field(label: String) = ui.onNode(hasSetTextAction() and hasText(label))
     private fun browse(label: String) = ui.onNodeWithContentDescription("Browse $label").performScrollTo().performClick()
 
@@ -33,11 +35,11 @@ class ServiceSetupTest {
                 server.dispatcher = object : Dispatcher() {
                     override fun dispatch(request: RecordedRequest): MockResponse {
                         val body = when (request.path) {
-                            "/demo/v1/models" -> """{"data":[{"id":"Orion","mode":"chat"},{"id":"Cirrus"}]}"""
-                            "/demo/v1/audio/transcriptions/models" -> """["Listen"]"""
-                            "/demo/v1/audio/speech/models" -> """{"models":["Synth","Sonata"]}"""
-                            "/demo/v1/audio/voices" -> """{"voices":["Cove","Bay"]}"""
-                            "/demo/v1/realtime/models" -> """{"data":[{"id":"Call","voices":["Lark","Wren"]}]}"""
+                            "/demo/v1/models" -> """{"data":[
+                                {"id":"Orion","mode":"chat"},{"id":"Cirrus"},
+                                {"id":"Listen","type":"transcription"},
+                                {"id":"Synth","type":"speech"},{"id":"Sonata","type":"speech","voices":["Cove","Bay"]},
+                                {"id":"Call","type":"realtime","voices":["Lark","Wren"]}]}"""
                             else -> return MockResponse().setResponseCode(404)
                         }
                         return MockResponse().setHeader("Content-Type","application/json").setBody(body)
@@ -55,53 +57,60 @@ class ServiceSetupTest {
                         }
                     }
                 }
-                field("Base URL").performTextReplacement(server.base().substringAfter("://"))
-                text("Trust this LAN endpoint").performScrollTo().performClick()
+                field("Server address").performTextReplacement(server.base().substringAfter("://"))
+                tap("Trust unencrypted LAN")
                 assertEquals(0, server.requestCount)
-                text("Save & set up voice").performScrollTo().performClick()
-                await("Choose a model")
+                tap("Find models")
+                await("6 models found")
                 text("Synth").assertDoesNotExist()
+                tap("Chat")
+                browse("chat completions models")
+                await("Choose a model")
                 field("Search models").performTextInput("ori")
-                text("Orion").performClick()
-                await("Voice setup")
+                option("Orion").performClick()
+                tap("Done")
+                tap("Transcription")
+                field("Transcription model").assert(hasText("Listen"))
+                tap("Done")
+                tap("Speech")
+                browse("speech models")
+                await("Search models")
+                option("Sonata").performClick()
+                field("Speech model").assert(hasText("Sonata"))
+                browse("speech voices")
+                await("Choose a voice")
+                option("Cove").performClick()
+                tap("Done")
+                tap("Realtime")
+                field("Realtime model").assert(hasText("Call"))
+                browse("realtime voices")
+                await("Choose a voice")
+                option("Lark").performClick()
+                tap("Done")
+                tap("Continue")
+                ui.waitUntil(10_000) { w.profiles.isNotEmpty() }
                 val profile = w.profiles.single()
                 assertEquals(server.base(), profile.base)
                 assertEquals("Orion", w.chat?.model)
                 assertEquals(6, profile.catalog.size)
                 assertTrue(profile.directory.checked)
-                val total = server.requestCount
-                assertTrue(total in 5..12)
-                repeat(total) {
-                    val request = server.takeRequest()
-                    assertEquals("GET", request.method)
-                    assertTrue(request.path!!.startsWith("/demo/v1/"))
-                }
-                field("Transcription model").assert(hasText("Listen"))
-                browse("speech models")
-                await("Search models")
-                text("Sonata").performClick()
-                field("Speech model").assert(hasText("Sonata"))
-                browse("speech voices")
-                await("Choose a voice")
-                text("Cove").performClick()
-                text("Realtime").performScrollTo().performClick()
-                field("Realtime model ID").assert(hasText("Call"))
-                browse("realtime voices")
-                await("Choose a voice")
-                text("Lark").performClick()
-                text("Turn-based").performScrollTo().performClick()
-                text("Save").assertIsEnabled().performClick()
-                ui.waitUntil(5_000) { db.preferences().voice.ttsModel == "Sonata" }
-                val v = db.preferences().voice
+                assertEquals(1, server.requestCount)
+                val request = server.takeRequest()
+                assertEquals("GET", request.method)
+                assertEquals("/demo/v1/models", request.path)
+                val v = db.profiles().single().settings.voice
                 assertEquals(listOf(profile.id, profile.id, profile.id), listOf(v.stt, v.tts, v.realtime))
                 assertEquals(listOf("Listen", "Sonata", "Cove", "Call", "Lark"),
                     listOf(v.sttModel, v.ttsModel, v.ttsVoice, v.realtimeModel, v.realtimeVoice))
                 assertEquals(profile, db.profiles().single())
-                ui.runOnIdle { w.navigate(Page.VoiceSetup) }
+                ui.runOnIdle { w.navigate(Page.VoiceSetup, profile) }
+                tap("Speech")
                 field("Speech model").assert(hasText("Sonata"))
+                tap("Done")
+                tap("Transcription")
                 browse("transcription models")
-                ui.onNode(hasText("Listen") and !hasSetTextAction()).assertExists()
-                assertEquals(total, server.requestCount)
+                option("Listen").assertExists()
+                assertEquals(1, server.requestCount)
             }
         } finally {
             db.close()
@@ -146,23 +155,26 @@ class ServiceSetupTest {
                         }
                     }
                 }
-                field("Base URL").performTextReplacement("$root/")
-                text("Trust this LAN endpoint").performScrollTo().performClick()
-                text("Gateway catalogs").assertExists()
-                text("Will use $root/v1").assertExists()
+                field("Server address").performTextReplacement("$root/")
+                tap("Trust unencrypted LAN")
+                text("Model list · GET $root/v1/models").assertExists()
+                tap("Advanced")
+                tap("Legacy gateway catalogs")
+                tap("Done")
                 assertEquals(0, server.requestCount)
-                text("Save & set up voice").performScrollTo().performClick()
-                await("Choose a model")
-                text("Lantern").performClick()
-                await("Voice setup")
-                val p = w.profiles.single()
+                tap("Find models")
+                await("Lantern")
+                val p = w.editor().profile
                 assertTrue(p.gatewayCatalogs)
-                assertEquals("$root/v1",p.base)
-                assertEquals("Ear",p.directory.gateway?.transcriptionBackend)
+                assertEquals("$root/v1", p.base)
+                assertEquals("Ear", p.directory.gateway?.transcriptionBackend)
+                tap("Transcription")
                 browse("transcription models")
                 await("Search models")
                 text("Backend name · Check request ID").assertExists()
                 text("Enter manually").performClick()
+                tap("Done")
+                tap("Speech")
                 browse("speech models")
                 await("Search models")
                 text("Harbor").performClick()
@@ -177,11 +189,15 @@ class ServiceSetupTest {
                 await("Choose a voice")
                 text("May").assertDoesNotExist()
                 text("Enter manually").performClick()
-                text("Save").performClick()
-                ui.waitUntil(5_000) { db.preferences().voice.ttsModel == "Dove" }
-                assertEquals("",db.preferences().voice.ttsVoice)
-                assertEquals("",db.preferences().voice.sttModel)
-                assertEquals(p,db.profiles().single())
+                tap("Done")
+                tap("Continue")
+                ui.waitUntil(10_000) { w.profiles.isNotEmpty() }
+                val saved = db.profiles().single()
+                assertEquals("Dove",saved.settings.voice.ttsModel)
+                assertEquals("",saved.settings.voice.ttsVoice)
+                assertEquals("",saved.settings.voice.sttModel)
+                assertEquals(p.catalog,saved.catalog)
+                assertEquals(p.base,saved.base)
                 assertEquals(3,server.requestCount)
                 repeat(3) { assertEquals("GET", server.takeRequest().method) }
             }
@@ -191,7 +207,7 @@ class ServiceSetupTest {
         }
     }
 
-    @Test fun enablingGatewayOnExistingProfileRefreshesOnSaveWithoutReplacingVoice() {
+    @Test fun enablingGatewayOnExistingProfileOnlyRefreshesOnExplicitTapAndPreservesVoice() {
         val name = "existing-${uid()}.db"
         val db = History(app,name)
         try {
@@ -199,8 +215,8 @@ class ServiceSetupTest {
                 val p = Profile(name = "Home", base = server.base().removeSuffix("/demo/v1") + "/v1",
                     model = "Lantern", trusted = true).recordUse("Unlisted", Service.Speech,"May")
                 val voice = VoiceSettings(stt = p.id, sttModel = "Listen", tts = p.id, ttsModel = "Unlisted", ttsVoice = "May")
-                db.save(p)
-                db.preferences(Preferences(voice = voice, selected = p.id, welcomeDone = true))
+                db.save(p.withVoice(voice))
+                db.preferences(Preferences(selected = p.id, welcomeDone = true))
                 server.dispatcher = object : Dispatcher() {
                     override fun dispatch(request: RecordedRequest): MockResponse {
                         val json = when (request.path) {
@@ -214,15 +230,21 @@ class ServiceSetupTest {
                 }
                 val w = Workspace(app, db)
                 ui.waitUntil(5_000) { w.ready }
-                ui.runOnIdle { w.navigate(Page.Endpoints); w.editProfile(p) }
+                ui.runOnIdle { w.navigate(Page.Endpoints); w.editProfile(w.profiles.single()) }
                 ui.setContent {
                     NostosTheme(w.prefs) {
                         if (w.page == Page.Editor) EndpointEditor(w) else Endpoints(w)
                     }
                 }
-                text("Gateway catalogs").performScrollTo().performClick()
+                tap("Server address")
+                tap("Advanced")
+                tap("Legacy gateway catalogs")
+                tap("Done")
+                tap("Done")
                 assertEquals(0,server.requestCount)
-                text("Save").performClick()
+                tap("Refresh services & models")
+                ui.waitUntil(10_000) { w.editor().profile.directory.gateway != null }
+                tap("Save changes")
                 ui.waitUntil(5_000) { w.page == Page.Endpoints }
                 val updated = db.profiles().single()
                 assertTrue(updated.gatewayCatalogs)
@@ -231,7 +253,7 @@ class ServiceSetupTest {
                 assertEquals("Unlisted",updated.suggestion(Service.Speech))
                 assertEquals(Evidence.Reported,updated.info("Harbor").evidence(Service.Speech))
                 assertEquals("May",updated.voicesFor(Service.Speech,"Unlisted").single().id)
-                assertEquals(voice,w.prefs.voice)
+                assertEquals(voice,w.selected?.settings?.voice)
                 assertEquals(3,server.requestCount)
                 repeat(3) { assertEquals("GET",server.takeRequest().method) }
             }
@@ -257,16 +279,15 @@ class ServiceSetupTest {
                 }
                 val w = Workspace(app, db)
                 ui.waitUntil(5_000) { w.ready }
-                ui.runOnIdle { w.navigate(Page.Endpoints); w.editProfile(p) }
+                ui.runOnIdle { w.navigate(Page.Endpoints); w.editProfile(w.profiles.single()) }
                 ui.setContent {
                     NostosTheme(w.prefs) {
                         if (w.page == Page.Editor) EndpointEditor(w) else Endpoints(w)
                     }
                 }
-                text("Discover services & models").performScrollTo().performClick()
-                await("Choose a chat model")
-                text("Done").performScrollTo().performClick()
-                text("Save").performClick()
+                tap("Refresh services & models")
+                ui.waitUntil(10_000) { w.editor().profile.directory.checked }
+                tap("Save changes")
                 ui.waitUntil(5_000) { w.page == Page.Endpoints }
                 val updated = db.profiles().single()
                 assertEquals("Orion", updated.model)
@@ -289,28 +310,29 @@ class ServiceSetupTest {
                 val speech = Profile(name = "Studio", base = server.base(), trusted = true)
                 val chat = Profile(name = "Library", base = "https://ai.example/v1", model = "Orion")
                 val v = VoiceSettings(stt = chat.id, sttModel = "Listen", tts = speech.id, ttsModel = "Former")
-                db.save(chat)
+                db.save(chat.withVoice(v))
                 db.save(speech)
-                db.preferences(Preferences(voice = v, selected = chat.id, welcomeDone = true))
+                db.preferences(Preferences(selected = chat.id, welcomeDone = true))
                 server.dispatcher = object : Dispatcher() {
                     override fun dispatch(request: RecordedRequest): MockResponse =
-                        if (request.path == "/demo/v1/audio/speech/models") MockResponse().setBody("""{"models":["Synth"]}""")
+                        if (request.path == "/demo/v1/models") MockResponse().setBody("""{"data":[{"id":"Synth","type":"speech"}]}""")
                         else MockResponse().setResponseCode(404)
                 }
                 val w = Workspace(app, db)
                 ui.waitUntil(5_000) { w.ready }
                 ui.runOnIdle { w.navigate(Page.VoiceSetup) }
                 ui.setContent { NostosTheme(w.prefs) { VoiceSetup(w) } }
+                tap("Speech")
                 browse("speech models")
                 ui.onNode(hasText("Former") and !hasSetTextAction()).assertExists()
                 assertEquals(0, server.requestCount)
                 text("Refresh services & models").performClick()
                 await("Synth")
-                assertEquals(v, w.prefs.voice)
+                assertEquals(v, w.selected?.settings?.voice)
                 assertTrue(w.profiles.first { it.id == chat.id }.catalog.isEmpty())
                 text("Synth").performClick()
                 field("Speech model").assert(hasText("Synth"))
-                assertEquals("Former", db.preferences().voice.ttsModel)
+                assertEquals("Former", db.profiles().first { it.id == chat.id }.settings.voice.ttsModel)
                 ui.waitUntil(5_000) { db.profiles().first { it.id == speech.id }.directory.checked }
             }
         } finally {
