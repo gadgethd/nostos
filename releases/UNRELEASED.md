@@ -8,6 +8,7 @@ Home opens with Beacon and a quiet microphone. Tap the composer to write, dictat
 - Choose a default profile for new chats and the Android assistant. Saved chats keep their own server. Review the destination before carrying context across servers.
 - Search across models, change supported thinking levels, add files or photos, and edit or regenerate answers in a branch. The full-screen conversation list includes pins, archives and temporary chats.
 - Switch between listening, push-to-talk and typing. Adjust pauses, test the microphone locally, use captions and interrupt a reply. The call explains which step failed and waits for your next action.
+- Voice calls ask for brief answers to simple questions. Ask for more detail or turn off **Brief spoken replies** under **Voice & dictation**. Custom instructions and JSON formats take priority.
 - For servers that struggle with lists or long replies, enable **Split long replies** in **Speech output**. Each reply can use up to eight requests, which may cost more.
 - Compare native charts, tables and choices during a call or in the assistant. Only your last explicit choice goes with your next message. No network request is sent when you tap an option.
 - Replay saved assistant audio offline. Choose a storage limit, remove the oldest recordings first, or set the limit to zero. Microphone audio is never archived.
@@ -16,6 +17,8 @@ Home opens with Beacon and a quiet microphone. Tap the composer to write, dictat
 ## Permissions and upgrades
 
 **Review your tool settings.** YOLO is off by default. With it off, every enabled action beyond local display requires a decision. Approve by touch or voice during a configured call. With it on, all enabled actions run automatically, including external tools and page requests. Conversation restrictions still apply.
+
+When you hear an approval question, the microphone listens for a decision for up to eight seconds, even in push-to-talk mode. Check the proposed action on screen. An unclear answer leaves it waiting for a tap.
 
 Existing conversations and credentials migrate locally on an update signed with the distribution key. No published update is included here. Debug builds install separately, so they cannot open the signed app’s storage.
 
