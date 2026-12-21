@@ -222,6 +222,34 @@ class CompactLayoutTest {
         draft.assertTextEquals("Northside\nSouth\nEast\nWest\nTrail\nPier\nBay")
     }
 
+    @Test fun aHeaderlessThreadClearsTheClockWithoutLosingItsLastReadableRow() {
+        val height = mutableStateOf(170.dp)
+        val belowStatus = mutableStateOf(true)
+        ui.setContent {
+            DeviceConfigurationOverride(landscape) {
+                NostosTheme(w.prefs) {
+                    Box(Modifier.fillMaxSize()) {
+                        Box(Modifier.height(height.value).testTag("viewport")) {
+                            ConversationThread(w, belowStatusBar = belowStatus.value)
+                        }
+                    }
+                }
+            }
+        }
+        fun gap(): Float {
+            val parent = ui.onNodeWithTag("viewport").fetchSemanticsNode().boundsInRoot
+            val list = ui.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
+            assertEquals(parent.bottom, list.bottom, 1f)
+            return (list.top - parent.top) / parent.height
+        }
+        assertEquals(8f / 170f, gap(), .01f)
+        ui.runOnIdle { belowStatus.value = false }
+        assertEquals(0f, gap(), .01f)
+        ui.runOnIdle { belowStatus.value = true; height.value = 82.dp }
+        assertTrue(gap() in 0f..0.04f)
+        ui.onNodeWithText("A coastal walk").assertIsDisplayed()
+    }
+
     @Test fun shrinkingAThreadBelowOneLineDoesNotLeaveClippedTextOrActions() {
         val height = mutableStateOf(240.dp)
         ui.setContent {

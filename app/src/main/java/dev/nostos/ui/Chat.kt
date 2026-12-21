@@ -135,7 +135,7 @@ fun ChatScreen(w: Workspace, export: (Chat) -> Unit = rememberMarkdownExport(w))
                                 style = fonts.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
                         }
                     }
-                    else -> key(c?.id) { Thread(w) }
+                    else -> key(c?.id) { Thread(w, belowStatusBar = typingInSmallWindow) }
                 }
             }
             if (c == null || p == null) {
@@ -160,7 +160,7 @@ fun ChatScreen(w: Workspace, export: (Chat) -> Unit = rememberMarkdownExport(w))
 }
 
 @Composable
-fun Thread(w: Workspace, compact: Boolean = false) {
+fun Thread(w: Workspace, compact: Boolean = false, belowStatusBar: Boolean = false) {
     val messages = w.messages
     val list = rememberLazyListState(initialFirstVisibleItemIndex = messages.size)
     val scope = rememberCoroutineScope()
@@ -196,8 +196,12 @@ fun Thread(w: Workspace, compact: Boolean = false) {
         // Keep the scroll state above this boundary so dismissing it restores the thread.
         val inset = if (compact) 10.dp else 16.dp
         val line = with(LocalDensity.current) { fonts.bodyLarge.lineHeight.toDp() }
-        if (maxHeight < inset * 2 + maxOf(48.dp, line)) return@BoxWithConstraints
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(
+        val minimum = inset * 2 + maxOf(48.dp, line)
+        if (maxHeight < minimum) return@BoxWithConstraints
+        // Without a header the scrolled text can touch the clock. Keep a
+        // fixed gap outside the list, using only space above its minimum.
+        val gap = if (belowStatusBar) minOf(8.dp, maxHeight - minimum) else 0.dp
+        LazyColumn(Modifier.fillMaxSize().padding(top = gap), state = list, contentPadding = PaddingValues(
             horizontal = if (compact) 12.dp else 19.dp, vertical = inset),
             verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 19.dp)) {
             items(messages, key = { it.id }) { m ->
