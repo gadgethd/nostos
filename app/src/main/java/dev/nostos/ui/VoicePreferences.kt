@@ -96,7 +96,7 @@ fun VoiceSetup(w: Workspace) {
                 Rule()
                 Setting("Pause & sensitivity", "${v.listeningPreset} · ${v.pauseMs} ms") { listening = true }
             }
-            if (!v.handsFree) Caption("Hold Beacon to speak. Release to send, or slide off to cancel.")
+            if (!v.handsFree) Caption("Hold Beacon to speak. Release to send, or slide off to cancel. After a spoken approval question, the mic listens briefly for yes or no.")
             else if (v.voiceInterruptions) Caption("The mic stays on during playback. A headset can help prevent speaker echo.")
             else Caption("Opening voice or the assistant shortcut starts a configured call. Listening pauses during replies.")
             Section("Models & services")

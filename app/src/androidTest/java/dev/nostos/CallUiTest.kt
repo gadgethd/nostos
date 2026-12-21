@@ -101,15 +101,20 @@ class CallUiTest {
         server.enqueue(speech())
     }
 
-    private fun askOutLoud() {
+    private fun askOutLoud(hold: Boolean = false) {
         val previous = audio.currentPlayer
+        if (hold) button("Hold to talk").performTouchInput { down(center) }
         waitFor { audio.listening }
-        ui.runOnIdle { audio.speak() }
+        ui.runOnIdle { audio.speak(trailing = if (hold) 0 else 16) }
+        if (hold) button("Finish speaking").performTouchInput { up() }
         waitFor { w.consent != null && audio.currentPlayer !== previous && audio.currentPlayer?.rate == 48_000 }
         text("Use calculator?").assertExists()
+        text("7 × 6").assertIsDisplayed()
         assertFalse(audio.listening)
+        text("After the question, the mic will listen for up to 8 seconds.").assertExists()
         audio.player.done.complete(Unit)
-        waitFor { audio.listening && w.voice.approval.startsWith("Say yes") }
+        waitFor { audio.listening && w.voice.hasMic }
+        text("Microphone on. Say yes or no.").assertExists()
     }
 
     @Before fun ready() {
@@ -536,6 +541,8 @@ class CallUiTest {
             }
             if (i == 3) {
                 waitFor { server.requestCount == i * 6 + 4 }
+                assertFalse(audio.listening)
+                text("Microphone off. Checking your answer…").assertExists()
                 text("Deny").performClick()
             }
             waitFor { w.voice.phase == Phase.Speaking && w.consent == null }
@@ -545,7 +552,7 @@ class CallUiTest {
             assertEquals(listOf("transcriptions", "completions", "speech", "transcriptions", "completions", "speech"),
                 requests.map { it.path?.substringAfterLast('/') })
             val prompt = JSONObject(requests[2].body.readUtf8()).str("input")
-            assertTrue(prompt.startsWith("May I calculate"))
+            assertEquals("May I calculate the expression on screen? Say yes or no, or tap to choose.", prompt)
             val continuation = JSONObject(requests[4].body.readUtf8()).getJSONArray("messages").objects()
             val receipt = continuation.last()
             assertEquals(id, receipt.str("tool_call_id"))
@@ -555,6 +562,33 @@ class CallUiTest {
             assertEquals((i + 1) * 2, w.messages.size)
             assertEquals((i + 1) * 6, server.requestCount)
         }
+    }
+
+    @Test fun pushToTalkListensOnlyForTheDecisionThenReturnsToHold() {
+        ui.runOnIdle { w.saveVoice(owner, turns.copy(handsFree = false)) }
+        propose("held")
+        server.enqueue(reply("""{"text":"No, thanks."}"""))
+        server.enqueue(answer("Skipped."))
+        server.enqueue(speech())
+        button("Voice mode").performClick()
+        button("Start call").performClick()
+        waitFor { w.voice.phase == Phase.Ready }
+        assertFalse(audio.listening)
+        askOutLoud(hold = true)
+        ui.runOnIdle { audio.speak(trailing = 32) }
+        waitFor { w.consent == null && w.voice.phase == Phase.Speaking }
+        assertFalse(audio.listening)
+        audio.player.done.complete(Unit)
+        waitFor { w.voice.phase == Phase.Ready && w.recordings.size == 1 }
+        button("Hold to talk").assertIsDisplayed()
+        assertFalse(w.voice.hasMic || audio.listening)
+        assertEquals(2, audio.opens)
+        assertEquals(6, server.requestCount)
+        assertEquals("Denied", w.messages.last().cards.single().stage)
+        assertEquals("Use the calculator", w.messages.first().text)
+        assertEquals(2, w.messages.size)
+        button("End call").performClick()
+        assertNoMicStorage()
     }
 
     @Test fun silenceNeverGrantsApprovalAndTypingCancelsTheRequest() {

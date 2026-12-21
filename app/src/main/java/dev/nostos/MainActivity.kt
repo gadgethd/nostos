@@ -157,6 +157,8 @@ fun ApprovalDialog(w: Workspace) {
     val request = choice.request
     val remote = request.destination
     val web = request.webHost
+    val summary = remember(request) { if (remote == null) request.actionSummary() else null }
+    val calculation = request.card.name == "calculator" && summary != null
     fun finish(yes: Boolean) { choice.decision.complete(yes) }
     AlertDialog(onDismissRequest = { finish(false) },
         title = { Text(when {
@@ -169,7 +171,7 @@ fun ApprovalDialog(w: Workspace) {
         }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(web ?: request.card.name, style = fonts.titleMedium)
+                if (!calculation) Text(web ?: request.card.name, style = fonts.titleMedium)
                 if (web != null && remote != null) {
                     Text(remote, style = fonts.bodyMedium, fontFamily = FontFamily.Monospace)
                     Hint("This site sees your IP address and the full path and query above. Check for private details. Nostos sends no cookies or server keys.",
@@ -177,8 +179,7 @@ fun ApprovalDialog(w: Workspace) {
                     Text("A text excerpt and links stay in this chat. Links are never opened automatically.", style = fonts.bodyMedium)
                 } else {
                     if (remote != null) Hint("This will send the arguments below to $remote. This service may change data.", warning = true)
-                    val summary = remember(request) { request.actionSummary() }
-                    Text(summary ?: request.card.arguments, style = fonts.bodyMedium,
+                    Text(summary ?: request.card.arguments, style = if (calculation) fonts.headlineSmall else fonts.bodyMedium,
                         fontFamily = if (summary == null) FontFamily.Monospace else FontFamily.Default)
                 }
                 Text("The result goes back to ${if (w.voice.active) voiceDestination(w) else w.profile?.name.orEmpty()}.", style = fonts.bodySmall)

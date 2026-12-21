@@ -267,11 +267,15 @@ class VoiceSession(
             try {
                 val speaker = config.tts
                 val listener = config.stt
-                if (speaker == null || listener == null || !settings.hasSpeechModel || state.muted) {
+                if (state.muted) {
+                    emit(state.copy(approval = "Microphone muted. Choose on screen."))
+                    return@launch
+                }
+                if (speaker == null || listener == null || !settings.hasSpeechModel) {
                     emit(state.copy(approval = "Choose on screen. Spoken decisions need speech and transcription."))
                     return@launch
                 }
-                emit(state.copy(approval = "Asking for approval"))
+                emit(state.copy(approval = "After the question, the mic will listen for up to 8 seconds."))
                 val player = device.playback(scope) {}
                 approvalPlayer = player
                 withContext(Dispatchers.IO) {
@@ -290,11 +294,12 @@ class VoiceSession(
                     if (approvalGate.accept(Wave.rms(frame)) == VoiceGate.Edge.End) stopped.complete(Unit)
                 }
                 microphone(true)
-                emit(state.copy(approval = "Say yes or no, or choose on screen"))
+                emit(state.copy(approval = "Microphone on. Say yes or no."))
                 val heard = withTimeoutOrNull(8000) { stopped.await(); true }
                 microphone(false)
                 approvalFrame = null
                 if (heard == true && samples.size >= RATE / 2) {
+                    emit(state.copy(approval = "Microphone off. Checking your answer…"))
                     val input = samples.readByteArray()
                     val text = try {
                         withContext(Dispatchers.IO) { speech.transcribe(listener, settings.sttModel, input, settings.chatAudio) }

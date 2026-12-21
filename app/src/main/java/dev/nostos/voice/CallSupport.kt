@@ -101,7 +101,7 @@ fun spokenDecision(text: String): Boolean? {
 internal fun Approval.prompt(): String {
     // Do not forward arbitrary tool arguments, a private URL or retrieved text to speech.
     val action = when (card.name) {
-        "calculator" -> "calculate the requested result"
+        "calculator" -> return "May I calculate the expression on screen? Say yes or no, or tap to choose."
         DeviceMcp.TIME -> "check the time on this phone"
         DeviceMcp.READ -> "read the web page shown"
         DeviceMcp.WIKI -> "look up the Wikipedia article shown"

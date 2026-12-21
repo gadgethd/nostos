@@ -162,7 +162,7 @@ internal fun CallControls(w: Workspace, close: () -> Unit, setup: () -> Unit) {
                 Rule()
             }
             Toggle("Hands-free", v.handsFree, if (s.active) "End this call to change how you speak."
-                else "When off, start a call and hold Beacon to speak.", !s.active && !w.busy) { w.toggleHands() }
+                else "When off, hold Beacon to speak. For spoken approvals, the mic still listens briefly for yes or no.", !s.active && !w.busy) { w.toggleHands() }
             Rule()
             Toggle("Show captions", v.showTranscript) { w.toggleCaptions() }
             if (messages.isNotEmpty()) {
