@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.os.Build
 import androidx.core.database.sqlite.transaction
 import dev.nostos.core.*
 import org.json.JSONArray
@@ -22,10 +23,19 @@ class History(context: Context, name: String = "nostos.db") : SQLiteOpenHelper(c
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
-        // A rawQuery can configure only a WAL reader, leaving the writer unchanged.
-        db.execPerConnectionSQL("PRAGMA secure_delete=ON", null)
         // A finished turn and its recording index must survive power loss before a checkpoint.
         db.execPerConnectionSQL("PRAGMA synchronous=FULL", null)
+        if (Build.VERSION.SDK_INT >= 33) {
+            db.execPerConnectionSQL("PRAGMA secure_delete=ON", null)
+        } else {
+            // Android 12/12L rejects row-returning PRAGMAs in execPerConnectionSQL.
+            // Pin the WAL writer before querying, otherwise only a reader may be configured.
+            db.transaction {
+                rawQuery("PRAGMA secure_delete=ON", null).use { rows ->
+                    check(rows.moveToFirst() && rows.getInt(0) == 1)
+                }
+            }
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {

@@ -55,6 +55,10 @@ class RecordingRecoveryTest {
                     assertTrue(rows.moveToFirst())
                     assertEquals(2, rows.getInt(0)) // FULL, including commits between WAL checkpoints.
                 }
+                rawQuery("PRAGMA secure_delete", null).use { rows ->
+                    assertTrue(rows.moveToFirst())
+                    assertEquals(1, rows.getInt(0))
+                }
             }
         }
         verifyWriter()
@@ -116,7 +120,6 @@ class RecordingRecoveryTest {
         sql.execSQL("CREATE TABLE capacity_probe (data BLOB)")
         sql.execSQL("""CREATE TRIGGER low_capacity AFTER INSERT ON recordings BEGIN
             INSERT INTO capacity_probe VALUES(zeroblob(262144)); END""")
-        sql.execPerConnectionSQL("PRAGMA max_page_count=1", null)
         sql.transaction {
             // A transaction checks the writer. A standalone PRAGMA may use a WAL reader.
             fun pragma(name: String) = rawQuery("PRAGMA $name", null).use { c ->
@@ -124,6 +127,7 @@ class RecordingRecoveryTest {
                 c.getLong(0)
             }
             assertEquals(1L, pragma("secure_delete"))
+            assertEquals(pragma("page_count"), pragma("max_page_count=1"))
             assertEquals(pragma("page_count"), pragma("max_page_count"))
         }
         assertThrows(SQLiteFullException::class.java) { store(replies[1]) }
