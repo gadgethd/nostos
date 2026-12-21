@@ -327,7 +327,8 @@ class CallUiTest {
         text("Brief spoken replies").performScrollTo().assertIsOn().performClick().assertIsOff()
         text("Save").performClick()
         waitFor { !w.voiceSettings.briefReplies }
-        assertFalse(fixture.db.profiles().single().settings.voice.briefReplies)
+        // Saving updates the screen immediately, then commits on the database dispatcher.
+        waitFor { !fixture.db.profiles().single().settings.voice.briefReplies }
         button("Back").performClick()
         assertEquals(0, server.requestCount)
         enqueueTurn("Full answer")
