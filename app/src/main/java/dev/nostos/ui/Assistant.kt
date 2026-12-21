@@ -10,7 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
@@ -138,8 +139,11 @@ fun AssistantOverlay(w: Workspace, onClose: () -> Unit, expand: (Boolean) -> Uni
                 endY = edge), size = Size(size.width, edge))
         }
     }, contentAlignment = Alignment.BottomCenter) {
-        Box(Modifier.matchParentSize().clickable(interactionSource = remember { MutableInteractionSource() },
-            indication = null, onClickLabel = "Dismiss assistant", onClick = onClose))
+        // A full-screen clickable took initial TalkBack focus with an unnamed
+        // dismiss action. Touches outside still dismiss. Keyboard and TalkBack
+        // users have the labelled close button and Android Back.
+        val dismiss by rememberUpdatedState(onClose)
+        Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.BottomCenter) {
             val short = maxHeight < 450.dp
             val oneRow = typing && maxHeight < 180.dp

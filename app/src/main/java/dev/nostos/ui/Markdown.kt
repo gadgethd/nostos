@@ -70,9 +70,12 @@ fun Markdown(source: String, modifier: Modifier = Modifier) {
     // Short replies already parse on the main thread. Remember them during
     // composition so reopening a chat doesn't first paint unformatted markup.
     val document = if (source.length < 6000) remember(source) { parser.parse(source) }
-    else produceState<Node?>(null, source) {
-        value = withContext(Dispatchers.Default) { parser.parse(source) }
-    }.value
+    else key(source) {
+        // Do not show a previous reply while the new document is parsing.
+        produceState<Node?>(null) {
+            value = withContext(Dispatchers.Default) { parser.parse(source) }
+        }.value
+    }
     SelectionContainer(modifier) {
         if (document == null) Text(source, style = fonts.bodyLarge)
         else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -104,7 +107,11 @@ private fun Blocks(parent: Node, depth: Int = 0) {
             is ListBlock -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val start = (block as? OrderedList)?.markerStartNumber ?: 1
                 block.children().forEachIndexed { i, item ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // A list marker alone made TalkBack users swipe twice per line.
+                    // Keep nested lists, code and their actions independently navigable.
+                    val simple = item.firstChild is org.commonmark.node.Paragraph && item.firstChild == item.lastChild
+                    Row(if (simple) Modifier.semantics(mergeDescendants = true) {} else Modifier,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(if (block is OrderedList) "${i + start}." else "•", color = colors.primary,
                             fontWeight = FontWeight.Medium, style = fonts.bodyLarge)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) { Blocks(item, depth + 1) }

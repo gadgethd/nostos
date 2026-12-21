@@ -99,7 +99,9 @@ fun ChatScreen(w: Workspace) {
                 BubbleAction(Icons.AutoMirrored.Rounded.ShortText, "Conversations", !w.switching) { w.navigate(Page.History) }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     if (c?.temporary == true || !home && c != null) {
-                        Column(Modifier.clip(smallRound).clickable(enabled = !w.busy) {
+                        Column(Modifier.clip(smallRound).clickable(enabled = !w.busy,
+                            role = androidx.compose.ui.semantics.Role.Button,
+                            onClickLabel = if (c.temporary) "Chat options" else "Choose model") {
                             if (c.temporary) actions = true else models = true
                         }.heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally) {
@@ -128,7 +130,8 @@ fun ChatScreen(w: Workspace) {
                         val size = minOf(homeDiameter, maxHeight * .68f, maxWidth * .49f)
                         if (size >= 56.dp) Column(Modifier.clip(smallRound)
                             .clickable(enabled = !w.busy, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                indication = null, onClickLabel = if (p == null) "Connect server" else "Start voice mode",
+                                indication = null, role = androidx.compose.ui.semantics.Role.Button,
+                                onClickLabel = if (p == null) "Connect server" else "Start voice mode",
                                 onClick = ::voice),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Beacon(Modifier.size(size), launch = intro)
