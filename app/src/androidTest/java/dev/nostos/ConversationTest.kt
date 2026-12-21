@@ -193,9 +193,12 @@ class ConversationTest {
                 workspace.send()
             }
             ui.waitUntil(5_000) { workspace.consent != null }
+            val unanswered = requireNotNull(workspace.consent)
             ui.runOnIdle { workspace.closeAssistant(false) }
             ui.waitUntil(5_000) { !workspace.inAssistant && !workspace.busy && workspace.consent == null }
             assertEquals(6,server.requestCount)
+            assertTrue(unanswered.decision.isCancelled)
+            assertFalse(unanswered.decision.complete(true))
             assertEquals(cancelledId,workspace.chat?.id)
         }
     }

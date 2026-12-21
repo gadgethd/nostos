@@ -744,6 +744,39 @@ class CallUiTest {
         assertTrue(w.messages.none { it.cards.any { card -> card.stage == "Completed" } })
     }
 
+    @Test fun leavingWhileASpokenDecisionIsBeingTranscribedIgnoresALateYes() {
+        propose("already-closed")
+        button("Voice mode").performClick()
+        askOutLoud()
+        val choice = requireNotNull(w.consent)
+        val activity = ui.activityRule.scenario
+        // Withhold the transcription until Android has left the activity. A delay
+        // alone could let a fast answer arrive while a slow emulator still has focus.
+        try {
+            ui.runOnIdle { audio.speak(trailing = 32) }
+            waitFor { server.requestCount == 4 }
+            text("Microphone off. Checking your answer…").assertExists()
+            assertFalse(audio.listening)
+            activity.moveToState(Lifecycle.State.CREATED)
+        } finally {
+            server.enqueue(reply("""{"text":"yes"}"""))
+        }
+        activity.moveToState(Lifecycle.State.RESUMED)
+        waitFor { !w.voice.active && !w.sending && w.consent == null }
+        assertFalse(choice.decision.complete(true))
+        assertFalse(audio.listening || w.voice.hasMic)
+        assertEquals(4, server.requestCount)
+        repeat(3) { assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
+        assertEquals("/demo/v1/audio/transcriptions", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+        assertNull(server.takeRequest(250, TimeUnit.MILLISECONDS))
+        val answer = w.messages.last()
+        assertEquals(Status.Interrupted, answer.status)
+        assertEquals("Interrupted", answer.cards.single().stage)
+        assertTrue(answer.cards.single().result.isEmpty())
+        assertTrue(w.recordings.isEmpty())
+        assertNoMicStorage()
+    }
+
     @Test fun temporaryCallToTypingSendsOnlyTheLastChoiceOnceAndLeavesNoTraceInHistory() {
         button("Conversations").performClick()
         button("New chat options").performClick()

@@ -13,6 +13,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextRange
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.nostos.core.*
@@ -452,6 +454,73 @@ class WorkspaceFlowTest {
         ui.activityRule.scenario.recreate()
         draft().assertTextContains(words)
         assertEquals(0, first.requestCount + second.requestCount)
+    }
+
+    private fun requestApproval(): Consent {
+        first.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(
+            """{"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"id":"pending","type":"function",
+              "function":{"name":"calculator","arguments":"{\"operation\":\"multiply\",\"a\":6,\"b\":7}"}}]}}]}"""))
+        // Give an unintended continuation a response so the test can inspect it without hanging.
+        first.enqueue(MockResponse().setHeader("Content-Type", "application/json")
+            .setBody("""{"choices":[{"message":{"content":"Unexpected continuation"},"finish_reason":"stop"}]}"""))
+        ui.runOnIdle {
+            w.draft("Multiply six by seven")
+            w.send()
+        }
+        waitFor { w.consent != null }
+        text("Use calculator?").assertIsDisplayed()
+        assertEquals(1, first.requestCount)
+        assertNotNull(first.takeRequest(5, TimeUnit.SECONDS))
+        return requireNotNull(w.consent)
+    }
+
+    private fun assertApprovalCancelled(choice: Consent) {
+        waitFor { !w.sending && w.consent == null }
+        val next = first.takeRequest(250, TimeUnit.MILLISECONDS)
+        if (next != null) {
+            val last = org.json.JSONObject(next.body.readUtf8()).getJSONArray("messages").objects().last()
+            fail("Unexpected continuation after leaving approval. Role=${last.str("role")}, " +
+                "denial=${last.str("content").contains("User denied")}")
+        }
+        assertTrue(choice.decision.isCancelled)
+        assertFalse(choice.decision.complete(true))
+        assertEquals(1, first.requestCount)
+        assertEquals(Status.Stopped, w.messages.last().status)
+        val card = w.messages.last().cards.single()
+        assertEquals("Interrupted", card.stage)
+        assertTrue(card.result.isEmpty())
+        val id = requireNotNull(w.chat).id
+        waitFor { db.messages(id).lastOrNull()?.status == Status.Stopped }
+        assertEquals(card, db.messages(id).last().cards.single())
+    }
+
+    @Test fun backgroundingAnUnansweredApprovalStopsTheTurnWithoutSendingADenial() {
+        val choice = requestApproval()
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        assertApprovalCancelled(choice)
+        text("Use calculator?").assertDoesNotExist()
+    }
+
+    @Test fun pausingTheAssistantBeforeDismissalCancelsTheApprovalAndRestoresTheDraft() {
+        ui.runOnIdle { w.draft("Continue the walk later") }
+        val launch = Intent(ui.activity, AssistantActivity::class.java)
+            .setAction(Intent.ACTION_ASSIST).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<AssistantActivity>(launch).use { overlay ->
+            waitFor { w.inAssistant }
+            icon("Assistant options").performClick()
+            text("Type a message").performClick()
+            waitFor { w.assistantTyping }
+            val choice = requestApproval()
+            // The pause may precede onStop and closeAssistant by an arbitrary interval.
+            overlay.moveToState(Lifecycle.State.STARTED)
+            assertApprovalCancelled(choice)
+            overlay.moveToState(Lifecycle.State.RESUMED)
+            icon("Close assistant").performClick()
+            waitFor { !w.inAssistant && w.chat?.id == saved.id }
+        }
+        draft().assertTextEquals("Continue the walk later")
+        assertEquals(1, first.requestCount)
     }
 
     @Test fun yoloRequiresConfirmationAndNeverWidensConversationPermissions() {

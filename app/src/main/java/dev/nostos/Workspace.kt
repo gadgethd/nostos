@@ -1069,7 +1069,9 @@ class Workspace(
         endVoice()
         stopPlayback()
         dictation.cancel()
-        consent?.decision?.complete(false)
+        // Only an explicit denial should resume the tool loop with a result.
+        // Android can pause the assistant well before it closes the overlay.
+        consent?.decision?.cancel()
     }
     fun type(focus: Boolean = true) {
         endVoice()

@@ -22,6 +22,8 @@ Home opens with Beacon and a quiet microphone. Tap the composer to write, dictat
 
 When you hear an approval question, the microphone listens for a decision for up to eight seconds, even in push-to-talk mode. Check the proposed action on screen. An unclear answer leaves it waiting for a tap.
 
+Leaving the app or closing the assistant with an unanswered approval stops the turn. To decline the action and let the model continue, tap **Deny**.
+
 New profiles use a slightly longer pause after speech to keep longer questions together. Updates preserve your current timing, which may appear under **Custom**. To try the new 960 ms pause, choose **Voice & dictation → Pause & sensitivity → Balanced**. Use **Test listening** to check it on the phone.
 
 If local history won’t open, Nostos keeps the database in place. You can check the phone’s available storage and try again. Clearing app data or uninstalling would erase local conversations and settings.
