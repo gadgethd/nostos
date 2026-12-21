@@ -7,6 +7,17 @@ import unittest
 from unittest.mock import patch
 
 import publish
+import verify_apk
+
+
+class SigningIdentityTest(unittest.TestCase):
+    def test_only_historical_tags_use_the_original_signer(self):
+        self.assertNotEqual(verify_apk.CERTIFICATE, verify_apk.LEGACY_CERTIFICATE)
+        for patch_number in range(5):
+            tag = f"v0.1.{patch_number}"
+            self.assertEqual(verify_apk.signing_certificate(tag), verify_apk.LEGACY_CERTIFICATE)
+        for tag in ("v0.1.5", "v0.2.0", "v0.10.0", "v1.0.0"):
+            self.assertEqual(verify_apk.signing_certificate(tag), verify_apk.CERTIFICATE)
 
 
 class PublicationTest(unittest.TestCase):

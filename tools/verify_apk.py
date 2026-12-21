@@ -7,7 +7,9 @@ import re
 import subprocess
 import zipfile
 
-CERTIFICATE = "5ee036fa2a07d832f97e230a45486206f27c0d5315c77af1a5ae5f85852138c1"
+LEGACY_CERTIFICATE = "5ee036fa2a07d832f97e230a45486206f27c0d5315c77af1a5ae5f85852138c1"
+CERTIFICATE = "9e6ecb78d12b3e42f8ef3a0a28f9506d6dfb9e84bcd148bc1901aee87341304b"
+LEGACY_TAGS = frozenset(("v0.1.0", "v0.1.1", "v0.1.2", "v0.1.3", "v0.1.4"))
 PERMISSIONS = {
     "android.permission.INTERNET",
     "android.permission.ACCESS_LOCAL_NETWORK",
@@ -26,6 +28,10 @@ def check(condition, reason):
         raise SystemExit(reason)
 
 
+def signing_certificate(tag):
+    return LEGACY_CERTIFICATE if tag in LEGACY_TAGS else CERTIFICATE
+
+
 def verify(tag, directory):
     check(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag), "Invalid release tag")
     apk = directory / f"Nostos-{tag}.apk"
@@ -34,7 +40,7 @@ def verify(tag, directory):
     check((directory / f"{apk.name}.sha256").read_bytes() == checksum, "Asset digest mismatch")
     check((Path("releases") / f"{tag}.sha256").read_bytes() == checksum, "The APK differs from the tested build")
     report = output("apksigner", "verify", "--verbose", "--print-certs", str(apk))
-    check(re.findall(r"Signer #\d+ certificate SHA-256 digest: (\w+)", report) == [CERTIFICATE],
+    check(re.findall(r"Signer #\d+ certificate SHA-256 digest: (\w+)", report) == [signing_certificate(tag)],
           "Signing certificate mismatch")
     check(re.search(r"Verified using v[23] scheme.*: true", report), "Expected APK signing scheme v2 or newer")
     badging = output("aapt", "dump", "badging", str(apk))

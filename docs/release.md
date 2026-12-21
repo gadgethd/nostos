@@ -18,11 +18,13 @@ The [v0.2.0 build](../releases/v0.2.0.md) uses version code 8 and the name `0.2.
 
 ## Signing and verification
 
-The distribution package is `dev.nostos`. Android updates require the existing signing identity and a higher version code. The private PKCS12 file and its passphrase belong outside the checkout. Keep protected backups of both. They are never uploaded to GitHub. The public signing certificate SHA-256 digest is `5ee036fa2a07d832f97e230a45486206f27c0d5315c77af1a5ae5f85852138c1`.
+The distribution package is `dev.nostos`. Android updates require the existing signing identity and a higher version code. The private PKCS12 file and its passphrase belong outside the checkout. Keep protected backups of both. They are never uploaded to GitHub. Starting with v0.2.0, the public signing certificate SHA-256 digest is `9e6ecb78d12b3e42f8ef3a0a28f9506d6dfb9e84bcd148bc1901aee87341304b`.
+
+The signing key for v0.1.0 through v0.1.4 was unavailable when v0.2.0 shipped. Those versions use `5ee036fa2a07d832f97e230a45486206f27c0d5315c77af1a5ae5f85852138c1`. The verifier pins each release to its own signer. Android will reject installation over a version signed by the earlier key. Export chats before uninstalling an earlier version. Uninstalling erases its app data. Keep the v0.2.0 signing key for every future update.
 
 Set `NOSTOS_KEYSTORE` to the absolute path of the existing store, alias `nostos`. Supply `NOSTOS_STORE_PASSWORD` from a local secret manager for the build process. Both the key and store use that password. Avoid shell tracing, log capture of environment variables and inline secrets.
 
-Choose the approved new release version and set `TAG` in the shell to its full tag including the leading `v`. Change the app version name to match it without that prefix, check the code against all published versions and add the mapping to `tools/verify_apk.py`. The last published version, v0.1.4, already uses code 7. Never reuse a published version or tag.
+Choose the approved new release version and set `TAG` in the shell to its full tag including the leading `v`. Change the app version name to match it without that prefix, check the code against all published versions and add the mapping to `tools/verify_apk.py`. Version v0.2.0 uses code 8 after v0.1.4 used code 7. Never reuse a published version or tag.
 
 Build from a clean checkout to avoid incremental compiler differences. Keep the mapping file privately for debugging.
 

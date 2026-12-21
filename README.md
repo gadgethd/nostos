@@ -4,7 +4,7 @@
 
 Built in Kotlin with Jetpack Compose and Material 3. No Nostos account, analytics, Play Services dependency or built-in inference provider. Android 12 or newer.
 
-**[Nostos v0.2.0](releases/v0.2.0.md)** · This branch contains the Beacon redesign. The screenshots show synthetic conversations on test devices. The [published v0.1.4 app](https://github.com/gadgethd/nostos/releases/tag/v0.1.4) has the previous interface.
+**[Nostos v0.2.0](releases/v0.2.0.md)** · The Beacon redesign for Android. Screenshots use synthetic conversations.
 
 | Home | A conversation | Hands-free voice |
 | :---: | :---: | :---: |
@@ -14,10 +14,10 @@ See [the tablet layout](docs/screenshots/tablet.png) and [Settings in dark mode]
 
 ## Get the app
 
-To try this branch, [build it locally](#build) and install `app/build/outputs/apk/debug/app-debug.apk`. The debug app lives alongside the signed app and has separate data. For the current published build, use the signed release.
+**Coming from v0.1.x? Export any chats you want to keep and save your server settings before uninstalling.** Android requires a fresh install because the signing key changed. Uninstalling deletes local chats, recordings, drafts, settings and stored credentials. Markdown exports are readable copies and cannot restore the app. After uninstalling the old version, install v0.2.0 and reconnect your server.
 
-1. Download [Nostos-v0.1.4.apk](https://github.com/gadgethd/nostos/releases/download/v0.1.4/Nostos-v0.1.4.apk) and its [SHA-256 file](https://github.com/gadgethd/nostos/releases/download/v0.1.4/Nostos-v0.1.4.apk.sha256) from the [v0.1.4 release](https://github.com/gadgethd/nostos/releases/tag/v0.1.4). Compare the digest with [the tested build](releases/v0.1.4.sha256). On a computer you can run `sha256sum -c Nostos-v0.1.4.apk.sha256` in the download directory.
-2. Open the APK on Android and allow that installer when prompted. You can also use `adb install -r Nostos-v0.1.4.apk` on a connected test device.
+1. Download [Nostos-v0.2.0.apk](https://github.com/gadgethd/nostos/releases/download/v0.2.0/Nostos-v0.2.0.apk) and its [SHA-256 file](https://github.com/gadgethd/nostos/releases/download/v0.2.0/Nostos-v0.2.0.apk.sha256) from the [v0.2.0 release](https://github.com/gadgethd/nostos/releases/tag/v0.2.0). Compare the digest with [the tested build](releases/v0.2.0.sha256). On a computer you can run `sha256sum -c Nostos-v0.2.0.apk.sha256` in the download directory.
+2. Open the APK on Android and allow that installer when prompted. You can also use `adb install Nostos-v0.2.0.apk` on a connected test device.
 
 ## Connect a server
 
