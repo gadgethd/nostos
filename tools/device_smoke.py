@@ -96,15 +96,41 @@ def hit(label, **kwargs):
     tap(point(label, **kwargs))
 
 
+def check_editor(label, expected, timeout=20):
+    # A tap can land on the field's label before the text input connection is
+    # ready. Inspect the editable parent, never a placeholder or echoed message.
+    until = time.monotonic() + timeout
+    state = "editor not found"
+    while time.monotonic() < until:
+        items = dump()
+        for field, _ in items:
+            if (field.get("package") != PACKAGE or field.get("class") != "android.widget.EditText"
+                    or field.get("enabled") != "true" or field.get("password") != "false"):
+                continue
+            if not any(label in (node.get("text"), node.get("content-desc")) for node in field.iter()):
+                continue
+            if field.get("focused") != "true":
+                state = "editor not focused"
+                continue
+            current = field.get("text", "")
+            if current == expected:
+                return
+            state = f"received {len(current)} of {len(expected)} expected characters"
+        if not items:
+            time.sleep(.25)
+    raise RuntimeError(f"Could not verify {label} input ({state})")
+
+
 def enter(label, value):
     if not re.fullmatch("[a-zA-Z0-9 ./:-]+", value):
         raise ValueError("Only fixed synthetic input is supported")
     hit(label, scroll=True)
+    check_editor(label, "")
     # Android timestamps the whole input batch at once. On a busy emulator it
-    # can discard the tail of longer batches as stale. Verify before transmitting.
+    # can discard the tail as stale. Wait for each edit before typing more.
     for offset in range(0, len(value), 6):
         shell("input", "text", value[offset:offset + 6].replace(" ", "%s"))
-    point(value)
+        check_editor(label, value[:offset + 6])
     # Keep focus. Even a visible IME can move between a window check and BACK.
     # A fresh accessibility dump supplies the usable bounds for the next action.
 
@@ -216,8 +242,10 @@ def main(apk, debug=False, port=PORT):
         enter("Message", "Plan a morning walk")
         hit("Send message")
         point("just after sunrise", contains=True)
-        point("84 in · 26 out", contains=True)
+        point("Input tokens, 84. Output tokens, 26")
         hit("Reply actions")
+        point("Input tokens · 84", contains=True)
+        point("Output tokens · 26", contains=True)
         point("Cached input · 32 tokens", contains=True)
         shell("input", "keyevent", "BACK")
         print("Streamed answer and token counts received.", flush=True)

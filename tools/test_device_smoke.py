@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 
 import device_smoke as runner
@@ -20,7 +21,7 @@ class DeviceSmokeTest(unittest.TestCase):
     def test_input_uses_short_batches_and_checks_the_visible_value_without_back(self):
         value = "Visit the pier at 5"
         with patch.object(runner, "hit") as hit, patch.object(runner, "shell") as shell, \
-                patch.object(runner, "point") as point:
+                patch.object(runner, "check_editor") as check:
             runner.enter("Message", value)
             hit.assert_called_once_with("Message", scroll=True)
             batches = []
@@ -29,7 +30,45 @@ class DeviceSmokeTest(unittest.TestCase):
                 batches.append(call.args[2].replace("%s", " "))
             self.assertTrue(all(len(batch) <= 6 for batch in batches))
             self.assertEqual("".join(batches), value)
-            point.assert_called_once_with(value)
+            self.assertEqual([c.args for c in check.call_args_list],
+                             [("Message", "".join(batches[:i])) for i in range(len(batches) + 1)])
+
+    def test_waits_for_the_labelled_editor_and_exact_value_in_a_fresh_tree(self):
+        def editor(value, focused=True):
+            field = ET.Element("node", {"package": runner.PACKAGE, "class": "android.widget.EditText",
+                                         "focused": str(focused).lower(), "text": value,
+                                         "password": "false", "enabled": "true"})
+            ET.SubElement(field, "node", text="Server address")
+            return field, (12, 23)
+        wrong, centre = editor("abc")
+        wrong.set("package", "another.app")
+        secret, _ = editor("abc")
+        secret.set("password", "true")
+        echoes = [(wrong, centre), (secret, centre), editor("abc", focused=False), editor("a")]
+        with patch.object(runner, "dump", side_effect=[echoes, [editor("abc")]]) as peek:
+            runner.check_editor("Server address", "abc")
+            self.assertEqual(peek.call_count, 2)
+
+    def test_content_description_on_message_field_is_also_supported(self):
+        field = ET.Element("node", {"package": runner.PACKAGE, "class": "android.widget.EditText",
+                                     "focused": "true", "text": "one", "content-desc": "Message",
+                                     "password": "false", "enabled": "true"})
+        with patch.object(runner, "dump", side_effect=[[(field, (1, 2))]]):
+            runner.check_editor("Message", "one")
+
+    def test_wrong_input_stops_before_another_batch_and_keeps_tree_text_out_of_logs(self):
+        def field(text):
+            return [(ET.Element("node", {"package": runner.PACKAGE, "class": "android.widget.EditText",
+                                          "focused": "true", "text": text, "content-desc": "Message",
+                                          "password": "false", "enabled": "true"}), (10, 20))]
+        with patch.object(runner, "hit"), patch.object(runner, "shell") as shell, \
+                patch.object(runner.time, "monotonic", side_effect=[0, 1, 2, 3, 30]), \
+                patch.object(runner, "dump", side_effect=[field(""), field("other input")]):
+            with self.assertRaisesRegex(RuntimeError, "11 of 6") as failure:
+                runner.enter("Message", "Find another path")
+            shell.assert_called_once_with("input", "text", "Find%sa")
+            self.assertNotIn("other input", str(failure.exception))
+            self.assertNotIn("Find", str(failure.exception))
 
     def test_swipes_stay_inside_the_form_even_when_the_keyboard_covers_the_bottom(self):
         items = [({"package": "dev.nostos", "bounds": "[0,0][864,1872]"}, (432, 936)),
