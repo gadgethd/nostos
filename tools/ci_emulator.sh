@@ -65,7 +65,9 @@ python3 -u tools/device_smoke.py --debug --port "$port" app/build/outputs/apk/de
 # The reverse mapping has been removed. No microphone samples leave the AVD.
 python3 -u tools/ci_assistant.py
 adb shell settings put secure show_ime_with_hard_keyboard 1
-./gradlew --no-daemon --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
+# Host tooling is resolved in the build step. Avoid a second trip to Maven
+# Central after the clean install and shortcut checks have already passed.
+./gradlew --offline --no-daemon --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
   :app:connectedDebugAndroidTest
 python3 - <<'PY'
 from pathlib import Path

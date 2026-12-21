@@ -42,7 +42,7 @@ jobs:
       - name: Run JVM tests and build the debug app and Android tests
         run: |
           ./gradlew --no-daemon --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
-            :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+            :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:prepareDeviceTestRuntime
       - name: Lint app and tests
         run: ./gradlew --no-daemon --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:lintDebug
       - name: Assemble release without signing credentials
@@ -93,7 +93,7 @@ jobs:
       - name: Build app and device tests
         run: |
           ./gradlew --no-daemon --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
-            :app:assembleDebug :app:assembleDebugAndroidTest
+            :app:assembleDebug :app:assembleDebugAndroidTest :app:prepareDeviceTestRuntime
       - name: Check clean install, offline use and native user flows
         run: bash tools/ci_emulator.sh
 

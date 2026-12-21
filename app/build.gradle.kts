@@ -93,3 +93,19 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
 }
+
+// Assembling an instrumentation APK doesn't resolve AGP's host runner.
+// Populate the shared Gradle cache before spinning up the CI emulators.
+tasks.register("prepareDeviceTestRuntime") {
+    group = "verification"
+    description = "Resolve the Android device test runner without starting a device."
+    val runtime = objects.fileCollection().from(configurations.matching {
+        it.isCanBeResolved && it.name.startsWith("unified-test-platform-")
+    }.toList())
+    inputs.files(runtime)
+    doLast {
+        val count = runtime.files.size
+        check(count > 0) { "No Android test runtime found. Check the Android Gradle plugin configurations." }
+        logger.lifecycle("Android device test runtime prepared ({} files)", count)
+    }
+}
