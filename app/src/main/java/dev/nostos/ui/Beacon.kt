@@ -52,7 +52,13 @@ fun Mark(size: Dp = 36.dp) {
 private fun motionAllowed(): Boolean {
     val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(PowerManager::class.java) }
-    fun enabled() = ValueAnimator.areAnimatorsEnabled() && manager?.isPowerSaveMode != true
+    fun enabled(): Boolean {
+        // The settings notification can arrive before ValueAnimator updates its
+        // process-local scale. Read the value that actually caused the change.
+        val scale = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE,
+            if (ValueAnimator.areAnimatorsEnabled()) 1f else 0f)
+        return scale > 0f && manager?.isPowerSaveMode != true
+    }
     var moving by remember { mutableStateOf(enabled()) }
     DisposableEffect(context) {
         val changes = object : BroadcastReceiver() {
@@ -64,6 +70,7 @@ private fun motionAllowed(): Boolean {
         ContextCompat.registerReceiver(context, changes, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         context.contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, animations)
+        moving = enabled()
         onDispose {
             context.unregisterReceiver(changes)
             context.contentResolver.unregisterContentObserver(animations)
