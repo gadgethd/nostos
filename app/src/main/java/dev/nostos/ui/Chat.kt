@@ -191,9 +191,14 @@ fun Thread(w: Workspace, compact: Boolean = false) {
             list.requestScrollToItem(if (newPanel) messages.lastIndex else messages.size)
         }
     }
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // A landscape keyboard can leave a strip shorter than a line of text.
+        // Keep the scroll state above this boundary so dismissing it restores the thread.
+        val inset = if (compact) 10.dp else 16.dp
+        val line = with(LocalDensity.current) { fonts.bodyLarge.lineHeight.toDp() }
+        if (maxHeight < inset * 2 + maxOf(48.dp, line)) return@BoxWithConstraints
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(
-            horizontal = if (compact) 12.dp else 19.dp, vertical = if (compact) 10.dp else 16.dp),
+            horizontal = if (compact) 12.dp else 19.dp, vertical = inset),
             verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 19.dp)) {
             items(messages, key = { it.id }) { m ->
                 MessageView(w, m, compact)

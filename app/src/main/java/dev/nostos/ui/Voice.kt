@@ -62,89 +62,118 @@ fun VoiceScreen(w: Workspace) {
     val visibleText = captions && (latest.answer != null || latest.question != null) ||
         latest.long || latest.hasNotes || missing || s.needsMicrophonePermission
     val hint = callHint(w)
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        BoxWithConstraints(Modifier.readingWidth().weight(1f)) {
-            val fontScale = LocalDensity.current.fontScale
-            val tight = maxHeight < 410.dp || maxHeight / fontScale < 305.dp
-            // A large font makes reading space precious only while there's something to read.
-            val header = maxHeight < 245.dp || tight && (panel != null || visibleText) ||
-                panel?.expanded == true || complex
-            val hero = minOf(maxWidth * .84f, maxHeight * .6f, (maxHeight - 146.dp).coerceAtLeast(64.dp), 376.dp)
-            val diameter by animateDpAsState(when {
-                header -> 58.dp
-                panel != null -> minOf(maxWidth * .52f, maxHeight * .29f, 202.dp)
-                visibleText -> minOf(maxWidth * .65f, maxHeight * .4f, 255.dp)
-                else -> hero
-            }, tween(320), label = "Beacon size")
-            val top by animateDpAsState(when {
-                header -> 4.dp
-                panel != null -> 66.dp
-                visibleText -> maxOf(68.dp, maxHeight * .12f)
-                else -> maxOf(68.dp, (maxHeight - hero) / 2)
-            }, tween(320), label = "Beacon position")
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(66.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                BubbleAction(Icons.AutoMirrored.Rounded.ShortText, "History") { w.navigate(Page.History) }
-                Row(Modifier.background(colors.surfaceContainer, CircleShape)) {
-                    Glyph(Icons.Rounded.Tune, "Microphone controls") { controls = true }
-                    Glyph(if (captions) Icons.Rounded.ClosedCaption else Icons.Rounded.ClosedCaptionOff,
-                        if (captions) "Hide captions" else "Show captions", tint = if (captions) colors.primary else colors.onSurface) {
-                        w.toggleCaptions()
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        // On short, wide screens the status and one short hint fit between
+        // the header buttons. Muting must not push the panel below the fold.
+        val fontScale = LocalDensity.current.fontScale
+        val statusWidth = 180.dp * fontScale
+        val beside = maxHeight < 465.dp && maxWidth >= 292.dp + statusWidth && (panel != null || visibleText)
+        val headerHint = if (beside && !missing && s.note.isBlank()) hint else ""
+        val info = listOfNotNull("Temporary".takeIf { w.chat?.temporary == true },
+            hint.takeIf { !missing && it.isNotEmpty() && headerHint.isEmpty() })
+        Column(Modifier.readingWidth().fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                val tight = maxHeight < 410.dp || maxHeight / fontScale < 305.dp
+                // A large font makes reading space precious only while there's something to read.
+                val header = beside || maxHeight < 245.dp || tight && (panel != null || visibleText) ||
+                    panel?.expanded == true || complex
+                val hero = minOf(maxWidth * .84f, maxHeight * .6f, (maxHeight - 146.dp).coerceAtLeast(64.dp), 376.dp)
+                val diameter by animateDpAsState(when {
+                    header -> 58.dp
+                    panel != null -> minOf(maxWidth * .52f, maxHeight * .29f, 202.dp)
+                    visibleText -> minOf(maxWidth * .65f, maxHeight * .4f, 255.dp)
+                    else -> hero
+                }, tween(320), label = "Beacon size")
+                val top by animateDpAsState(when {
+                    header -> 4.dp
+                    panel != null -> 66.dp
+                    visibleText -> maxOf(68.dp, maxHeight * .12f)
+                    else -> maxOf(68.dp, (maxHeight - hero) / 2)
+                }, tween(320), label = "Beacon position")
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(66.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    BubbleAction(Icons.AutoMirrored.Rounded.ShortText, "History") { w.navigate(Page.History) }
+                    Row(Modifier.background(colors.surfaceContainer, CircleShape)) {
+                        Glyph(Icons.Rounded.Tune, "Microphone controls") { controls = true }
+                        Glyph(if (captions) Icons.Rounded.ClosedCaption else Icons.Rounded.ClosedCaptionOff,
+                            if (captions) "Hide captions" else "Show captions", tint = if (captions) colors.primary else colors.onSurface) {
+                            w.toggleCaptions()
+                        }
+                    }
+                }
+                Row(Modifier.align(Alignment.TopCenter).offset(y = top), verticalAlignment = Alignment.CenterVertically) {
+                    // Keep the press target in the same composition when the layout changes.
+                    CallBeacon(w, Modifier.size(diameter), start, setup)
+                    if (beside) Column(Modifier.width(statusWidth).padding(start = 6.dp)) {
+                        CallStatus(w, small = true)
+                        if (headerHint.isNotEmpty()) Text(headerHint, style = fonts.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                }
+                val scroll = rememberScrollState()
+                LaunchedEffect(panel?.card?.id, panel?.expanded, if (panel == null) s.turnId else null) { scroll.scrollTo(0) }
+                val statusHeight = with(LocalDensity.current) {
+                    fonts.titleSmall.lineHeight.toDp() + if (headerHint.isEmpty()) 0.dp else fonts.bodySmall.lineHeight.toDp()
+                }
+                val gap = if (beside) maxOf(diameter, statusHeight) + 4.dp else diameter
+                Column(Modifier.padding(top = top + gap, start = 16.dp, end = 16.dp)
+                    .fillMaxWidth().verticalScroll(scroll).padding(bottom = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (!beside) CallStatus(w, small = header)
+                    if (missing) {
+                        Text(hint, textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
+                        Primary("Voice settings", Icons.Rounded.Tune, click = setup)
+                    } else if (s.needsMicrophonePermission) {
+                        Text(s.note, textAlign = TextAlign.Center, color = colors.onSurfaceVariant, style = fonts.bodyMedium)
+                        PermissionLink(w)
+                    }
+                    // Keep the card reachable during long spoken follow-ups.
+                    if (panel != null && (latest.long || panel.expanded)) ActivePanel(w)
+                    Captions(latest, captions)
+                    if (panel != null && !latest.long && !panel.expanded) ActivePanel(w)
+                    if (!s.active && !missing && !s.needsMicrophonePermission) {
+                        Caption(if (w.voiceSettings.handsFree) "Hands-free · Microphone off" else "Push to talk · Microphone off")
                     }
                 }
             }
-            CallBeacon(w, Modifier.align(Alignment.TopCenter).offset(y = top).size(diameter), start, setup)
-            val scroll = rememberScrollState()
-            LaunchedEffect(panel?.card?.id, panel?.expanded, if (panel == null) s.turnId else null) { scroll.scrollTo(0) }
-            Column(Modifier.padding(top = top + diameter, start = 16.dp, end = 16.dp)
-                .fillMaxWidth().verticalScroll(scroll).padding(bottom = 22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                CallStatus(w, small = header)
-                if (missing) {
-                    Text(hint, textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
-                    Primary("Voice settings", Icons.Rounded.Tune, click = setup)
-                } else if (s.needsMicrophonePermission) {
-                    Text(s.note, textAlign = TextAlign.Center, color = colors.onSurfaceVariant, style = fonts.bodyMedium)
-                    PermissionLink(w)
-                }
-                // Keep the card reachable during long spoken follow-ups.
-                if (panel != null && (latest.long || panel.expanded)) ActivePanel(w)
-                Captions(latest, captions)
-                if (panel != null && !latest.long && !panel.expanded) ActivePanel(w)
-                if (!s.active && !missing && !s.needsMicrophonePermission) {
-                    Caption(if (w.voiceSettings.handsFree) "Hands-free · Microphone off" else "Push to talk · Microphone off")
-                }
-            }
-        }
-        Column(Modifier.readingWidth().padding(horizontal = 15.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            val info = listOfNotNull("Temporary".takeIf { w.chat?.temporary == true }, hint.takeIf { !missing && it.isNotEmpty() })
-            if (info.isNotEmpty()) Text(info.joinToString(" · "), style = fonts.bodySmall, color = colors.onSurfaceVariant,
-                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.weight(1f).background(colors.surfaceContainer, CircleShape),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    PlusMenu(w, start, mic = { controls = true })
-                    BoxWithConstraints(Modifier.weight(1f).clickable(role = SemanticRole.Button) { w.type() }
-                        .heightIn(min = 52.dp).padding(start = 4.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-                        contentAlignment = Alignment.CenterStart) {
-                        if (maxWidth / LocalDensity.current.fontScale < 93.dp) {
-                            Icon(Icons.Rounded.Keyboard, "Type a message", Modifier.align(Alignment.Center),
-                                tint = colors.onSurfaceVariant)
-                        } else Text("Type a message", color = colors.onSurfaceVariant)
-                    }
-                }
-                if (s.active) BubbleAction(if (s.muted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                    if (s.muted) "Unmute" else "Mute", selected = s.muted, action = w::mute)
-                else BubbleAction(Icons.Rounded.Call, if (missing) "Configure voice" else "Start call",
-                    enabled = !w.busy, action = if (missing) setup else start)
-                Box(Modifier.background(colors.onSurface, CircleShape)) {
-                    Glyph(Icons.Rounded.Close, if (s.active) "End call" else "Back to chat", tint = colors.surface) { w.type(false) }
-                }
-            }
+            VoiceFooter(w, info, start, setup) { controls = true }
         }
     }
     if (controls) CallControls(w, { controls = false }, setup)
     CallFailureSheet(w, start, w::checkFailure)
+}
+
+@Composable
+private fun VoiceFooter(
+    w: Workspace, info: List<String>, start: () -> Unit, setup: () -> Unit, controls: () -> Unit
+) {
+    val s = w.voice
+    val missing = !w.voiceReady()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        if (info.isNotEmpty()) Text(info.joinToString(" · "), style = fonts.bodySmall, color = colors.onSurfaceVariant,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.weight(1f).background(colors.surfaceContainer, CircleShape),
+                verticalAlignment = Alignment.CenterVertically) {
+                PlusMenu(w, start, mic = controls)
+                BoxWithConstraints(Modifier.weight(1f).clickable(role = SemanticRole.Button) { w.type() }
+                    .heightIn(min = 52.dp).padding(start = 4.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                    contentAlignment = Alignment.CenterStart) {
+                    if (maxWidth / LocalDensity.current.fontScale < 93.dp) {
+                        Icon(Icons.Rounded.Keyboard, "Type a message", Modifier.align(Alignment.Center),
+                            tint = colors.onSurfaceVariant)
+                    } else Text("Type a message", color = colors.onSurfaceVariant)
+                }
+            }
+            if (s.active) BubbleAction(if (s.muted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                if (s.muted) "Unmute" else "Mute", selected = s.muted, action = w::mute)
+            else BubbleAction(Icons.Rounded.Call, if (missing) "Configure voice" else "Start call",
+                enabled = !w.busy, action = if (missing) setup else start)
+            Box(Modifier.background(colors.onSurface, CircleShape)) {
+                Glyph(Icons.Rounded.Close, if (s.active) "End call" else "Back to chat", tint = colors.surface) { w.type(false) }
+            }
+        }
+    }
 }

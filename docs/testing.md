@@ -31,6 +31,7 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 | [Speaker echo](../app/src/test/java/dev/nostos/SpeakerReferenceTest.kt) | Delayed and attenuated output, six rates in mono and stereo, mixed speech, playback head position and stale buffers |
 | [Beacon during playback](../app/src/test/java/dev/nostos/PlaybackEnergyTest.kt) | Signal level across network packet sizes, pauses between segments and resumption at the playback head |
 | [Beacon rendering](../app/src/androidTest/java/dev/nostos/BeaconTest.kt) | Android pixel checks for the amber core and strands at two sizes, stable output at different audio levels with motion off, and visible changes between listening and thinking |
+| [Short windows](../app/src/androidTest/java/dev/nostos/CompactLayoutTest.kt) | Landscape panels at 160% text, unclipped choices, scrolling to the last option and hiding message fragments while the keyboard leaves less than a full line |
 | [Shorter speech requests](../app/src/test/java/dev/nostos/SpeechPartsTest.kt) | Explicit permission, changes of server or voice, ordered audio, cancellation, format changes, server errors and request limits. [Voice controls](../app/src/androidTest/java/dev/nostos/CallUiTest.kt) also covers opting in from Settings, saving a single recording, one-time playback after a failure, stopping between parts and a refused section. |
 | [Voice buffers](../app/src/test/java/dev/nostos/VoiceBufferTest.kt) | Oversized speech, truncated headers, stalled WebSocket cancellation, binary handshake rejection and bounded queues |
 | [First run](../app/src/androidTest/java/dev/nostos/FirstRunTest.kt) | Names-only discovery, offline manual entry, chat without voice, skipping the assistant offer, testing and restoring a custom path and key |
@@ -92,6 +93,7 @@ With the fixture still running, use `adb reverse --no-rebind tcp:8765 tcp:8765` 
 - Send `malformed`, `empty`, `auth` and `context-limit` individually. Inspect the error and retained history. Interrupt a stream by stopping the fixture. Restart it and send a fresh turn. There should be no automatic replay.
 - Test the system assistant picker, launch gesture, **+** menu and dismiss button. Try typing with a large font and the keyboard visible. An existing draft should survive a separate assistant invocation.
 - Check a wide layout, dark theme, a larger font scale and the order of accessible labels. Verify the destination is still visible before sending.
+- Rotate a call with an interactive panel to landscape at 160% text. Mute, scroll to the last option, select it and switch to typing. Check the input, selection and send controls with the keyboard open, then dismiss it to read the conversation again.
 
 ### Service discovery and upgrades
 
