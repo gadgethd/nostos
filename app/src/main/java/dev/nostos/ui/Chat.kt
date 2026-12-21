@@ -214,7 +214,7 @@ fun Thread(w: Workspace, compact: Boolean = false) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun MessageView(w: Workspace, m: Message, compact: Boolean) {
     var menu by remember { mutableStateOf(false) }
@@ -275,22 +275,31 @@ fun MessageView(w: Workspace, m: Message, compact: Boolean) {
                 }
             }
             if (m.status != Status.Writing && !compact) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    if (m.text.isNotBlank()) Glyph(Icons.Rounded.ContentCopy, "Copy reply", tint = colors.onSurfaceVariant) { copyText(context, m.text) }
-                    if (m.text.isNotBlank() || recording != null) Glyph(
-                        if (playing) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
-                        when {
-                            playing -> "Stop playback"
-                            recording != null -> "Replay original audio"
-                            m.voice -> "Regenerate speech"
-                            else -> "Read aloud"
-                        }, !w.busy || playing, if (playing) colors.primary else colors.onSurfaceVariant) { w.play(m) }
-                    Glyph(Icons.Rounded.Refresh, "Regenerate", editable, colors.onSurfaceVariant) { retry = true }
-                    Glyph(Icons.Rounded.MoreHoriz, "Reply actions", tint = colors.onSurfaceVariant) { menu = true }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    itemVerticalAlignment = Alignment.CenterVertically) {
+                    Row {
+                        if (m.text.isNotBlank()) Glyph(Icons.Rounded.ContentCopy, "Copy reply", tint = colors.onSurfaceVariant) { copyText(context, m.text) }
+                        if (m.text.isNotBlank() || recording != null) Glyph(
+                            if (playing) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                            when {
+                                playing -> "Stop playback"
+                                recording != null -> "Replay original audio"
+                                m.voice -> "Regenerate speech"
+                                else -> "Read aloud"
+                            }, !w.busy || playing, if (playing) colors.primary else colors.onSurfaceVariant) { w.play(m) }
+                        Glyph(Icons.Rounded.Refresh, "Regenerate", editable, colors.onSurfaceVariant) { retry = true }
+                        Glyph(Icons.Rounded.MoreHoriz, "Reply actions", tint = colors.onSurfaceVariant) { menu = true }
+                    }
+                    // Keep each count with its label. Wrap the whole summary below the
+                    // actions if a large font or a long number leaves too little room.
                     val usage = m.usage
-                    val info = listOfNotNull(usage.input?.let { "$it in" }, usage.output?.let { "$it out" })
-                    if (info.isNotEmpty()) Text(info.joinToString(" · "), modifier = Modifier.weight(1f), style = fonts.bodySmall,
-                        textAlign = TextAlign.End, color = colors.onSurfaceVariant)
+                    val info = listOfNotNull(usage.input?.let { "$it\u00a0in" }, usage.output?.let { "$it\u00a0out" })
+                    if (info.isNotEmpty()) {
+                        val description = listOfNotNull(usage.input?.let { "Input tokens, $it" },
+                            usage.output?.let { "Output tokens, $it" }).joinToString(". ")
+                        Text(info.joinToString(" · "), style = fonts.bodySmall, color = colors.onSurfaceVariant,
+                            modifier = Modifier.clearAndSetSemantics { contentDescription = description })
+                    }
                 }
             }
             if ((!compact || w.assistantTyping) && w.chat?.panel?.card?.let { it in m.cards } == true) ActivePanel(w, inline = true)

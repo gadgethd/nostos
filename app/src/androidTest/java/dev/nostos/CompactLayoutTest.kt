@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import dev.nostos.core.*
+import dev.nostos.ui.MessageView
 import dev.nostos.ui.NostosTheme
 import dev.nostos.ui.Thread as ConversationThread
 import dev.nostos.ui.VoiceScreen
@@ -66,10 +67,10 @@ class CompactLayoutTest {
         ui.runOnIdle { assertEquals("Hill", w.chat?.panel?.selected) }
     }
 
-    @Test fun aShortWindowShowsTheFirstListOptionAndScrollsToTheLast() {
+    private fun shortPanel(options: String) {
         ui.runOnIdle {
-            val options = card.arguments.replace("Hill", "Hilltop and lighthouse path")
             w.panel { PanelState(card.copy(arguments = options)) }
+            assertEquals(3, w.chat?.panel?.data?.choices?.size)
         }
         ui.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(592.dp, 296.dp)) then
@@ -77,8 +78,28 @@ class CompactLayoutTest {
                 NostosTheme(w.prefs) { VoiceScreen(w) }
             }
         }
+    }
+
+    @Test fun aLongerNameCanUseTheSpaceNextToShorterChoices() {
+        val label = "Hilltop and lighthouse"
+        shortPanel(card.arguments.replace("Hill", label))
+        val cells = listOf("Pier", label, "Village").map { name ->
+            requireFullChoice(name)
+            ui.onNode(hasText(name) and isSelectable()).fetchSemanticsNode().boundsInRoot
+        }
+        assertEquals(cells[0].top, cells[1].top, 1f)
+        assertEquals(cells[0].top, cells[2].top, 1f)
+        assertTrue(cells[1].width > cells[0].width)
+        assertTrue(cells[0].right <= cells[1].left && cells[1].right <= cells[2].left)
+        ui.onNode(hasText(label) and isSelectable()).performClick()
+        ui.runOnIdle { assertEquals(label, w.chat?.panel?.selected) }
+    }
+
+    @Test fun aShortWindowShowsTheFirstListOptionAndScrollsToTheLast() {
+        shortPanel(card.arguments.replace("Hill", "Hilltop and lighthouse path with views over the harbour"))
         requireFullChoice("Pier")
         val village = ui.onNode(hasText("Village") and isSelectable())
+        village.assertIsNotDisplayed()
         village.performScrollTo()
         requireFullChoice("Village")
         village.performClick()
@@ -104,5 +125,22 @@ class CompactLayoutTest {
         ui.onNodeWithText("A coastal walk").assertDoesNotExist()
         ui.runOnIdle { height.value = 240.dp }
         ui.onNodeWithText("A coastal walk").assertIsDisplayed()
+    }
+
+    @Test fun tokenCountsMoveTogetherAndHaveOneDescriptiveReadingStop() {
+        val answer = Message(role = Role.Assistant, text = "A short walk.", usage = Usage(1084, 351))
+        ui.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(282.dp, 400.dp)) then
+                DeviceConfigurationOverride.FontScale(1.6f)) {
+                NostosTheme(w.prefs) { MessageView(w, answer, compact = false) }
+            }
+        }
+        val actions = ui.onNodeWithContentDescription("Reply actions").assertIsDisplayed().fetchSemanticsNode()
+        val counts = ui.onNodeWithContentDescription("Input tokens, 1084. Output tokens, 351")
+            .assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(counts.boundsInRoot.top >= actions.boundsInRoot.bottom - 1f)
+        assertTrue(counts.boundsInRoot.height < actions.boundsInRoot.height)
+        ui.onNodeWithContentDescription("Read aloud").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Regenerate").assertIsDisplayed()
     }
 }

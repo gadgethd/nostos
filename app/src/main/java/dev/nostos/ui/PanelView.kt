@@ -160,16 +160,23 @@ private fun PanelChoices(options: List<Option>, selected: Option?, choose: (Stri
     val style = fonts.titleSmall
     BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()
         .background(colors.surfaceContainerLow, smallRound).padding(4.dp)) {
-        val width = constraints.maxWidth / options.size - with(LocalDensity.current) { 18.dp.roundToPx() }
-        val segments = options.size in 2..4 && options.all { option ->
-            '\n' !in option.label && measurer.measure(option.label, style, maxLines = 1).size.width <= width
-        }
+        val singleLine = options.size in 2..4 && options.none { '\n' in it.label || '\r' in it.label }
+        val widths = if (singleLine) with(LocalDensity.current) {
+            val minimum = 48.dp.roundToPx() + 1
+            val inset = 18.dp.roundToPx()
+            options.map { maxOf(minimum, measurer.measure(it.label, style, maxLines = 1).size.width + inset) }
+        } else emptyList()
+        val space = constraints.maxWidth - widths.sum()
+        // Keep equal segments when possible. Otherwise give each label its
+        // measured width before distributing the spare room evenly.
+        val equal = widths.isNotEmpty() && widths.max() <= constraints.maxWidth / options.size
         fun Modifier.select(option: Option) = selectable(
             selected = selected == option, role = Role.RadioButton, onClick = { choose(option.label) })
-        if (segments) Row(Modifier.fillMaxWidth()) {
-            options.forEach { option ->
+        if (widths.isNotEmpty() && space >= 0) Row(Modifier.fillMaxWidth()) {
+            options.forEachIndexed { index, option ->
                 val active = option == selected
-                Box(Modifier.weight(1f).clip(smallRound)
+                val weight = if (equal) 1f else widths[index] + space.toFloat() / options.size
+                Box(Modifier.weight(weight).clip(smallRound)
                     .background(if (active) colors.primary else colors.surfaceContainerLow)
                     .select(option).heightIn(min = 48.dp).padding(8.dp), contentAlignment = Alignment.Center) {
                     Text(option.label, style = style, textAlign = TextAlign.Center,
