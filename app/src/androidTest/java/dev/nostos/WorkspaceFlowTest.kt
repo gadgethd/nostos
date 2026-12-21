@@ -126,6 +126,65 @@ class WorkspaceFlowTest {
         assertEquals(0, first.requestCount + second.requestCount)
     }
 
+    @Test fun yoloRequiresConfirmationAndNeverWidensConversationPermissions() {
+        fun tools() {
+            icon("Add").performClick()
+            text("Tools & MCP").performClick()
+            waitFor { w.page == Page.Tools }
+        }
+        fun reply(words: String) = MockResponse().setHeader("Content-Type", "application/json")
+            .setBody("""{"choices":[{"message":{"content":"$words"},"finish_reason":"stop"}]}""")
+        fun submit(words: String) {
+            draft().performTextInput(words)
+            icon("Send message").performClick()
+        }
+        fun advertised(): List<String> {
+            val body = org.json.JSONObject(first.takeRequest(5, TimeUnit.SECONDS)!!.body.readUtf8())
+            return body.optJSONArray("tools").objects().map { it.getJSONObject("function").getString("name") }
+        }
+
+        tools()
+        text("YOLO mode").assertIsOff().performClick()
+        text("Enable YOLO for Studio?").assertExists()
+        text("Cancel").performClick()
+        text("YOLO mode").assertIsOff().performClick()
+        text("Enable YOLO").performClick()
+        waitFor { w.policy.yolo }
+        text("YOLO mode").assertIsOn()
+        assertEquals(0, first.requestCount)
+        icon("Back").performClick()
+        first.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(
+            """{"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"id":"product","type":"function",
+              "function":{"name":"calculator","arguments":"{\"operation\":\"multiply\",\"a\":6,\"b\":7}"}}]}}]}"""))
+        first.enqueue(reply("The product is 42."))
+        submit("Multiply 6 and 7")
+        waitFor { w.consent != null || w.messages.lastOrNull()?.text == "The product is 42." }
+        assertNull(w.consent)
+        waitFor { !w.sending }
+        assertTrue("calculator" in advertised())
+        val output = org.json.JSONObject(first.takeRequest().body.readUtf8()).getJSONArray("messages").objects().last()
+        assertEquals("tool", output.getString("role"))
+        assertEquals("product", output.getString("tool_call_id"))
+        assertTrue("42" in output.getString("content"))
+
+        tools()
+        tap("Tools in this chat")
+        ui.onAllNodesWithText("Calculator").onLast().performScrollTo().assertIsOn().performClick()
+        tap("Apply to this chat")
+        waitFor { w.chat?.controls?.calculator == Permission.Off }
+        assertTrue(w.policy.calculator && w.policy.yolo)
+        icon("Back").performClick()
+        first.enqueue(reply("Just text."))
+        submit("A follow-up")
+        waitFor { !w.sending && w.messages.lastOrNull()?.text == "Just text." }
+        val toolsLeft = advertised()
+        assertTrue("show_panel" in toolsLeft)
+        assertFalse("calculator" in toolsLeft)
+        assertEquals(3, first.requestCount)
+        assertEquals(0, second.requestCount)
+        assertFalse(db.profiles().single { it.id == two.id }.settings.tools.calculator)
+    }
+
     @Test fun renamePinSearchArchiveRestoreAndDeleteAreLocal() {
         icon("Conversations").performClick()
         icon("Actions for Trail map").performClick()
