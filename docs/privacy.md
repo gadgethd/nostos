@@ -32,7 +32,7 @@
 | Replay or regenerate speech | Saved speech plays locally. Generating speech from text sends that text to the configured speech service and can sound different from the original. |
 | Copy, attach or export | Android’s clipboard or a document provider receives the chosen data. A provider may be cloud-backed. Select a local destination for offline export. |
 
-**Manual lookups** in the + menu contact the chosen provider directly. Reading a source sends its address to that site. The model receives none of these manual results unless you share them. Nostos never forwards the inference credential to search providers or MCP servers.
+**Manual lookups** in the + menu contact the chosen provider directly. A direct address under **Page** is checked locally. Reading a source sends its address to that site, with no request to a search index. The model receives none of these manual results unless you share them. Nostos never forwards the inference credential to search providers or MCP servers.
 
 **Location and calendar receipts** omit raw readings after the immediate response request. The inference service receives the approved data. Its reply can include details and may be saved or spoken. A Realtime session can retain context until it ends. Previous replies, recordings and exported chats can still contain those details. Avoid enabling YOLO with sensitive tools. Disabling an Android permission does not retract information already shared.
 

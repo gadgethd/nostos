@@ -29,14 +29,19 @@ internal object AssistantPrompt {
                         "For a vague search include two distinct keyword phrases in the keywords array, all for the same goal. " else "") +
                     "Use kind=news for headlines and period for time-sensitive requests. Check actual dates, not just the retrieval time. " +
                     "Never put secrets, private context, exact coordinates or personal identifiers in a search.")
-                if ("read_web_page" in names) add("For detail, comparisons, verification, or a specific website, " +
-                    "use read_web_page on the strongest relevant primary source with short focus keywords. " +
-                    "Follow a relevant returned link or search within that site if needed. Cross-check important claims. " +
-                    "Use previous results before making new requests. Stop when supported. If blocked, state what you could verify. " +
-                    "For multiple questions, look for evidence for each and state when the page excerpt is incomplete. " +
-                    "Budget six research steps. Prefer HTML pages. Stop early when enough evidence is available, " +
-                    "especially after a page is blocked. Skip redundant queries. " +
-                    if ("search_pages" in names) "Use search_pages with new keywords to find other passages from pages already read." else "")
+            }
+            if ("read_web_page" in names) {
+                add("For a specific page use read_web_page with the supplied public URL and short focus keywords. " +
+                    "For detail or comparisons, open the strongest relevant primary sources. Follow relevant returned links. " +
+                    "A link label is a lead, never evidence of the linked page's contents. Use previous results before new requests. " +
+                    "Check each part of a question and acknowledge missing evidence. Prefer HTML. Cross-check important claims. " +
+                    "Budget six research steps. Stop early when supported, blocked or denied.")
+            }
+            if ("search_pages" in names) {
+                add("For follow-ups, use search_pages with new keywords to find other passages from pages already read. " +
+                    "For offline requests only use saved pages. If no passage answers the question, say so.")
+            }
+            if (has(Ability.Web) || names.any { it in setOf("read_web_page", "lookup_wikipedia", "search_pages") }) {
                 add("Only report facts supported by returned evidence. Distinguish search snippets from opened pages. " +
                     if (voice) "Give the answer first and mention the best source briefly without reading URLs aloud."
                     else "Cite sources inline using each result's exact cite marker, e.g. [S1]. The app turns markers into links. " +

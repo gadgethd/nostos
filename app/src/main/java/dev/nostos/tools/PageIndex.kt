@@ -66,14 +66,15 @@ internal class PageIndex(private val history: List<Message>) {
 
     // The active turn or call can search farther into a document than the returned
     // excerpt. Only small excerpts survive closing the session, never page HTML.
-    private data class Body(val requested: String, val focus: String, val text: String)
+    private data class Link(val label: String, val target: HttpUrl, val navigation: Boolean)
+    private data class Body(val requested: String, val focus: String, val text: String, val links: List<Link>)
     private val bodies = linkedMapOf<String, Body>()
 
     fun read(url: HttpUrl, response: PageBody, focus: String): PageExcerpt {
         val key = (response.resolved ?: url).toString()
-        val page = extract(url, response, focus) { text ->
+        val page = parse(url, response, focus) { text, links ->
             bodies.remove(key)
-            bodies[key] = Body(url.toString(), focus.trim(), text.prefix(240_000))
+            bodies[key] = Body(url.toString(), focus.trim(), text.prefix(240_000), links)
             if (bodies.size > 4) bodies.remove(bodies.keys.first())
         }
         remember(page)
@@ -96,8 +97,12 @@ internal class PageIndex(private val history: List<Message>) {
         val terms = keywords(focus)
         requireSafe(terms.isNotEmpty(), "Enter search words.")
         val selected = passages(body.value.text, terms, 600, 7)
-        requireSafe(score(selected, terms) > 0, "No matching passage in this copy. Try another source.")
-        return bounded(page.copy(text = selected, partial = true)).also(::remember)
+        val links = rankLinks(body.value.links, terms)
+        val inText = score(selected, terms) > 0
+        requireSafe(inText || body.value.links.any { it.relevance(terms) > 0 },
+            "No matching passage in this copy. Try another source.")
+        // A navigation label is a lead. Never present it as a passage from the target page.
+        return bounded(page.copy(text = if (inText) selected else page.text, links = links, partial = true)).also(::remember)
     }
 
     fun remember(page: PageExcerpt) {
@@ -207,36 +212,58 @@ internal class PageIndex(private val history: List<Message>) {
         }
 
         /** Parse a response string only. No browser, script engine, subresource requests or link traversal. */
-        fun extract(requested: HttpUrl, body: PageBody, focus: String, rememberText: ((String) -> Unit)? = null): PageExcerpt {
+        fun extract(requested: HttpUrl, body: PageBody, focus: String): PageExcerpt =
+            parse(requested, body, focus, null)
+
+        // A site may put the only link to hours, accessibility or tickets in its navigation.
+        // Keep relevant same-host links without putting the menu in the returned article text.
+        private fun links(anchors: org.jsoup.select.Elements, url: HttpUrl, navigation: Boolean): List<Link> =
+            anchors.asSequence().take(if (navigation) 120 else 240).mapNotNull { anchor ->
+                val raw = anchor.attr("href").trim()
+                if (raw.isEmpty() || raw.startsWith('#') || raw.length > 384 || '\\' in raw ||
+                    raw.any(Char::isISOControl)) return@mapNotNull null
+                val label = clean(anchor.text()).ifEmpty { clean(anchor.attr("aria-label")) }
+                    .ifEmpty { clean(anchor.selectFirst("img[alt]")?.attr("alt").orEmpty()) }
+                    .prefix(90).takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val target = url.resolve(raw)?.toString()?.takeIf { it.length <= 300 } ?: return@mapNotNull null
+                val link = runCatching { PublicWeb.address(target) }.getOrNull() ?: return@mapNotNull null
+                if (link == url || navigation && link.host != url.host) null else Link(label, link, navigation)
+            }.toList()
+
+        private fun Link.relevance(terms: List<String>) =
+            score(label, terms) * 2 + score(target.pathSegments.joinToString(" "), terms)
+
+        private fun rankLinks(links: List<Link>, terms: List<String>): List<Pair<String, String>> =
+            links.map { it to it.relevance(terms) }.filter { (link, score) -> !link.navigation || score > 0 }
+                .sortedByDescending { it.second }.distinctBy { it.first.target }.take(5)
+                .map { (link, _) -> link.label to link.target.toString() }
+
+        private fun parse(requested: HttpUrl, body: PageBody, focus: String,
+                          remember: ((String, List<Link>) -> Unit)?): PageExcerpt {
             val url = body.resolved ?: requested
             val terms = keywords(focus)
             var title = url.host
-            var links = emptyList<Pair<String, String>>()
+            var candidates = emptyList<Link>()
             val source = if (!body.html) body.text else {
                 val doc = Jsoup.parse(body.text)
-                doc.select("script,style,template,noscript,iframe,object,embed,svg,canvas,form,nav,footer,base," +
+                doc.select("script,style,template,noscript,iframe,object,embed,svg,canvas,form,base," +
                     "[hidden],[aria-hidden=true],input,textarea,button,select").remove()
                 doc.select("[style]").filter { element ->
                     val style = element.attr("style").lowercase(Locale.ROOT).replace(whitespace, "")
                     "display:none" in style || "visibility:hidden" in style
                 }.forEach { it.remove() }
                 title = clean(doc.title()).prefix(160).ifBlank { url.host }
-                val content = doc.selectFirst("main,article,[role=main]") ?: doc.body()
-                links = content.select("a[href]").asSequence().take(240).mapNotNull { anchor ->
-                    val raw = anchor.attr("href")
-                    if (raw.isBlank() || raw.startsWith('#') || raw.length > 384) return@mapNotNull null
-                    val label = clean(anchor.text()).prefix(90).takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    val target = url.resolve(raw)?.toString()?.takeIf { it.length <= 300 } ?: return@mapNotNull null
-                    val link = runCatching { PublicWeb.address(target) }.getOrNull() ?: return@mapNotNull null
-                    if (link == url) null else label to link.toString()
-                }.distinctBy { it.second }.sortedByDescending { score(it.first, terms) }.take(5).toList()
+                val menu = links(doc.select("nav a[href],header a[href],footer a[href],[role=navigation] a[href]"), url, true)
+                doc.select("nav,footer,body > header,[role=navigation]").remove()
+                val content = doc.selectFirst("main,[role=main]") ?: doc.select("article").singleOrNull() ?: doc.body()
+                candidates = links(content.select("a[href]"), url, false) + menu
                 content.text()
             }
             val text = clean(source)
             requireSafe(text.isNotBlank(), "No readable text found. This page may require a browser.")
             val selected = passages(text, terms, 600, 7)
-            val page = bounded(PageExcerpt(url.toString(), title, selected, links, text.length > 4800))
-            rememberText?.invoke(text)
+            val page = bounded(PageExcerpt(url.toString(), title, selected, rankLinks(candidates, terms), text.length > 4800))
+            remember?.invoke(text, candidates)
             return page
         }
 

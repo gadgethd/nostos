@@ -154,6 +154,28 @@ class AssistantToolsUiTest {
         assertTrue(w.messages.isEmpty())
     }
 
+    @Test fun pastedAddressesAreReviewedLocallyAndNeverBecomeSearchQueries() = session { w, _, server ->
+        icon("Add").performClick()
+        text("Web search").performClick()
+        fill("Search terms", "https://example.org/bath?token=private")
+        await("Review address")
+        ui.activateAfterEdit("Review address")
+        ui.onNodeWithText("Use a public HTTPS page", substring = true).assertExists()
+        text("Read on phone").assertDoesNotExist()
+        ui.onNode(hasText("Page address") and hasSetTextAction()).performTextReplacement("example.org/bath")
+        ui.activateAfterEdit("Review address")
+        await("Read on phone")
+        text("https://example.org/bath").assertExists()
+        assertTrue(lookups.isEmpty())
+        tap("Read on phone")
+        await("Park details")
+        tap("Back to address")
+        await("Page address")
+        assertEquals(listOf("https://example.org/bath"), lookups)
+        assertEquals(0, server.requestCount)
+        assertTrue(w.messages.isEmpty())
+    }
+
     @Test fun actualSourcesStaySeparateFromGeneratedLinksAndReaderNeedsAnExplicitTap() = session { w, _, server ->
         server.enqueue(call("web_search", obj("query" to "Bath parks")))
         server.enqueue(respond("See [the guide](https://example.org/bath?q=parks) or https://invented.example.org/."))
@@ -166,6 +188,7 @@ class AssistantToolsUiTest {
         icon("Review sources").performClick()
         tap("City guide")
         await("Read on phone")
+        text("Back to sources").assertExists()
         assertEquals(1, lookups.size)
         tap("Read on phone")
         await("Park details")
@@ -192,10 +215,37 @@ class AssistantToolsUiTest {
         waitFor { ui.onAllNodes(hasText("Try the city parks example.org.", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         answer.performScrollTo().performFirstLinkClick()
         await("Read on phone")
+        text("Back to chat").assertExists()
         text("https://example.org/bath?q=parks").assertExists()
         assertEquals(listOf("api.firecrawl.dev"), lookups)
         assertTrue(w.messages.last().text.contains("https://example.org/bath?q=parks"))
         assertEquals(2, server.requestCount)
+    }
+
+    @Test fun researchKeepsTheAnswerFirstAndBothToolReceiptsInSources() = session { _, _, server ->
+        val url = "https://example.org/bath?q=parks"
+        server.enqueue(call("web_search", obj("query" to "Bath parks")))
+        server.enqueue(call("read_web_page", obj("url" to url)))
+        server.enqueue(respond("Worth a visit."))
+        ask("Find and read the park guide")
+        await("Search the web?")
+        text("Allow once").performClick()
+        await("Read this web page?")
+        text(url).assertExists()
+        text("Allow once").performClick()
+        await("1 source · 1 read")
+        text("Worth a visit.").assertExists()
+        icon("Inspect tool call").assertDoesNotExist()
+        icon("Review sources").performScrollTo().performClick()
+        await("Search activity")
+        ui.onAllNodesWithContentDescription("Inspect tool call").assertCountEquals(2)
+        tap("Read web page")
+        await("Tool request")
+        text(url).assertExists()
+        tap("Done")
+        await("1 source · 1 read")
+        assertEquals(3, server.requestCount)
+        assertEquals(listOf("api.firecrawl.dev", url), lookups)
     }
 
     @Test fun providerKeysStaySeparateAndChangingTheSelectionNeverTransmitsOne() = session { w, db, server ->

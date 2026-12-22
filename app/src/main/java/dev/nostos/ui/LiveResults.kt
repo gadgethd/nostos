@@ -24,6 +24,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+private enum class Lookup(val ability: Ability?) {
+    Web(Ability.Web), Page(null), Weather(Ability.Weather)
+}
+
 /** Manual lookups return directly to this sheet. Only a model-initiated lookup is added to a conversation. */
 @Composable
 internal fun WebOptions(w: Workspace, initialSite: String = "", previous: WebQuery? = null, close: () -> Unit) {
@@ -31,8 +35,13 @@ internal fun WebOptions(w: Workspace, initialSite: String = "", previous: WebQue
     val owner = w.profile ?: return
     val policy = owner.settings.tools
     val allowed = policy.restrict(chat.controls)
-    var mode by remember { mutableStateOf(if (Ability.Web !in allowed.assistant && Ability.Weather in allowed.assistant)
-        Ability.Weather else Ability.Web) }
+    var tab by remember { mutableStateOf(when {
+        Ability.Web in allowed.assistant || previous != null || initialSite.isNotEmpty() -> Lookup.Web
+        Ability.Weather in allowed.assistant -> Lookup.Weather
+        allowed.device.pages -> Lookup.Page
+        else -> Lookup.Web
+    }) }
+    val mode = tab.ability
     var input by remember { mutableStateOf(previous?.terms.orEmpty()) }
     var results by remember { mutableStateOf<JSONObject?>(null) }
     var site by remember { mutableStateOf(previous?.site ?: initialSite) }
@@ -59,21 +68,41 @@ internal fun WebOptions(w: Workspace, initialSite: String = "", previous: WebQue
     val location = Ability.Location in allowed.assistant
     val source = selected
     if (source != null) {
-        SourceReader(w, source) { selected = null }
+        SourceReader(w, source, if (tab == Lookup.Page) "Back to address" else "Back to results") { selected = null }
         return
     }
     Sheet("Web search", close) {
         Caption("Ask in chat or by voice, or look something up here without sending it to your model.")
-        if (!working) Choices(listOf(Ability.Web, Ability.Weather), mode, {
-            if (it == Ability.Web) "Web" else "Weather"
-        }) {
-            if (mode != it) { mode = it; error = ""; input = ""; results = null }
+        if (!working) Choices(Lookup.entries, tab, { it.name }) {
+            if (tab != it) { tab = it; error = ""; input = ""; results = null }
         }
         if (w.busy) Hint("Finish the current request or call to change tools or search here.")
-        if (mode in allowed.assistant) {
+        if (mode == null) {
+            if (!allowed.device.pages) Hint("Enable Read a web page below to open a public address.")
+            Field("Page address", input, hint = "https://example.org/visit", enabled = available) {
+                input = it
+                error = ""
+            }
+            Caption("Review the address first. Only Read on phone contacts the site. No search provider is involved.")
+            Primary("Review address", Icons.Rounded.Link, enabled = available && allowed.device.pages && input.isNotBlank()) {
+                val raw = input.trim()
+                try {
+                    val address = PublicWeb.address(if ("://" in raw) raw else "https://$raw")
+                    selected = Source(address, address.host)
+                } catch (e: Problem) { error = failure(e) }
+            }
+            if (error.isNotEmpty()) Hint(error, error = true)
+        } else if (mode in allowed.assistant) {
             Field(if (weather) "Town or postcode" else "Search terms", input,
                 hint = if (weather) "Edinburgh" else "What would you like to find?", enabled = available) {
-                if (it.length <= if (weather) 120 else 350) { input = it; results = null; error = "" }
+                // A pasted address may contain a private path or query. Preview it locally.
+                val address = !weather && it.trimStart().startsWith("https://", true) && it.trim().none(Char::isWhitespace)
+                if (address || it.length <= if (weather) 120 else 350) {
+                    if (address) tab = Lookup.Page
+                    input = it
+                    results = null
+                    error = ""
+                }
             }
             if (!weather) {
                 Choices(SearchProvider.entries, provider, { it.name }) {

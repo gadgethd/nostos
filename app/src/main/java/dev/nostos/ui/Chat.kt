@@ -269,8 +269,9 @@ fun MessageView(w: Workspace, m: Message, compact: Boolean) {
                             if (summary) Text(m.summary, Modifier.padding(16.dp), style = fonts.bodyMedium)
                         }
                     }
-                    m.cards.forEach { ToolTile(w, it, active = w.chat?.panel?.card == it) }
-                    AssistantAnswer(w, m)
+                    AssistantAnswer(w, m) {
+                        m.cards.forEach { ToolTile(w, it, active = w.chat?.panel?.card == it) }
+                    }
                     if (m.note.isNotBlank()) Hint(m.note, error = m.status == Status.Failed, warning = m.status == Status.Interrupted)
                     if (recording != null && recording.partial) Caption("Partial recording · ${recording.durationMs / 1000} s")
                     if (m.status == Status.Failed && editable) {

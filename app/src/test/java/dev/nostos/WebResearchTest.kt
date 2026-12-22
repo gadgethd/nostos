@@ -172,6 +172,33 @@ class WebResearchTest {
         assertTrue("15 minutes" in restarted.search("journey"))
     }
 
+    @Test fun siteNavigationCanLeadToTheRightSubpageWithoutPollutingTextOrReadingLinks() {
+        val page = PageBody("""
+            <header><nav>
+                <a href="/visit/tickets">Admission prices</a>
+                <a href="https://other.example.org/charge">Outside ticket charges</a>
+                <a href="/visit/fees" hidden>Entry fee</a>
+                <a href="/visit/hour?token=secret">Opening hours</a>
+                <a href="/visit/contact">Contact</a>
+            </nav></header>
+            <article>First story</article>
+            <article>Second story <a href="/events">Events</a></article>
+            <footer><a href="/visit/accessible" aria-label="Access guide"><img src="/pin"></a></footer>
+        """.trimIndent(), true)
+        val url = article.toHttpUrl()
+        val index = PageIndex(emptyList())
+        val first = index.read(url, page, "ticket cost")
+        assertEquals("First story Second story Events", first.text)
+        assertEquals(listOf("Admission prices", "Events"), first.links.map { it.first })
+        assertEquals("https://news.example.org/visit/tickets", first.links.first().second)
+        val later = index.refocus(url, "wheelchair accessibility")
+        assertEquals("Access guide" to "https://news.example.org/visit/accessible", later.links.first())
+        assertEquals(first.text, later.text)
+        assertFalse(later.data().toString().contains("secret"))
+        assertThrows(Problem::class.java) { index.refocus(url, "unrelated") }
+        assertThrows(Problem::class.java) { index.refocus(url, "hours") }
+    }
+
     @Test fun selectingAnotherProviderPreservesFiltersWithoutRevealingModelOrSessionIdentifiers() = runBlocking {
         val query = WebQuery.parse(search)
         val args = query.parallelArgs(now)

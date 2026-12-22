@@ -322,6 +322,17 @@ class AssistantToolsTest {
         assertEquals(0, attempts)
     }
 
+    @Test fun followingLinksAndCitingSavedPagesWorksWithoutAnySearchProvider() {
+        val local = DeviceMcp(Controls(device = DeviceAccess(search = true)), emptyList(), { error("Unexpected fetch") })
+        val prompt = AssistantPrompt.build("", local.specs)
+        assertTrue("search_pages" in prompt && "offline" in prompt && "[S1]" in prompt)
+        assertFalse("web_search" in prompt || "read_web_page" in prompt)
+        val pages = DeviceMcp(Controls(device = DeviceAccess(pages = true)), emptyList(), { error("Unexpected fetch") })
+        val direct = AssistantPrompt.build("", pages.specs)
+        assertTrue("read_web_page" in direct && "supplied public URL" in direct && "[S1]" in direct)
+        assertFalse("web_search" in direct || "search_pages" in direct)
+    }
+
     @Test fun promptIsConsistentForBothTextProtocolsAndVoiceWithoutModifyingTheChat() {
         val c = Controls(instructions = "Write in Welsh.", assistant = setOf(Ability.Weather, Ability.Web))
         val specs = assistant(c.assistant).specs

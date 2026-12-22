@@ -21,16 +21,22 @@ import dev.nostos.net.*
 import dev.nostos.tools.*
 import kotlinx.coroutines.*
 
+private val researchTools = setOf(Ability.Web.tool, DeviceMcp.READ, DeviceMcp.WIKI, DeviceMcp.SEARCH)
+private fun ToolCard.completedResearch() = !server && stage == "Completed" && name in researchTools
+
 @Composable
-internal fun AssistantAnswer(w: Workspace, message: Message) {
-    val hasResearch = message.status != Status.Writing && message.cards.any {
-            !it.server && it.stage == "Completed" && it.name in listOf(Ability.Web.tool, DeviceMcp.READ, DeviceMcp.WIKI, DeviceMcp.SEARCH)
-        }
+internal fun AssistantAnswer(w: Workspace, message: Message, activity: @Composable () -> Unit) {
+    val hasResearch = message.status != Status.Writing && message.cards.any { it.completedResearch() }
     val evidence = if (hasResearch) key(message.id, message.cards, message.text) {
         produceState<WebEvidence?>(null) {
             value = withContext(Dispatchers.Default) { WebEvidence.collect(message) }
         }.value
     } else null
+    // Group successful research with its sources. Always keep failures, pending approvals,
+    // other actions and empty searches visible in the conversation.
+    val group = hasResearch && message.status == Status.Complete && message.text.isNotBlank() &&
+        message.cards.all { it.completedResearch() } && evidence?.sources?.isEmpty() != true
+    if (!group) activity()
     var selected by remember(message.id) { mutableStateOf<Source?>(null) }
     if (message.text.isNotEmpty()) {
         Markdown(message.text, review = evidence?.let { proof ->
@@ -67,14 +73,20 @@ internal fun AssistantAnswer(w: Workspace, message: Message) {
                 }
             }
         }
+        if (group) {
+            Section("Search activity")
+            activity()
+        }
         Primary("Done") { show = false }
     }
-    selected?.let { source -> SourceReader(w, source) { selected = null } }
+    selected?.let { source ->
+        SourceReader(w, source, if (show) "Back to sources" else "Back to chat") { selected = null }
+    }
 }
 
 /** Explicit, local reading. Navigation, subresources and model requests never run automatically. */
 @Composable
-internal fun SourceReader(w: Workspace, start: Source, close: () -> Unit) {
+internal fun SourceReader(w: Workspace, start: Source, backLabel: String, close: () -> Unit) {
     val context = LocalContext.current
     val io = rememberCoroutineScope()
     var trail by remember(start) { mutableStateOf(listOf(start)) }
@@ -102,7 +114,7 @@ internal fun SourceReader(w: Workspace, start: Source, close: () -> Unit) {
         }
         val canUse = !w.busy && !loading
         if (grants.device.pages) {
-            Caption("This site sees your IP address and URL, including redirects on the same host. The excerpt stays outside chat.")
+            Caption("Reading here sends the URL and your IP address to the site. Nothing you open here is added to the chat.")
             Field("Find passages about (optional)", focus, enabled = canUse) { focus = it.take(160) }
             Primary(if (reading == null) "Read on phone" else "Read again", Icons.AutoMirrored.Rounded.Article, canUse, loading) {
                 io.launch {
@@ -141,7 +153,7 @@ internal fun SourceReader(w: Workspace, start: Source, close: () -> Unit) {
                 }
             }
         }
-        Secondary(if (trail.size > 1) "Previous source" else "Back to results", action = ::back)
+        Secondary(if (trail.size > 1) "Previous source" else backLabel, action = ::back)
     }
     if (open) Confirm("Open this source?", "The website and your browser will see this address.\n\n$address",
         "Open", { open = false }) {
