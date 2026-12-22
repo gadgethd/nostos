@@ -13,8 +13,12 @@ import androidx.compose.ui.test.junit4.ComposeTestRule
 // Trust reveals the resolved route, matching a model inserts details, and Android
 // may still be resizing the window for the keyboard after Compose becomes idle.
 // Only scroll again if needed. Never repeat the action or the network request.
-internal fun ComposeTestRule.activateAfterEdit(label: String) {
-    val button = onNode(hasText(label) and hasClickAction()).performScrollTo().assertIsEnabled()
+internal fun ComposeTestRule.activateAfterEdit(label: String, afterTyping: Boolean = false) {
+    val button = onNode(hasText(label) and hasClickAction()).assertIsEnabled()
+    // The keyboard in a modal sheet can arrive after a cold, apparently stable layout.
+    // Wait for that sheet's focused editor before scrolling to the form action.
+    if (afterTyping) awaitTypingKeyboard(button, hasSetTextAction())
+    button.performScrollTo()
     awaitStableTarget(button, scroll = true)
     button.assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
 }
@@ -32,12 +36,15 @@ internal fun ComposeTestRule.tapSend(
     button.assertIsDisplayed().assertIsEnabled().performClick()
 }
 
-internal fun ComposeTestRule.awaitTypingKeyboard(button: SemanticsNodeInteraction) {
+internal fun ComposeTestRule.awaitTypingKeyboard(
+    button: SemanticsNodeInteraction,
+    editor: SemanticsMatcher = hasTestTag("draft"),
+) {
     // The first keyboard after a cold start can arrive after an entire stable
     // interval. CI enables the software keyboard on its hardware-keyboard AVDs.
     // Match the editor in this window so an underlying chat cannot affect ASSIST.
     val root = button.fetchSemanticsNode().root as ViewRootForTest
-    val editing = onAllNodes(hasTestTag("draft") and isFocused()).fetchSemanticsNodes().any { it.root === root }
+    val editing = onAllNodes(editor and isFocused()).fetchSemanticsNodes().any { it.root === root }
     val view = root.view
     if (editing && Settings.Secure.getInt(view.context.contentResolver, "show_ime_with_hard_keyboard", 0) == 1) {
         waitUntil(timeoutMillis = 15_000) {

@@ -288,7 +288,7 @@ class AssistantToolsUiTest {
             tap("Search provider")
             tap("Parallel")
             fill("Parallel key (optional)", first)
-            ui.activateAfterEdit("Save search settings")
+            ui.activateAfterEdit("Save search settings", afterTyping = true)
             waitFor { !w.pendingEditor && w.policy.parallelCredential.isNotEmpty() }
             val one = w.policy.parallelCredential.also(refs::add)
             assertEquals(first, vault.get(parallel, one))
@@ -297,7 +297,7 @@ class AssistantToolsUiTest {
             tap("Search provider")
             tap("Firecrawl")
             fill("Firecrawl key (optional)", second)
-            ui.activateAfterEdit("Save search settings")
+            ui.activateAfterEdit("Save search settings", afterTyping = true)
             waitFor { !w.pendingEditor && w.policy.firecrawlCredential.isNotEmpty() }
             val two = w.policy.firecrawlCredential.also(refs::add)
             assertNotEquals(one, two)
