@@ -1,5 +1,6 @@
 package dev.nostos
 
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
@@ -37,7 +38,12 @@ class AssistantToolsUiTest {
     private fun fill(label: String, value: String) =
         ui.onNode(hasText(label) and hasSetTextAction()).performScrollTo().performTextInput(value)
     private fun ask(prompt: String) {
-        icon("Message").performTextInput(prompt)
+        // The profile may already be updated while the opt-in dialog still owns
+        // the input window. Wait for the chat to regain focus, then tap to type.
+        val message = icon("Message")
+        val view = (message.fetchSemanticsNode().root as ViewRootForTest).view
+        waitFor { ui.runOnUiThread { view.hasWindowFocus() } }
+        message.assertIsDisplayed().performClick().performTextInput(prompt)
         ui.tapSend()
     }
 
