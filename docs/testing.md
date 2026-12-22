@@ -168,6 +168,24 @@ Approve the first calculation. During the second reply, interrupt while the peer
 
 Remove the test mapping with `adb reverse --remove tcp:8765` and stop the fixture. Never use it as a general speech service.
 
+## Personal assistant checks for v0.2.1
+
+Use synthetic details in a dedicated profile. Leave YOLO off. Test with function support enabled on the model and no gateway tools. Check each permission prompt against the target and arguments. A request that is declined should leave no new task, note, notification or external action. Use the test fixtures in CI so the release checks never depend on a public service or a private model.
+
+| Exercise | What to check |
+| --- | --- |
+| Install the signed update over v0.2.0 with a saved reply, calculator result, draft and speech choices | Open offline and confirm all four. Reconnect and send the draft once. Confirm no additional request when choosing **Try assistant tools → Enable tools** and opening **+ → Web search**. |
+| Ask for the forecast without a location grant | Expect a question about the town. Provide one and check the place before approval. With a simulated approximate position and permission, check that the forecast shown to the model omits coordinates. |
+| Describe a London train that carried letters and ask for its ride duration | Review the keywords. Open the museum's result and check the duration against the excerpt. Check that a navigation link is distinguishable from a page that was actually read. |
+| Ask about a pushchair and evacuation, then reopen the conversation | Look for evidence for each part. Disable index search, request only saved passages and check that the later lookup uses existing material. A direct page read requires separate permission. |
+| Restrict a search to a domain and try a recent news search | Check the hostname of every result and inspect publication dates separately from the retrieval time. |
+| Return a simulated rate limit with no other action or source | Expect a clear failure. Reviewing the search should restore the proposed terms without contacting either provider. Try a second utterance in the same voice call. |
+| Choose a single read-only MCP tool | Verify the exact address and schema. Reject a call, allow a new request once, and change the fixture definition. Confirm it requires review again. |
+| Save a test note, add and complete a shopping item, and schedule a reminder | Check the data in **+ → Notebook**. Reboot the test device, open the reminder notification, snooze, then mark it done. Android inexact alarms can arrive late. |
+| Launch the assistant from Home, then switch to typing | The Beacon should remain centered as it starts. Typing or dismissing releases the microphone. Repeat after a cold start and with animations disabled. |
+
+The [v0.2.1 digest](../releases/v0.2.1.sha256) identifies the signed artifact. Release checks include a clean install, an in-place upgrade from v0.2.0 and Android assistant role checks on a disposable Android 14 emulator. The automated matrix uses separately built debug APKs on Android 12, 14 and 17.
+
 ## Historical release coverage
 
 The v0.1.4 suite covered WebSocket speech, hands-free voice, managed gateway catalogs and on-device MCP. It includes eight Python tests for publishing and UI automation, 80 JVM tests and 14 instrumentation tests per Android version. Run the instrumentation suite on API 31, 35 and 37. Let initial Android setup finish before starting the suite. A system dialog can take focus away from the app during a test.
