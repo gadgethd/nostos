@@ -427,6 +427,21 @@ class WorkspaceFlowTest {
         assertEquals(0, first.requestCount + second.requestCount)
     }
 
+    private fun chooseFilteredModel(query: String, model: String, effort: String? = null) {
+        val row = ui.onNode(hasText(model) and isSelectable() and hasClickAction())
+        ui.pickFilteredModel(query, row)
+        row.assertIsSelected()
+        // Selecting the row clears focus. Done can move from the header to
+        // the footer as the keyboard closes, even after Compose reports idle.
+        val done = text("Done")
+        ui.awaitStableTarget(done, scroll = false)
+        if (effort != null) {
+            tap(effort)
+            text(effort).assertIsSelected()
+        }
+        done.assertIsDisplayed().assertIsEnabled().performClick()
+    }
+
     @Test fun quickThinkingAndGroupedPickerPreserveDraftAndRespectDeclinedTransfer() {
         val words = "Draft with a line break\nSecond question"
         draft().performTextInput(words)
@@ -434,18 +449,14 @@ class WorkspaceFlowTest {
         tap("Medium")
         assertEquals("medium", w.chat?.controls?.effort)
         icon("All models").performClick()
-        enter("Search models", "cir")
-        tap("Cirrus")
-        text("Done").performClick()
+        chooseFilteredModel("cir", "Cirrus")
         waitFor { w.chat?.model == "Cirrus" }
         assertEquals("", w.chat?.controls?.effort)
         draft().assertTextContains(words)
         icon("Choose model").performClick()
         text("Select model").assertExists()
         icon("Thinking level").assertDoesNotExist()
-        enter("Search models", "work")
-        tap("Atlas")
-        text("Done").performClick()
+        chooseFilteredModel("work", "Atlas")
         text("Continue with Workshop?").assertExists()
         text("Cancel").performClick()
         assertEquals(saved.id, w.chat?.id)
@@ -628,10 +639,7 @@ class WorkspaceFlowTest {
         ui.tapComposerAction(icon("Choose model"), afterTyping = true)
         tap("Medium")
         icon("All models").performClick()
-        enter("Search models", "Atlas")
-        tap("Atlas")
-        tap("High")
-        text("Done").performClick()
+        chooseFilteredModel("Atlas", "Atlas", "High")
         text("Continue with Workshop?").assertExists()
         assertEquals(one.id, w.chat?.profileId)
         text("Create branch").performClick()

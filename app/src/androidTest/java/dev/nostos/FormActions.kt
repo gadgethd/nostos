@@ -23,6 +23,17 @@ internal fun ComposeTestRule.activateAfterEdit(label: String, afterTyping: Boole
     button.assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
 }
 
+// Both catalog pickers filter while Android resizes the sheet for the IME.
+// Match the row separately from the editable query, even for an exact ID.
+internal fun ComposeTestRule.pickFilteredModel(query: String, row: SemanticsNodeInteraction) {
+    val search = hasText("Search models") and hasSetTextAction()
+    onNode(search).performTextInput(query)
+    awaitTypingKeyboard(row, search)
+    row.performScrollTo()
+    awaitStableTarget(row, scroll = true)
+    row.assertIsDisplayed().assertIsEnabled().performClick()
+}
+
 internal fun ComposeTestRule.tapSend(
     button: SemanticsNodeInteraction = onNodeWithContentDescription("Send message"),
     afterTyping: Boolean = true,
