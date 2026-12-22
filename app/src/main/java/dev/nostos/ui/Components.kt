@@ -222,11 +222,20 @@ fun <T> Choices(options: List<T>, value: T, name: (T) -> String, onChange: (T) -
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Sheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onDismissRequest = close, containerColor = colors.surfaceContainerLow,
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var dismissal by remember { mutableIntStateOf(0) }
+    // Android Back or a swipe hides the sheet before the callback runs. A nested
+    // page or a discard prompt can keep this composable alive. Only in that case
+    // does this effect run again, restoring the visible sheet with its editor state.
+    LaunchedEffect(dismissal) {
+        if (dismissal > 0) sheet.show()
+    }
+    ModalBottomSheet(onDismissRequest = { dismissal++; close() },
+        containerColor = colors.surfaceContainerLow,
         properties = sheetProperties(),
         contentWindowInsets = { WindowInsets.safeDrawing },
         dragHandle = { SheetHandle() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        sheetState = sheet) {
         SheetSystemBars()
         Column(Modifier.readingWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
             .padding(bottom = 28.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {

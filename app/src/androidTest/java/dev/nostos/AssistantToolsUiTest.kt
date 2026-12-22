@@ -2,6 +2,8 @@ package dev.nostos
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.AnnotatedString
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.nostos.core.*
@@ -203,6 +205,47 @@ class AssistantToolsUiTest {
         assertTrue(w.messages.isEmpty())
     }
 
+    private fun back() {
+        ui.waitForIdle()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+    }
+
+    private fun visible(value: String) = waitFor { text(value).isDisplayed() }
+
+    @Test fun backFromLinkedPageShowsThePriorArticleWithoutFetchingItAgain() = session { w, _, server ->
+        val article = "https://example.org/bath"
+        val details = "https://example.org/details"
+
+        icon("Add").performClick()
+        text("Web search").performClick()
+        tap("Page")
+        fill("Page address", article)
+        ui.activateAfterEdit("Review address")
+        await("Read on phone")
+        tap("Read on phone")
+        await("Park details")
+        tap("Park details")
+        visible(details)
+        assertEquals(listOf(article), lookups)
+        tap("Read on phone")
+        await("Read again")
+        back()
+
+        // ModalBottomSheet hides itself before invoking onDismissRequest. Checking for
+        // a node alone can pass even when Android shows only an invisible scrim.
+        visible(article)
+        await("Park details")
+        tap("Park details")
+        visible(details)
+        tap("Previous source")
+        visible(article)
+        back()
+        visible("Page address")
+        assertEquals(listOf(article, details), lookups)
+        assertEquals(0, server.requestCount)
+        assertTrue(w.messages.isEmpty())
+    }
+
     @Test fun actualSourcesStaySeparateFromGeneratedLinksAndReaderNeedsAnExplicitTap() = session { w, _, server ->
         server.enqueue(call("web_search", obj("query" to "Bath parks")))
         server.enqueue(respond("See [the guide](https://example.org/bath?q=parks) or https://invented.example.org/."))
@@ -315,6 +358,29 @@ class AssistantToolsUiTest {
         } finally {
             refs.forEach { vault.delete(it) }
         }
+    }
+
+    @Test fun backFromNotebookEditorRestoresTheListAndKeepsUndiscardedText() = session { _, _, server ->
+        icon("Add").performClick()
+        text("Notebook").performClick()
+        tap("Add a note or task")
+        visible("Add to notebook")
+        back()
+        visible("Search notebook")
+        tap("Add a note or task")
+        // Set the value without requesting an IME. Back should act on the editor.
+        ui.onNode(hasText("Task") and hasSetTextAction()).performSemanticsAction(SemanticsActions.SetText) {
+            it(AnnotatedString("Spare cable"))
+        }
+        visible("Spare cable")
+        back()
+        visible("Discard this entry?")
+        back()
+        waitFor { ui.onAllNodes(hasText("Discard this entry?")).fetchSemanticsNodes().isEmpty() }
+        visible("Spare cable")
+        tap("Save to notebook")
+        waitFor { ui.onAllNodesWithContentDescription("Complete Spare cable").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, server.requestCount)
     }
 
     @Test fun notebookSupportsAddCompleteReopenAndConfirmedRemoval() = session { w, db, server ->
