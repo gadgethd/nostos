@@ -46,7 +46,7 @@ class AssistantToolsUiTest {
         obj("finish_reason" to "tool_calls", "message" to obj("role" to "assistant", "tool_calls" to JSONArray().put(
             obj("type" to "function", "id" to "id-$name", "function" to obj("name" to name, "arguments" to args.toString()))))))))
 
-    private fun session(old: Boolean = false, body: (Workspace, History, MockWebServer) -> Unit) {
+    private fun session(old: Boolean = false, limited: Boolean = false, body: (Workspace, History, MockWebServer) -> Unit) {
         val name = "tools-${uid()}.db"
         val db = History(app, name)
         try {
@@ -61,6 +61,7 @@ class AssistantToolsUiTest {
                     PageBody("<main>Worth a visit. <a href='/details'>Park details</a></main>", true)
                 }, lookupRequest = { url, data ->
                     lookups.add(url.host)
+                    if (limited && url.host == "api.firecrawl.dev") throw Problem("Too many requests", status = 429)
                     when (url.host) {
                         "geocoding-api.open-meteo.com" -> obj("results" to JSONArray().put(obj(
                             "name" to "Bath", "country" to "England", "latitude" to 51.38, "longitude" to -2.36)))
@@ -152,6 +153,32 @@ class AssistantToolsUiTest {
         assertEquals(4, lookups.size)
         assertEquals(0, server.requestCount)
         assertTrue(w.messages.isEmpty())
+    }
+
+    @Test fun searchOutageKeepsTheQueryForManualReviewWithoutGuessingOrRetrying() = session(limited = true) { w, _, server ->
+        server.enqueue(call("web_search", obj("query" to "Bath parks")))
+        server.enqueue(respond("Guess without any evidence"))
+        ask("Search for parks")
+        waitFor { w.consent != null }
+        text("Search the web?").assertIsDisplayed()
+        text("Allow once").performClick()
+        // The failed receipt arrives before the reply is committed. Let Compose finish
+        // updating the thread before traversing the nested actions on that receipt.
+        waitFor { !w.sending && w.messages.lastOrNull()?.status == Status.Complete }
+        ui.runOnIdle { assertTrue("couldn’t verify" in w.messages.last().text) }
+        text("Guess without any evidence").assertDoesNotExist()
+        val review = text("Review search & provider").performScrollTo()
+        ui.awaitStableTarget(review, scroll = true)
+        review.assertIsEnabled().performClick()
+        await("Search terms")
+        ui.onNode(hasSetTextAction() and hasText("Bath parks")).assertExists()
+        tap("Parallel")
+        assertEquals(listOf("api.firecrawl.dev"), lookups)
+        tap("Search with Parallel")
+        await("Park finder")
+        assertEquals(listOf("api.firecrawl.dev", "mcp.parallel.ai"), lookups)
+        assertEquals(1, server.requestCount)
+        assertEquals(2, w.messages.size)
     }
 
     @Test fun pastedAddressesAreReviewedLocallyAndNeverBecomeSearchQueries() = session { w, _, server ->

@@ -87,7 +87,7 @@ class ToolKit internal constructor(
     // A model can restate the same lookup with omitted defaults or a new call ID. Block
     // that before a second prompt. Persistent dispatch claims still protect retries.
     private var lookupTurn = ""
-    private var rateLimitedTurn: String? = null
+    private var unavailableTurn: String? = null
     private val requested = mutableSetOf<String>()
 
     @Synchronized private fun firstLookup(turn: String, name: String, args: JSONObject, localCopy: Boolean): Boolean {
@@ -127,8 +127,8 @@ class ToolKit internal constructor(
         else try { device.review(card.name, args) } catch (e: Problem) { return denied(e.reason) }
         fun permitted() = panel || stillAllowed(card.name) && (!localCopy || stillAllowed(DeviceMcp.SEARCH))
         if (!permitted()) return denied("Permission changed")
-        if (card.name == Ability.Web.tool && rateLimitedTurn == turn)
-            return denied("Search is rate limited. Stop searching and use only the available evidence.")
+        if (card.name == Ability.Web.tool && unavailableTurn == turn)
+            return denied("Search unavailable. Stop searching and use only the available evidence.")
         if (!firstLookup(turn, card.name, args, localCopy))
             return denied("Already requested this turn. Use the previous result and respect any denial.")
         if (!panel && !yolo) {
@@ -152,7 +152,8 @@ class ToolKit internal constructor(
                     return denied("Already attempted this turn. Do not repeat the action.")
                 }
                 val result = withTimeoutOrNull(if (review == null) 18_000 else 30_000) { device.call(spec, args, page, localCopy) }
-                    ?: return denied("Device tool timed out. Nothing was retried.")
+                    ?: throw Problem("Device tool timed out. Nothing was retried.",
+                        stage = if (card.name == Ability.Web.tool) "Search provider" else "")
                 card.copy(result = result, stage = "Completed")
             } else {
                 val target = remote.server
@@ -170,9 +171,9 @@ class ToolKit internal constructor(
                 remote != null && e is Problem && e.stage == "MCP reply" -> denied(e.reason, "Unconfirmed")
                 remote != null -> denied("External tool failed. The action may have run.", "Unconfirmed")
                 card.name == "calculator" -> denied("Could not calculate. Check numbers and divisor.")
-                card.name == Ability.Web.tool && e is Problem && e.status == 429 -> {
-                    rateLimitedTurn = turn
-                    denied(e.reason, "Rate limited")
+                card.name == Ability.Web.tool && e is Problem && e.stage == "Search provider" -> {
+                    unavailableTurn = turn
+                    denied(e.reason, if (e.status == 429) SearchOutage.LIMITED else SearchOutage.UNAVAILABLE)
                 }
                 e is Problem -> denied(e.reason)
                 else -> denied("Device tool unavailable. Nothing was retried.")

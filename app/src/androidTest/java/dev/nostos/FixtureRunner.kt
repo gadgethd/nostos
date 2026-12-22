@@ -9,7 +9,11 @@ import dev.nostos.core.uid
 import dev.nostos.data.History
 import dev.nostos.voice.AudioDevice
 import dev.nostos.voice.VoiceDevice
+import okhttp3.HttpUrl
+import org.json.JSONObject
 import org.junit.rules.ExternalResource
+
+typealias FixtureLookup = suspend (HttpUrl, JSONObject?) -> JSONObject
 
 /** Never load existing conversations, endpoint addresses or credentials in UI tests. */
 class FixtureApplication : Nostos() {
@@ -18,12 +22,12 @@ class FixtureApplication : Nostos() {
     override val workspace get() = active ?: prepare()
 
     @Synchronized
-    fun prepare(seed: (History) -> Unit = {}, sound: (() -> VoiceDevice)? = null): Workspace {
+    fun prepare(seed: (History) -> Unit = {}, sound: (() -> VoiceDevice)? = null, lookup: FixtureLookup? = null): Workspace {
         val name = "fixture-${uid()}.db"
         val db = History(this, name)
         stores[name] = db
         seed(db)
-        return Workspace(this, db, sound ?: { AudioDevice(this) }).also { active = it }
+        return Workspace(this, db, sound ?: { AudioDevice(this) }, lookupRequest = lookup).also { active = it }
     }
 
     fun cleanUp() {
@@ -39,6 +43,7 @@ class FixtureApplication : Nostos() {
 /** Place this outside the activity rule so rotations and overlay launches share only this test's state. */
 class FixtureState(
     private val sound: (() -> VoiceDevice)? = null,
+    private val lookup: FixtureLookup? = null,
     private val seed: (History) -> Unit = {},
 ) : ExternalResource() {
     lateinit var db: History
@@ -47,7 +52,7 @@ class FixtureState(
         private set
     override fun before() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as FixtureApplication
-        w = app.prepare({ db = it; seed(it) }, sound)
+        w = app.prepare({ db = it; seed(it) }, sound, lookup)
     }
 }
 

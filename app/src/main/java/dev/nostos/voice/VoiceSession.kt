@@ -3,6 +3,7 @@ package dev.nostos.voice
 import dev.nostos.core.*
 import dev.nostos.net.*
 import dev.nostos.tools.ToolKit
+import dev.nostos.tools.SearchOutage
 import dev.nostos.tools.Approval
 import java.io.IOException
 import java.util.Base64
@@ -529,7 +530,36 @@ class VoiceSession(
         if (state.playbackLevel != 0f) emit(state.copy(playbackLevel = 0f))
     }
 
-    private fun complete() {
+    /** The socket already received the failed tool output. Do not request a speculative
+     * answer. A same-profile speech service can say the fixed notice without any query data. */
+    private suspend fun searchNotice(message: Message, text: String, version: Int) {
+        save(message.copy(text = text, status = Status.Playing))
+        val speaker = config.tts
+        if (speaker != null && speaker.id == config.profile.id && settings.hasSpeechModel && !state.muted) {
+            phase(Phase.Rendering, text)
+            // A Realtime preamble can use a different sample rate. Record only the notice.
+            replyAudio = null
+            val player = newPlayback(version)
+            val recording = replyAudio
+            try {
+                withContext(Dispatchers.IO) {
+                    speech.synthesize(speaker, settings, text) { format, bytes ->
+                        recording?.append(format, bytes)
+                        player.enqueue(format, bytes)
+                    }
+                }
+                player.drain()
+            } catch (e: CancellationException) { throw e }
+            catch (_: IOException) {
+                player.interrupt()
+                replyAudio = null
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        if (turnVersion == version) complete(text)
+    }
+
+    private fun complete(note: String = "") {
         if (rtMode) journal.used(config.profile, Service.Realtime, settings.realtimeModel, settings.realtimeVoice)
         else if (!settings.streamSpeech) journal.used(requireNotNull(config.tts), Service.Speech, settings.ttsModel, settings.ttsVoice)
         output?.let { m -> journal.write(m.copy(status = Status.Complete,
@@ -538,7 +568,7 @@ class VoiceSession(
         output = null
         itemId = ""
         playback = null
-        ready()
+        ready(note)
     }
 
     private fun markInterrupted() {
@@ -702,6 +732,12 @@ class VoiceSession(
                         // The tool's response is complete. Cancellation now belongs to the new reply,
                         // including the interval before response.created assigns its ID.
                         responseId = ""
+                        val result = requireNotNull(output)
+                        val notice = SearchOutage.notice(result.cards, voice = true)
+                        if (notice != null) {
+                            searchNotice(result, notice, version)
+                            return@launch
+                        }
                         wantsResponse = true
                         requireNotNull(wire).requestResponse(finish = budget.finished)
                         phase(Phase.Thinking)

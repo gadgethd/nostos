@@ -42,7 +42,7 @@ internal object AssistantPrompt {
                     "For offline requests only use saved pages. If no passage answers the question, say so.")
             }
             if (has(Ability.Web) || names.any { it in setOf("read_web_page", "lookup_wikipedia", "search_pages") }) {
-                add("Only report facts supported by returned evidence. Distinguish search snippets from opened pages. " +
+                add("Only report facts supported by returned evidence. If no evidence is available, never guess an answer, estimate or URL. Distinguish search snippets from opened pages. " +
                     if (voice) "Give the answer first and mention the best source briefly without reading URLs aloud."
                     else "Cite sources inline using each result's exact cite marker, e.g. [S1]. The app turns markers into links. " +
                         "Use these even when asked for a link. Never type out or guess a URL when a cite marker is available. " +

@@ -3,6 +3,7 @@ package dev.nostos.net
 import dev.nostos.core.*
 import dev.nostos.tools.ToolKit
 import dev.nostos.tools.WebReferences
+import dev.nostos.tools.SearchOutage
 import org.json.JSONArray
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -111,6 +112,12 @@ class ChatEngine(private val transport: Transport, private val dispatch: TurnDis
                 if (receipt !== result) positions[result.id] = result
                 current = current.copy(cards = current.cards + receipt)
                 onProgress(Progress(current, "Waiting for reply"))
+            }
+            SearchOutage.notice(current.cards, voice)?.let { notice ->
+                // The local notice follows the tool results. Do not replay a speculative preamble.
+                val answer = current.copy(text = notice, summary = "", status = Status.Complete,
+                    cards = current.cards.map { it.copy(offset = 0) })
+                return Progress(answer, "", observed)
             }
         }
     }

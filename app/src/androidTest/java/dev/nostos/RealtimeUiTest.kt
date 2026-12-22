@@ -35,7 +35,11 @@ class RealtimeUiTest {
         handsFree = true, listeningPreset = "Custom", pauseMs = 200)
     private val owner = Profile(name = "Studio", model = "Orion", base = chat.base(), trusted = true,
         stream = false).withVoice(settings)
-    @get:Rule(order = 0) val fixture = FixtureState({ audio }) { db ->
+    private val lookups = CopyOnWriteArrayList<String>()
+    @get:Rule(order = 0) val fixture = FixtureState({ audio }, lookup = { url, _ ->
+        lookups.add(url.host)
+        throw Problem("Test search limit", status = 429)
+    }) { db ->
         db.save(owner)
         db.save(server)
         db.preferences(Preferences(welcomeDone = true, selected = owner.id))
@@ -81,6 +85,27 @@ class RealtimeUiTest {
         assertEquals(24_000, audio.player.rate)
         ui.runOnIdle { audio.player.done.complete(Unit) }
         waitFor { audio.listening }
+    }
+
+    @Test fun realtimeSearchLimitShowsTheNoticeWithoutSpeechAndRearmsHandsFree() {
+        peer.searchFirst = true
+        begin()
+        ui.runOnIdle { audio.speak() }
+        waitFor { w.consent != null }
+        assertFalse(audio.listening)
+        assertTrue(lookups.isEmpty())
+        text("Allow once").performClick()
+        waitFor { audio.listening && w.voice.turns == 1 && peer.items.isNotEmpty() }
+        assertEquals(listOf("mcp.parallel.ai"), lookups)
+        assertEquals("function_call_output", peer.items.single().str("type"))
+        assertTrue(w.voice.note.contains("couldn’t verify"))
+        ui.onAllNodesWithText("couldn’t verify", substring = true).onFirst().assertIsDisplayed()
+        assertEquals("Rate limited", w.messages.last().cards.single().stage)
+        assertEquals(0, chat.requestCount)
+        turn()
+        assertEquals(2, w.voice.turns)
+        assertEquals("Answer 2", w.messages.last().text)
+        assertEquals(1, lookups.size)
     }
 
     @Test fun missingContextConfirmationCanBeReviewedDeclinedAndThenRetriedForThisRoute() {
@@ -322,6 +347,7 @@ class RealtimeUiTest {
 private class PanelPeer : WebSocketListener() {
     @Volatile var limit: String? = "disabled"
     @Volatile var replacePanel = false
+    @Volatile var searchFirst = false
     @Volatile var receivedFrames = false
     @Volatile var committed = false
     @Volatile var requestedReply = false
@@ -360,7 +386,12 @@ private class PanelPeer : WebSocketListener() {
                 val id = "reply-${++number}"
                 val output = JSONArray()
                 emit("response.created", "response" to obj("id" to id))
-                if (number == 1 || (replacePanel && number == 3)) {
+                if (number == 1 && searchFirst) {
+                    val search = obj("type" to "function_call", "id" to "tool-1", "name" to "web_search",
+                        "call_id" to "search-1", "arguments" to obj("query" to "postal train").toString())
+                    output.put(search)
+                    emit("response.output_item.added", "response_id" to id, "item" to search)
+                } else if (number == 1 || (replacePanel && number == 3)) {
                     val title = if (number == 1) "Trees" else "Trail names"
                     val panel = obj("title" to title, "markdown" to "Choose one.", "choices" to JSONArray().apply {
                         put(obj("label" to "Oak", "value" to "Broadleaf", "detail" to "Deciduous"))

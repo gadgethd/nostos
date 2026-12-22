@@ -12,6 +12,19 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
+internal fun unavailableSearch(transport: Transport, status: Int? = 429): ToolKit {
+    val c = Controls(assistant = setOf(Ability.Web))
+    val live = LiveInformation({ _, _ -> throw Problem("Private service detail", status = status) }, { error("No location") })
+    val phone = object : Phone {
+        override suspend fun position(): ApproximatePosition = error("No position")
+        override suspend fun battery(): JSONObject = error("No battery")
+        override suspend fun open(action: PhoneAction) = error("No intent")
+    }
+    val device = DeviceMcp(c, emptyList(), { error("No website") },
+        assistant = AssistantTools(c.assistant, live, phone, null))
+    return ToolKit(c, null, McpClient(transport), { true }, { _, _ -> true }, device)
+}
+
 class WebResearchTest {
     private val now = Instant.parse("2026-01-07T10:00:00Z")
     private val article = "https://news.example.org/travel"
@@ -248,6 +261,43 @@ class WebResearchTest {
         assertEquals(1, providerContact)
         assertTrue("Parallel" in approvals.single().review!!.disclosure)
         assertFalse("Firecrawl" in approvals.single().review!!.disclosure)
+    }
+
+    @Test fun unavailableIndexEndsTheLookupWithoutSendingAGuessForCompletion() = runBlocking {
+        for (status in listOf(429, 403, 503, null)) MockWebServer().use { peer ->
+            val p = peer.profile().copy(stream = false)
+            val chat = Chat(profileId = p.id, model = p.model, controls = Controls(assistant = setOf(Ability.Web)))
+            val wire = Transport()
+            val fn = obj("name" to "web_search", "arguments" to obj("query" to "underground post train").toString())
+            val call = obj("id" to uid(), "type" to "function", "function" to fn)
+            val msg = obj("role" to "assistant", "content" to "Checking now.", "tool_calls" to JSONArray().put(call))
+            peer.enqueue(mockJson(obj("choices" to JSONArray().put(obj("message" to msg, "finish_reason" to "tool_calls")))))
+            peer.enqueue(mockJson("""{"choices":[{"message":{"role":"assistant","content":"My guess is nine minutes."}}]}"""))
+            val input = Message(role = Role.User, text = "How long is the ride?", voice = status == 503)
+            val result = ChatEngine(wire).generate(p, chat, listOf(input), Message(role = Role.Assistant),
+                unavailableSearch(wire, status)) {}.message
+            assertEquals(Status.Complete, result.status)
+            assertTrue("couldn’t verify" in result.text)
+            assertFalse("nine" in result.text || "Checking now" in result.text || "Private" in result.text)
+            assertEquals(!input.voice, "Review search & provider" in result.text)
+            val failed = result.cards.single()
+            assertEquals(if (status == 429) "Rate limited" else "Unavailable", failed.stage)
+            assertEquals(0, failed.offset)
+            assertFalse("Private" in failed.result || "_meta" in failed.result)
+            assertEquals(1, peer.requestCount)
+            val requests = Requests.build(p, chat, listOf(input, result), emptyList())
+            assertEquals(result.text, requests.getJSONArray("messages").objects().last().str("content"))
+        }
+    }
+
+    @Test fun outageCannotSuppressOtherActionsOrSourcesAndServerLabelsAreIgnored() {
+        val failed = ToolCard(uid(), "web_search", "{}", stage = "Rate limited")
+        assertNull(SearchOutage.notice(listOf(failed.copy(server = true)), false))
+        assertNull(SearchOutage.notice(listOf(failed.copy(stage = "Denied")), false))
+        assertNotNull(SearchOutage.notice(listOf(failed, receipt(DeviceMcp.TIME, "{}")), true))
+        for (name in listOf(DeviceMcp.READ, "web_search", "get_weather", "save_note", "mcp_books")) {
+            assertNull(SearchOutage.notice(listOf(failed, receipt(name, "{}")), false))
+        }
     }
 
     @Test fun alternativePhrasesAreDisclosedAndCannotExpandTheSearchScope() {

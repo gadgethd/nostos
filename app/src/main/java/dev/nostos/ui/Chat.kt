@@ -31,6 +31,7 @@ import dev.nostos.core.Role
 import dev.nostos.data.Attachments
 import dev.nostos.net.parseObject
 import dev.nostos.tools.WebQuery
+import dev.nostos.tools.SearchOutage
 import dev.nostos.tools.DeviceMcp
 import dev.nostos.tools.PageExcerpt
 import dev.nostos.tools.PageMatches
@@ -350,7 +351,7 @@ fun MessageView(w: Workspace, m: Message, compact: Boolean) {
 @Composable
 private fun ToolTile(w: Workspace, card: ToolCard, active: Boolean) {
     val retry = remember(card) {
-        if (!card.server && card.name == Ability.Web.tool && card.stage in setOf("Rate limited", "Blocked"))
+        if (!card.server && card.name == Ability.Web.tool && card.stage in setOf(SearchOutage.LIMITED, SearchOutage.UNAVAILABLE, "Blocked"))
             runCatching { WebQuery.parse(parseObject(card.arguments)) }.getOrNull() else null
     }
     var search by remember(card.id) { mutableStateOf(false) }
@@ -422,7 +423,7 @@ private fun ToolTile(w: Workspace, card: ToolCard, active: Boolean) {
                 Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                     if (expanded) "Hide tool details" else "Inspect tool call")
             }
-            if (retry != null && (expanded || card.stage == "Rate limited")) {
+            if (retry != null && (expanded || card.stage != "Blocked")) {
                 TextButton({ search = true }, enabled = !w.busy) { Text("Review search & provider") }
             }
             if (expanded) {

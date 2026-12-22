@@ -92,6 +92,7 @@ private class InterruptionPeer(
     val completeFirst: Boolean = false,
     val delayCreation: Boolean = false,
     val toolBeforeDelay: Boolean = false,
+    val search: Boolean = false,
 ) : WebSocketListener() {
     private lateinit var socket: WebSocket
     val requests = CopyOnWriteArrayList<JSONObject>()
@@ -119,6 +120,14 @@ private class InterruptionPeer(
             "input_audio_buffer.commit" -> send("input_audio_buffer.committed", "item_id" to "user-${count(type)}")
             "response.create" -> {
                 val n = count(type)
+                if (search && n == 1) {
+                    created("r1")
+                    val action = obj("type" to "function_call", "call_id" to "web1", "name" to "web_search",
+                        "arguments" to """{"query":"postal train"}""")
+                    send("response.done", "response" to obj("id" to "r1", "status" to "completed",
+                        "output" to JSONArray().put(action)))
+                    return
+                }
                 if (toolBeforeDelay && n == 1) {
                     created("r1")
                     val action = obj("type" to "function_call", "call_id" to "calc1", "name" to "calculator",
@@ -206,6 +215,46 @@ class VoiceTest {
             assertEquals(2, audio.players.size)
             assertEquals(Status.Complete, journal.entries.values.last().status)
             assertTrue(journal.entries.values.elementAt(1).note.contains("didn’t hear"))
+        }
+    }
+
+    @Test fun failedRealtimeSearchUsesAFixedNoticeAndTheNextQuestionStillWorks() = runBlocking {
+        for (speak in listOf(false, true)) MockWebServer().use { server ->
+            val peer = InterruptionPeer(search = true)
+            server.enqueue(MockResponse().withWebSocketUpgrade(peer))
+            if (speak) server.enqueue(MockResponse().setHeader("Content-Type", "audio/pcm").setBody(Buffer().write(frame(7))))
+            val p = server.profile()
+            val v = VoiceSettings(mode = VoiceMode.Realtime, realtime = p.id, realtimeModel = "Live", handsFree = false,
+                tts = p.id, ttsModel = "Narrate", rawPcm = true)
+            val journal = Journal()
+            val call = create(v, p, tts = if (speak) p else null, journal = journal, tools = unavailableSearch(transport))
+            try {
+                call.start()
+                eventually { latest.phase == Phase.Ready }
+                call.push()
+                audio.audio()
+                call.releasePush()
+                eventually { latest.phase == Phase.Ready && latest.turns == 1 && peer.count("conversation.item.create") == 1 }
+                val reply = journal.entries.values.last()
+                assertEquals("Rate limited", reply.cards.single().stage)
+                assertTrue("couldn’t verify" in latest.note)
+                assertEquals(reply.text, latest.note)
+                assertEquals(Status.Complete, reply.status)
+                assertEquals(1, peer.count("response.create"))
+                server.takeRequest()
+                if (speak) {
+                    val body = JSONObject(server.takeRequest().body.readUtf8())
+                    assertEquals(reply.text, body.str("input"))
+                    assertFalse("postal train" in body.toString())
+                    assertTrue(reply.id in journal.recordings)
+                } else assertEquals(1, server.requestCount)
+                call.push()
+                audio.audio()
+                call.releasePush()
+                eventually { latest.phase == Phase.Ready && latest.turns == 2 }
+                assertEquals(2, peer.count("response.create"))
+                assertTrue(latest.note.isEmpty())
+            } finally { call.end() }
         }
     }
 

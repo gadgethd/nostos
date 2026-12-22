@@ -39,14 +39,17 @@ internal class LiveInformation(
     } catch (e: CancellationException) { throw e }
     catch (e: Exception) {
         val provider = if (body != null) this.provider.name else "Open-Meteo"
-        if (body != null && e is Problem && e.status == null && e.reason.startsWith("Parallel")) throw e
-        if (e is java.io.InterruptedIOException) throw Problem("$provider timed out. Nothing was resent.")
-        throw Problem(when ((e as? Problem)?.status) {
-            429 -> "$provider has reached its rate limit. " +
-                if (body == null) "Try again later." else "Choose another provider in Web search or try later."
-            401, 402, 403 -> "$provider refused this lookup. Check provider availability."
-            else -> "$provider is unavailable. Check your connection and try again."
-        }, status = (e as? Problem)?.status)
+        val reason = when {
+            body != null && e is Problem && e.status == null && e.reason.startsWith("Parallel") -> e.reason
+            e is java.io.InterruptedIOException -> "$provider timed out. Nothing was resent."
+            else -> when ((e as? Problem)?.status) {
+                429 -> "$provider has reached its rate limit. " +
+                    if (body == null) "Try again later." else "Choose another provider in Web search or try later."
+                401, 402, 403 -> "$provider refused this lookup. Check provider availability."
+                else -> "$provider is unavailable. Check your connection and try again."
+            }
+        }
+        throw Problem(reason, status = (e as? Problem)?.status, stage = if (body == null) "" else "Search provider")
     }
 
     suspend fun search(query: String) = search(WebQuery.parse(obj("query" to query)))

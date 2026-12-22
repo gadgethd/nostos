@@ -10,6 +10,31 @@ import okhttp3.HttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** End an unsupported search locally. Giving the model another turn here can produce
+ * invented addresses and estimates precisely when the user asked for verification.
+ * Never discard a different action or a useful result from the same turn. */
+internal object SearchOutage {
+    const val LIMITED = "Rate limited"
+    const val UNAVAILABLE = "Unavailable"
+
+    fun notice(cards: List<ToolCard>, voice: Boolean): String? {
+        val failed = cards.firstOrNull { !it.server && it.name == Ability.Web.tool &&
+            (it.stage == LIMITED || it.stage == UNAVAILABLE) } ?: return null
+        if (cards.any { card ->
+                card.server || when (card.name) {
+                    DeviceMcp.TIME -> false
+                    Ability.Web.tool, DeviceMcp.READ, DeviceMcp.WIKI -> card.stage == "Completed"
+                    DeviceMcp.SEARCH -> card.stage == "Completed" && PageMatches.restore(card)?.matches?.isEmpty() != true
+                    else -> true
+                }
+            }) return null
+        val reason = if (failed.stage == LIMITED) "The search provider has reached its limit."
+            else "The search provider is unavailable."
+        return if (voice) "$reason I couldn’t verify that. You can try another provider in Web search."
+        else "$reason I couldn’t verify this. Choose **Review search & provider** to try another service, or open a known address in **Web search → Page**."
+    }
+}
+
 internal enum class Recency(val value: String, val label: String, val tbs: String?) {
     All("any", "Any time", null), Day("day", "Past day", "qdr:d"), Week("week", "Past week", "qdr:w"),
     Month("month", "Past month", "qdr:m"), Year("year", "Past year", "qdr:y")
