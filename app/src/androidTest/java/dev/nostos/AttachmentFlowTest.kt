@@ -86,8 +86,10 @@ class AttachmentFlowTest {
     private fun tap(label: String) = ui.onNode(hasText(label) and hasClickAction()).performScrollTo().performClick()
     private fun icon(label: String) = ui.onNodeWithContentDescription(label)
     private fun draft() = ui.onNodeWithTag("draft")
-    private fun item(label: String) {
-        icon("Add").performClick()
+    private fun item(label: String, afterTyping: Boolean = false) {
+        ui.tapComposerAction(icon("Add"), afterTyping)
+        // The dropdown is a separate Android window. Wait for its first layout.
+        waitFor { text(label).isDisplayed() }
         text(label).performClick()
     }
     private fun answer(value: String) {
@@ -113,7 +115,7 @@ class AttachmentFlowTest {
         draft().performTextInput("What colour is this?")
         val picked = file(".jpg")
         next = uri(picked).also(::writePhoto)
-        item("Photos")
+        item("Photos", afterTyping = true)
         waitFor { w.chat?.attachment?.kind == Kind.Image && !w.attachmentLoading }
         val original = w.chat!!.attachment
         assertEquals(picked.name, original?.name)

@@ -23,12 +23,14 @@ internal fun ComposeTestRule.activateAfterEdit(label: String, afterTyping: Boole
     button.assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
 }
 
-// Keep a real touch here. A click at the composer's previous position can land
-// on the text field or keyboard instead, even when the send action is enabled.
 internal fun ComposeTestRule.tapSend(
     button: SemanticsNodeInteraction = onNodeWithContentDescription("Send message"),
     afterTyping: Boolean = true,
-) {
+) = tapComposerAction(button, afterTyping)
+
+// Send and Add move together when the editor gains focus. Keep a real touch
+// but wait for the button to settle above the keyboard before tapping once.
+internal fun ComposeTestRule.tapComposerAction(button: SemanticsNodeInteraction, afterTyping: Boolean) {
     button.assertIsEnabled()
     // A picker or a restored draft can leave the editor focused with the keyboard closed.
     if (afterTyping) awaitTypingKeyboard(button)
