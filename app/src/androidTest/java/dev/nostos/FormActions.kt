@@ -32,7 +32,7 @@ internal fun ComposeTestRule.tapSend(
     button.assertIsDisplayed().assertIsEnabled().performClick()
 }
 
-private fun ComposeTestRule.awaitTypingKeyboard(button: SemanticsNodeInteraction) {
+internal fun ComposeTestRule.awaitTypingKeyboard(button: SemanticsNodeInteraction) {
     // The first keyboard after a cold start can arrive after an entire stable
     // interval. CI enables the software keyboard on its hardware-keyboard AVDs.
     // Match the editor in this window so an underlying chat cannot affect ASSIST.
@@ -46,7 +46,7 @@ private fun ComposeTestRule.awaitTypingKeyboard(button: SemanticsNodeInteraction
     }
 }
 
-private fun ComposeTestRule.awaitStableTarget(button: SemanticsNodeInteraction, scroll: Boolean) {
+internal fun ComposeTestRule.awaitStableTarget(button: SemanticsNodeInteraction, scroll: Boolean) {
     // Adjacent Compose frames can both precede Android's first IME resize.
     // Require a stable tap target across the system's double-tap interval.
     var stableSince = SystemClock.uptimeMillis()

@@ -171,7 +171,12 @@ class CompactLayoutTest {
                 }
             }
         }
-        return ui.onNodeWithTag("draft").apply { performClick().performTextInput(words) }
+        return ui.onNodeWithTag("draft").apply {
+            performClick().performTextInput(words)
+            // An arriving IME can scroll the selection back into view in the middle of a gesture.
+            ui.awaitTypingKeyboard(this)
+            ui.awaitStableTarget(this, scroll = false)
+        }
     }
 
     private fun caretAt(index: Int) =
@@ -216,7 +221,10 @@ class CompactLayoutTest {
     @Test fun scrollingTheDraftFromBlankSpaceKeepsTheCursorUntilTheNextTap() {
         val draft = showEditor(lines)
         draft.assert(caretAt(lines.length))
+        fun scrollOffset() = draft.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        assertTrue("The last row should be visible initially", scrollOffset() > 0f)
         draft.performTouchInput { swipe(center, center + Offset(0f, height * 8f), 350) }
+        assertEquals("The swipe should expose the first row", 0f, scrollOffset(), 1f)
         draft.assert(caretAt(lines.length))
         draft.tapRow(5).performTextInput("side")
         draft.assertTextEquals("Northside\nSouth\nEast\nWest\nTrail\nPier\nBay")
