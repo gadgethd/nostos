@@ -12,14 +12,17 @@ data class FunctionSpec(val name: String, val description: String, val schema: J
 }
 
 object Requests {
-    fun build(profile: Profile, chat: Chat, messages: List<Message>, tools: List<FunctionSpec>): JSONObject {
+    fun build(
+        profile: Profile, chat: Chat, messages: List<Message>, tools: List<FunctionSpec>,
+        voice: Boolean = messages.lastOrNull { it.role == Role.User }?.voice == true
+    ): JSONObject {
         val classic = profile.protocol == Protocol.Chat
         val controls = chat.controls
         val effort = controls.effort.takeIf { it in profile.info(chat.model).efforts }
         val body = obj("model" to chat.model, "stream" to profile.stream, "temperature" to controls.temperature)
         if (tools.isNotEmpty()) body.put("tools", JSONArray(tools.map { it.build(classic) }))
         val history = JSONArray()
-        val instructions = AssistantPrompt.build(controls.instructions, tools, messages.lastOrNull { it.role == Role.User }?.voice == true)
+        val instructions = AssistantPrompt.build(controls.instructions, tools, voice)
         if (classic) {
             if (instructions.isNotEmpty()) history.put(obj("role" to "system", "content" to instructions))
             if (profile.usage && profile.stream) body.put("stream_options", obj("include_usage" to true))

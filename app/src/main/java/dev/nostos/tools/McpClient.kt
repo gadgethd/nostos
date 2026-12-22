@@ -60,8 +60,8 @@ class McpClient(internal val transport: Transport) {
     }
 
     /** Pinned read-only provider. Its catalog can neither add model tools nor supply arguments. */
-    internal suspend fun search(args: JSONObject): JSONObject {
-        val session = Session(Destination.parse(PARALLEL_ENDPOINT, false), "", null, searchOnly = true)
+    internal suspend fun search(args: JSONObject, credential: String = ""): JSONObject {
+        val session = Session(Destination.parse(PARALLEL_ENDPOINT, false), credential, null, searchOnly = true)
         session.start()
         val search = session.list().tools.singleOrNull { it.name == "web_search" }
             ?: throw Problem("Parallel search is unavailable.")
@@ -69,10 +69,22 @@ class McpClient(internal val transport: Transport) {
             "Unexpected search arguments.")
         val verified = Validation.parse(args.toString(), JSONObject(search.schema))
         val response = session.rpc("tools/call", obj("name" to "web_search", "arguments" to verified))
-        requireSafe(!response.optBoolean("isError"), "Parallel could not complete this search.")
-        val data = response.optJSONObject("structuredContent") ?: response.optJSONArray("content").objects()
-            .firstOrNull { it.str("type") == "text" }?.str("text")?.let { parseObject(it) }
-        return data ?: throw Problem("Parallel returned no results.")
+        return searchData(response)
+    }
+
+    /** MCP failures can arrive in an HTTP 200. Never quote the service's error or match article text. */
+    internal fun searchData(response: JSONObject): JSONObject {
+        val text = response.optJSONArray("content").objects().firstOrNull { it.str("type") == "text" }?.str("text")
+        val data = response.optJSONObject("structuredContent") ?: text?.let { runCatching { parseObject(it) }.getOrNull() }
+        if (response.optBoolean("isError") || data?.optJSONArray("results") == null) {
+            val code = data?.optJSONObject("error")?.str("code") ?: data?.str("error")
+            val detail = if (response.optBoolean("isError")) text.orEmpty().take(256).lowercase() else ""
+            if (code?.lowercase() in setOf("rate_limit_exceeded", "rate_limited", "too_many_requests", "429") ||
+                listOf("rate limit", "rate_limit", "too many requests", "quota exceeded").any { it in detail })
+                throw Problem("Parallel rate limit reached.", status = 429)
+            throw Problem("Parallel could not complete this search. Try another provider or check the search key.")
+        }
+        return data
     }
 
     private fun providerFailure(value: Any?): String? {
@@ -169,7 +181,7 @@ class McpClient(internal val transport: Transport) {
                     "MCP request rejected.")
                 return value.getJSONObject("result")
             }
-            return if (searchOnly) transport.searchRpc(request, headers, ::decode)
+            return if (searchOnly) transport.searchRpc(request, headers, ref, ::decode)
             else transport.exchange(dest, ref, dest.url, request.postBody(), key, headers, read = ::decode)
         }
     }

@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.nostos.core.*
 import dev.nostos.data.History
+import dev.nostos.data.Vault
 import dev.nostos.data.entries
 import dev.nostos.net.*
 import dev.nostos.ui.*
@@ -69,7 +70,7 @@ class AssistantToolsUiTest {
                             "daily":{"time":["2026-02-10"],"weather_code":[61],"precipitation_probability_max":[75]}}""")
                         "mcp.parallel.ai" -> obj("results" to JSONArray().put(obj(
                             "title" to "Park finder", "excerpts" to JSONArray().put("Accessible gardens"),
-                            "url" to "https://example.org/gardens"))).also { check(data?.str("objective") == "Bath parks") }
+                            "url" to "https://example.org/gardens"))).also { check(data?.str("objective") == "Find reliable primary sources for Bath parks") }
                         "api.firecrawl.dev" -> obj("success" to true, "data" to obj("web" to JSONArray().put(obj(
                             "title" to "City guide", "description" to "A historic city",
                             "url" to "https://example.org/bath?q=parks")))).also { check(data?.str("query") == "Bath parks") }
@@ -177,6 +178,66 @@ class AssistantToolsUiTest {
         ui.onNode(hasSetTextAction() and hasText("example.org")).assertExists()
         assertEquals(2, server.requestCount)
         assertEquals(2, w.messages.size)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun tappingACitationShowsTheExactReviewedSourceBeforeAnyPageAccess() = session { w, _, server ->
+        server.enqueue(call("web_search", obj("query" to "Bath parks")))
+        server.enqueue(respond("Try the city parks [S1]."))
+        ask("Search for parks")
+        await("Search the web?")
+        text("Allow once").performClick()
+        waitFor { ui.onAllNodesWithContentDescription("Review sources").fetchSemanticsNodes().isNotEmpty() }
+        val answer = ui.onNode(hasText("Try the city parks example.org.", substring = true))
+        waitFor { ui.onAllNodes(hasText("Try the city parks example.org.", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        answer.performScrollTo().performFirstLinkClick()
+        await("Read on phone")
+        text("https://example.org/bath?q=parks").assertExists()
+        assertEquals(listOf("api.firecrawl.dev"), lookups)
+        assertTrue(w.messages.last().text.contains("https://example.org/bath?q=parks"))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun providerKeysStaySeparateAndChangingTheSelectionNeverTransmitsOne() = session { w, db, server ->
+        val vault = Vault(app)
+        val first = uid()
+        val second = uid()
+        val refs = mutableSetOf<String>()
+        val parallel = Destination.parse(PARALLEL_ENDPOINT, false).base
+        val firecrawl = Destination.parse(SEARCH_ENDPOINT, false).base
+        try {
+            icon("Add").performClick()
+            text("Tools & MCP").performClick()
+            tap("Search provider")
+            tap("Parallel")
+            fill("Parallel key (optional)", first)
+            ui.activateAfterEdit("Save search settings")
+            waitFor { !w.pendingEditor && w.policy.parallelCredential.isNotEmpty() }
+            val one = w.policy.parallelCredential.also(refs::add)
+            assertEquals(first, vault.get(parallel, one))
+            assertTrue(runCatching { vault.get(firecrawl, one) }.isFailure)
+            assertFalse(db.profiles().single().settings.tools.json().toString().contains(first))
+            tap("Search provider")
+            tap("Firecrawl")
+            fill("Firecrawl key (optional)", second)
+            ui.activateAfterEdit("Save search settings")
+            waitFor { !w.pendingEditor && w.policy.firecrawlCredential.isNotEmpty() }
+            val two = w.policy.firecrawlCredential.also(refs::add)
+            assertNotEquals(one, two)
+            assertEquals(first, vault.get(parallel, one))
+            assertEquals(second, vault.get(firecrawl, two))
+            assertTrue(runCatching { vault.get(parallel, two) }.isFailure)
+            tap("Search provider")
+            tap("Remove saved Firecrawl key")
+            tap("Save search settings")
+            waitFor { !w.pendingEditor && w.policy.firecrawlCredential.isEmpty() }
+            assertTrue(runCatching { vault.get(firecrawl, two) }.isFailure)
+            assertEquals(first, vault.get(parallel, one))
+            assertEquals(0, server.requestCount)
+            assertTrue(lookups.isEmpty())
+        } finally {
+            refs.forEach { vault.delete(it) }
+        }
     }
 
     @Test fun notebookSupportsAddCompleteReopenAndConfirmedRemoval() = session { w, db, server ->

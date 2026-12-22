@@ -97,6 +97,27 @@ class AssistantToolsTest {
         assertEquals(0, sent.size)
     }
 
+    @Test fun calendarApprovalAcrossMidnightReadsOnlyTheReviewedDay() = runBlocking {
+        var instant = Instant.parse("2026-06-30T22:59:59Z")
+        val midnight = object : Clock() {
+            override fun instant() = instant
+            override fun getZone() = clock.zone
+            override fun withZone(zone: ZoneId): Clock = Clock.fixed(instant, zone)
+        }
+        val adapter = object : Phone by phone {
+            override suspend fun agenda(range: AgendaRange) = obj("queried" to range.first.toString())
+        }
+        val c = Controls(assistant = setOf(Ability.Agenda))
+        val kit = ToolKit(c, null, McpClient(transport), {
+            assertEquals("2026-07-01", JSONObject(it.card.arguments).str("date"))
+            instant = instant.plusSeconds(3)
+            true
+        }, { _, _ -> true }, DeviceMcp(c, emptyList(), transport::page, midnight,
+            AssistantTools(c.assistant, live, adapter, null, midnight)))
+        val result = kit.runTool(Ability.Agenda, obj("date" to "tomorrow"))
+        assertEquals("2026-07-01", JSONObject(result.result).str("queried"))
+    }
+
     @Test fun reminderMustBeRequestedExplicitlyAndResolveToOneRealFutureTime() = runBlocking {
         assertFalse(Ability.Reminder in Ability.starter)
         val kit = assistant()

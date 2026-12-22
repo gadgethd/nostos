@@ -78,7 +78,7 @@ internal class AssistantTools(
     private val canLocate = Ability.Location in grants
     private val hosts = ToolGroup.entries.map { group ->
         val enabled = grants.filter { it.group == group && (group != ToolGroup.Organizer || notebook != null) }
-        InProcessMcp("Nostos ${group.title}", enabled.map { AssistantSpecs.build(it, canLocate) })
+        InProcessMcp("Nostos ${group.title}", enabled.map { AssistantSpecs.build(it, canLocate, live.provider) })
     }
     val specs = hosts.flatMap { it.specs }
 
@@ -124,6 +124,9 @@ internal class AssistantTools(
                 "${args.get("value")} ${args.str("from")} → ${args.str("to")}")
             Ability.Agenda -> {
                 val range = AgendaRange.resolve(args, clock)
+                // Freeze relative dates in the validated dispatch copy before the consent dialog.
+                // Approval may arrive after midnight. Read only the day that the user reviewed.
+                args.put("date", range.first.toString())
                 val data = if (range.titles) "Event titles and times" else "Event times only"
                 review("Read your calendar?", "share ${data.lowercase()} for ${range.description} with your model",
                     lines(range.description, data), "Only visible calendars on this phone. Your model’s reply may include these details.")

@@ -111,7 +111,9 @@ internal fun WebOptions(w: Workspace, initialSite: String = "", previous: WebQue
                 current && !location -> "Enter a town, or enable approximate location below."
                 current -> "Open-Meteo will receive your rounded position and IP address."
                 weather -> "Open-Meteo will receive the place and your IP address."
-                else -> "$provider receives the search terms, filters and your IP address. This choice is for this lookup."
+                else -> "$provider receives the search terms, filters and your IP address. " +
+                    if (policy.credentialFor(provider).isEmpty()) "This choice is for this lookup."
+                    else "Uses your saved $provider key. Account charges may apply."
             })
             Primary(if (weather) "Check with Open-Meteo" else "Search with $provider",
                 enabled = available && input.isNotBlank() && (!current || location), working = working) {

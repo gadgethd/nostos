@@ -17,11 +17,11 @@ internal enum class Recency(val value: String, val label: String, val tbs: Strin
 
 /** Nothing here can change the destination or turn a search into a page fetch. */
 internal class WebQuery private constructor(
-    val terms: String, val site: String, val recency: Recency, val news: Boolean
+    val terms: String, val site: String, val recency: Recency, val news: Boolean, val phrases: List<String>
 ) {
     val query = if (site.isEmpty()) terms else "site:$site $terms"
-    val summary = listOfNotNull(query, "News".takeIf { news }, recency.label.takeIf { recency != Recency.All })
-        .joinToString("\n")
+    val summary = (listOfNotNull(query, "News".takeIf { news }, recency.label.takeIf { recency != Recency.All }) +
+        phrases.map { "• $it" }).joinToString("\n")
     val source = if (news) "news" else "web"
     fun body() = obj("query" to query, "limit" to 7, "sources" to JSONArray().put(source), "tbs" to recency.tbs)
 
@@ -39,12 +39,15 @@ internal class WebQuery private constructor(
     // This fixed adapter sends no conversation, model ID, client location or provider session ID.
     fun parallelArgs(now: Instant): JSONObject {
         val since = from(now)
-        val objective = listOfNotNull(if (news) "Recent news about" else null, query,
-            since?.let { "published since $it" }).joinToString(" ")
-        val keywords = query.replace("\"", "").ifBlank { query }
-        return obj("objective" to objective,
-            "search_queries" to JSONArray().put(listOfNotNull(keywords, if (news) "news" else null,
-                since?.let { "after:$it" }).joinToString(" ")))
+        val objective = listOfNotNull(if (news) "Find dated news reports about" else "Find reliable primary sources for",
+            query, since?.let { "published since $it" }).joinToString(" ")
+        // One call, even when the approved search includes alternative ways to describe the same thing.
+        val keywords = phrases.ifEmpty { listOf(terms.replace("\"", "").trim().ifBlank { terms }) }
+        val queries = keywords.map { words ->
+            listOfNotNull("site:$site".takeIf { site.isNotEmpty() }, words, "news".takeIf { news },
+                since?.let { "after:$it" }).joinToString(" ")
+        }
+        return obj("objective" to objective, "search_queries" to JSONArray(queries))
     }
 
     fun parallelResults(data: JSONObject, retrieved: Instant): JSONObject {
@@ -99,7 +102,8 @@ internal class WebQuery private constructor(
             val url = try { PublicWeb.address(input) } catch (_: Problem) { return null }
             val clean = url.newBuilder()
             url.queryParameterNames.filter {
-                it.startsWith("utm_", ignoreCase = true) || it.lowercase(Locale.ROOT) in tracking
+                it.startsWith("utm_", ignoreCase = true) || it.lowercase(Locale.ROOT) in tracking ||
+                    it == "source" && url.queryParameterValues(it).all { value -> value?.startsWith("post_page---") == true }
             }.forEach(clean::removeAllQueryParameters)
             return clean.build().takeIf { it.toString().length <= 800 }
         }
@@ -122,7 +126,16 @@ internal class WebQuery private constructor(
             val recency = Recency.entries.find { it.value == args.str("period", "any") }
                 ?: throw Problem("Choose a supported search period.")
             requireSafe(args.str("kind", "web") in listOf("web", "news"), "Choose web or news.")
-            return WebQuery(terms, sites.firstOrNull().orEmpty(), recency, args.str("kind") == "news")
+            val phrases = args.optJSONArray("keywords")?.let { values ->
+                requireSafe(values.length() in 1..3 && values.strings().size == values.length(), "Use up to three keyword phrases.")
+                values.strings().map { raw ->
+                    val text = raw.replace("\"", "").trim()
+                    requireSafe(text.length in 1..120 && text == text.clean(120) &&
+                        !text.contains("site:", true) && "://" !in text, "Use plain keywords. Put the domain in the site filter.")
+                    text
+                }.distinct()
+            }.orEmpty()
+            return WebQuery(terms, sites.firstOrNull().orEmpty(), recency, args.str("kind") == "news", phrases)
         }
     }
 }

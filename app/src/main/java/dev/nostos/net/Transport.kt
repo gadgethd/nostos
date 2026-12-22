@@ -197,11 +197,13 @@ class Transport(
         return publicRequest(url, "application/json", body?.postBody(), credential = credential) { it.json(256_000) }
     }
 
-    internal suspend fun searchRpc(data: JSONObject, headers: Map<String, String>, read: (Response) -> JSONObject): JSONObject {
+    internal suspend fun searchRpc(
+        data: JSONObject, headers: Map<String, String>, credential: String, read: (Response) -> JSONObject
+    ): JSONObject {
         requireSafe(headers.keys.all { it in setOf("Accept", "Mcp-Session-Id", "MCP-Protocol-Version") },
             "Unexpected search header.")
         return publicRequest(PARALLEL_ENDPOINT.toHttpUrlOrNull()!!, "application/json, text/event-stream",
-            data.postBody(), extra = headers, read = read)
+            data.postBody(), credential = credential, extra = headers, read = read)
     }
 
     private suspend fun <T> publicRequest(
@@ -210,8 +212,8 @@ class Transport(
     ): T {
         requireSafe(PublicWeb.address(url.toString()) == url, "Invalid web destination.")
         val dest = Destination.parse(url.newBuilder().query(null).build().toString(), false)
-        requireSafe(credential.isEmpty() || body != null && url.toString() == SEARCH_ENDPOINT,
-            "Search key use is limited to Firecrawl.")
+        requireSafe(credential.isEmpty() || body != null && url.toString() in setOf(SEARCH_ENDPOINT, PARALLEL_ENDPOINT),
+            "Use a search key only with its own provider.")
         val builder = request(dest, url, credential, if (credential.isEmpty()) "" else null).header("Accept", accept)
             .apply {
                 if (body != null) post(body)

@@ -30,6 +30,21 @@ If an unsplit HTTP speech request returns 413 or 500 before audio starts and the
 
 Realtime service checks cannot establish how an interruption will be handled. To verify it, interrupt a spoken reply mid-sentence, then ask another question. A server can accept `response.cancel` and reject `conversation.item.truncate`. **Cancel without trimming** is a separate, default-off setting for that case. Enable it only if you accept the possibility that later replies may depend on unheard words. Turn it off when the server confirms audio trimming. See [privacy](privacy.md).
 
+## Personal assistant in v0.2.1
+
+The phone supplies tool definitions and executes approved requests. A chat server needs native function calling and support for a subsequent turn containing the tool result. Realtime additionally needs function-call events and function-call outputs. A server that ignores the definitions can still answer ordinary questions. You can check the search service directly through **+ → Web search** without using the model.
+
+| Check | What worked |
+| --- | --- |
+| Weather | Android looked up a named town. With approximate permission and a simulated location it also requested a local forecast without returning coordinates in the forecast result. |
+| Research | Given a vague description of a London postal railway, the model asked the phone to search and open a museum page. The answer reported the ride time in the returned passage. |
+| External MCP | The Android app discovered Microsoft Learn, enabled a single reviewed search tool, asked for permission and used its returned documentation in an answer. |
+| Notebook | Four consecutive turns saved a note, added a shopping task, retrieved the note and completed the task. |
+| Reminders | An Android notification survived rescheduling across a reboot. The snooze appeared about two minutes late in one run. Marking the task done cancelled its reminder. |
+| Voice | Turn-based and Realtime calls with synthetic microphone input used a live model and played responses on Android. The system assistant shortcut handled a hands-free weather request and returned to the launcher. |
+
+These checks used an isolated emulator, synthetic requests and live services. They establish behavior for the tested configurations. They cannot establish the accuracy of every model, physical microphone behavior or the availability of third-party websites. For a server that omits its context policy, review **Allow unconfirmed context limit** before deciding to retry. Nostos keeps an explicit conflicting policy blocked.
+
 ## Historical compatibility records
 
 The tables below describe earlier releases and test configurations. They do not predict the state of a current gateway. A past WebSocket refusal, in particular, does not establish why another server or a newer build might fail.

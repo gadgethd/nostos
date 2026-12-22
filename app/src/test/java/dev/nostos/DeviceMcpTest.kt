@@ -136,6 +136,35 @@ class DeviceMcpTest {
         assertEquals(1,receipts.size)
     }
 
+    @Test fun newFocusReusesOnlyAnApprovedActivePageAndShowsALocalReview() = runBlocking {
+        val actions = mutableListOf<Approval>()
+        var network = 0
+        val client = registry(approval = { actions.add(it); true }) {
+            network++
+            PageBody("Tides. ".repeat(1500) + "Emergency exits by the hall.", false)
+        }
+        val first = client.execute("turn", request)
+        assertEquals("Completed", first.stage)
+        assertFalse("Emergency exits" in first.result)
+        val later = request.copy(id = "details", arguments = request.arguments.replace("Tides", "Emergency exits"))
+        val focused = client.execute("turn", later)
+        assertEquals("Completed", focused.stage)
+        assertTrue("Emergency exits" in PageExcerpt.restore(focused)!!.text)
+        assertTrue(JSONObject(focused.result).getBoolean("from_phone_copy"))
+        assertNull(actions.first().review)
+        assertTrue(actions.last().review!!.disclosure.contains("No new request"))
+        assertEquals("Blocked", client.execute("turn", later.copy(id = "duplicate")).stage)
+        assertEquals(2, actions.size)
+        assertEquals(1, network)
+        val denied = registry(approval = { false }) { network++; content }
+        assertEquals("Denied", denied.execute("new", request).stage)
+        assertEquals("Blocked", denied.execute("new", later).stage)
+        val limited = registry(controls.copy(device = DeviceAccess(pages = true)), approval = { true }) { network++; content }
+        assertEquals("Completed", limited.execute("turn", request).stage)
+        assertEquals("Blocked", limited.execute("turn", later).stage)
+        assertEquals(2, network)
+    }
+
     @Test fun passageRankingKeepsBoundaryWordsAndWholeUnicodeCharacters() {
         val url = Request.Builder().url("https://example.org/reading").build().url
         val reading = "a".repeat(5398) + " compass " + "z".repeat(700)

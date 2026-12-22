@@ -66,17 +66,38 @@ internal class PageIndex(private val history: List<Message>) {
 
     // The active turn or call can search farther into a document than the returned
     // excerpt. Only small excerpts survive closing the session, never page HTML.
-    private val bodies = linkedMapOf<String, String>()
+    private data class Body(val requested: String, val focus: String, val text: String)
+    private val bodies = linkedMapOf<String, Body>()
 
     fun read(url: HttpUrl, response: PageBody, focus: String): PageExcerpt {
         val key = (response.resolved ?: url).toString()
         val page = extract(url, response, focus) { text ->
             bodies.remove(key)
-            bodies[key] = text.prefix(240_000)
+            bodies[key] = Body(url.toString(), focus.trim(), text.prefix(240_000))
             if (bodies.size > 4) bodies.remove(bodies.keys.first())
         }
         remember(page)
         return page
+    }
+
+    private fun active(url: HttpUrl) = bodies.entries.lastOrNull {
+        it.key == url.toString() || it.value.requested == url.toString()
+    }
+
+    fun canRefocus(url: HttpUrl, focus: String): Boolean {
+        val body = active(url)?.value ?: return false
+        return focus.isNotBlank() && !body.focus.equals(focus.trim(), ignoreCase = true)
+    }
+
+    /** A second focus is strictly local. Missing or expired material must never trigger a GET. */
+    fun refocus(url: HttpUrl, focus: String): PageExcerpt {
+        val body = active(url) ?: throw Problem("This copy is no longer available.")
+        val page = pages.firstOrNull { it.url == body.key } ?: throw Problem("The page is no longer available.")
+        val terms = keywords(focus)
+        requireSafe(terms.isNotEmpty(), "Enter search words.")
+        val selected = passages(body.value.text, terms, 600, 7)
+        requireSafe(score(selected, terms) > 0, "No matching passage in this copy. Try another source.")
+        return bounded(page.copy(text = selected, partial = true)).also(::remember)
     }
 
     fun remember(page: PageExcerpt) {
@@ -89,7 +110,7 @@ internal class PageIndex(private val history: List<Message>) {
         val terms = keywords(query)
         requireSafe(terms.isNotEmpty(), "Enter search words.")
         val matches = pages.mapNotNull { page ->
-            val passage = passages(bodies[page.url] ?: page.text, terms, 720, 1)
+            val passage = passages(bodies[page.url]?.text ?: page.text, terms, 720, 1)
             val relevance = score(page.title, terms) * 2 + score(passage, terms)
             if (relevance == 0) null else relevance to page.copy(text = passage, links = emptyList(), partial = true)
         }.sortedByDescending { it.first }.take(5)
@@ -214,13 +235,18 @@ internal class PageIndex(private val history: List<Message>) {
             val text = clean(source)
             requireSafe(text.isNotBlank(), "No readable text found. This page may require a browser.")
             val selected = passages(text, terms, 600, 7)
-            var page = PageExcerpt(url.toString(), title, selected, links, text.length > 4800)
+            val page = bounded(PageExcerpt(url.toString(), title, selected, links, text.length > 4800))
+            rememberText?.invoke(text)
+            return page
+        }
+
+        private fun bounded(initial: PageExcerpt): PageExcerpt {
+            var page = initial
             // Bound the encoded result too, including escaped characters and long URLs.
             while (page.data().toString().length > 7900) {
                 page = if (page.links.isNotEmpty()) page.copy(links = page.links.dropLast(1))
                     else page.copy(text = page.text.prefix(page.text.length / 2), partial = true)
             }
-            rememberText?.invoke(text)
             return page
         }
     }

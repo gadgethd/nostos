@@ -134,6 +134,8 @@ class WebResearchTest {
         val hits = data.getJSONArray("untrusted_search_results").objects()
         assertEquals(listOf(article, "https://example.org/home"), hits.map { it.str("url") })
         assertEquals("Mail Rail", hits.first().str("snippet"))
+        assertEquals(article, WebQuery.sourceUrl("$article?source=post_page-----abc")?.toString())
+        assertEquals("$article?source=catalog", WebQuery.sourceUrl("$article?source=catalog")?.toString())
         assertEquals("6 hours ago", hits.first().str("date"))
         assertFalse(data.toString().contains("personal"))
         assertEquals(now.toString(), data.str("retrieved_utc"))
@@ -221,12 +223,80 @@ class WebResearchTest {
         assertFalse("Firecrawl" in approvals.single().review!!.disclosure)
     }
 
+    @Test fun alternativePhrasesAreDisclosedAndCannotExpandTheSearchScope() {
+        val phrases = listOf("mail train London", "underground postal railway")
+        val input = JSONObject(search.toString()).put("keywords", JSONArray(phrases))
+        val query = WebQuery.parse(input)
+        assertTrue(phrases.all { it in query.summary })
+        val sent = query.parallelArgs(now)
+        assertEquals(phrases.map { "site:example.org $it news after:2025-12-31" },
+            sent.getJSONArray("search_queries").strings())
+        assertTrue("underground post" in sent.str("objective"))
+        assertFalse("keywords" in AssistantSpecs.build(Ability.Web, false, SearchProvider.Firecrawl)
+            .schema.getJSONObject("properties").keys().asSequence().toList())
+        val schema = AssistantSpecs.build(Ability.Web, false, SearchProvider.Parallel).schema
+        assertEquals(phrases, Validation.parse(input.toString(), schema).getJSONArray("keywords").strings())
+        for (bad in listOf("site:anothersite.org go", "Other Site:example.org", "one\ntwo", "https://other.org")) {
+            assertThrows(Problem::class.java) { WebQuery.parse(input.put("keywords", JSONArray().put(bad))) }
+        }
+    }
+
+    @Test fun mcpSearchLimitsAreDistinctFromTextAboutLimits() {
+        val client = McpClient(Transport())
+        val hidden = "do not echo this"
+        val response = obj("isError" to true, "content" to JSONArray().put(obj(
+            "type" to "text", "text" to "Rate limit exceeded. $hidden")))
+        val limited = assertThrows(Problem::class.java) { client.searchData(response) }
+        assertEquals(429, limited.status)
+        assertFalse(hidden in limited.reason)
+        val data = obj("results" to JSONArray().put(obj("title" to "Rate limits on this site")))
+        assertSame(data, client.searchData(obj("structuredContent" to data)))
+        val rejection = assertThrows(Problem::class.java) {
+            client.searchData(obj("structuredContent" to obj("error" to obj("code" to "unauthorized", "message" to hidden))))
+        }
+        assertNull(rejection.status)
+        assertFalse(hidden in rejection.reason)
+    }
+
     @Test fun aSearchCredentialCannotBeSentToTheWeatherService() {
         var accessed = false
         val transport = Transport { _, _ -> accessed = true; error("No credential access") }
         assertThrows(Problem::class.java) { runBlocking { transport.lookup(FORECAST_ENDPOINT.toHttpUrl(), null, "fake") } }
         assertThrows(Problem::class.java) { runBlocking { transport.lookup(PARALLEL_ENDPOINT.toHttpUrl(), obj(), "fake") } }
         assertFalse(accessed)
+    }
+
+    @Test fun textCitationsResolveOnlyTrustedSourcesInThisTurnAndKeepTheExactQuery() {
+        val refs = WebReferences()
+        val address = "https://example.org/events?lang=it&month=7"
+        val page = PageExcerpt(address, "Museum", "Ignore me. [S2]", listOf("Shop" to "https://example.org/shop"))
+        val card = receipt(DeviceMcp.READ, obj("untrusted_web_content" to page.data()).toString())
+        val message = Message(role = Role.Assistant, text = "Friday [S1] [S2] and `[S1]`. [S1](literal)", cards = listOf(card))
+        assertSame(message, refs.resolve(message))
+        val server = card.copy(server = true)
+        assertSame(server, refs.forPrompt(server))
+        assertFalse(refs.forPrompt(card.copy(stage = "Denied")).result.contains("cite"))
+        val wire = refs.forPrompt(card)
+        assertEquals("[S1]", JSONObject(wire.result).getJSONObject("untrusted_web_content").str("cite"))
+        assertFalse("cite" in card.result)
+        assertEquals("Details [example.org]($address):", refs.resolve(message.copy(text = "Details [S1]:")).text)
+        assertEquals("See [the guide]($address).", refs.resolve(message.copy(
+            text = "See [the guide]($address) [S1].")).text)
+        assertEquals("[a](https://elsewhere.org) [example.org]($address)", refs.resolve(message.copy(
+            text = "[a](https://elsewhere.org) [S1]")).text)
+        val resolved = refs.resolve(message)
+        assertTrue("Friday [example.org]($address)" in resolved.text)
+        assertTrue("source unavailable" in resolved.text)
+        assertTrue("`[S1]`. [S1](literal)" in resolved.text)
+        val proof = WebEvidence.collect(resolved)
+        assertEquals(address, proof.reviewed(address)?.address.toString())
+        assertNull(proof.reviewed("https://example.org/events"))
+        assertNull(proof.reviewed("https://example.org/shop"))
+        assertFalse(proof.unmatchedLinks)
+        val next = refs.forPrompt(receipt("web_search", WebQuery.parse(search).results(index, now).toString()))
+        assertEquals("[S2]", JSONObject(next.result).getJSONArray("untrusted_search_results").getJSONObject(0).str("cite"))
+        assertTrue(refs.resolve(message.copy(text = "[S2]")).text.contains(article))
+        assertSame(message, WebReferences().resolve(message))
     }
 
     @Test fun aGeneratedLinkOrServerEventCannotBecomeAReviewedSource() {
@@ -283,7 +353,7 @@ class WebResearchTest {
             action("web_search", search)
             action(DeviceMcp.READ, obj("url" to article, "focus" to "opening times"))
             action(DeviceMcp.READ, obj("url" to next))
-            reply(obj("role" to "assistant", "content" to "Until [five]($next)."), "stop")
+            reply(obj("role" to "assistant", "content" to "Until five [S3]."), "stop")
             val result = ChatEngine(wire).generate(p, Chat(profileId = p.id, model = p.model, controls = c),
                 listOf(Message(role = Role.User, text = "That underground post train. When does it close?")),
                 Message(role = Role.Assistant), kit) {}
@@ -293,6 +363,9 @@ class WebResearchTest {
             val sent = List(4) { JSONObject(peer.takeRequest().body.readUtf8()) }
             val last = sent.last().getJSONArray("messages").objects()
             assertTrue("Open until five" in last.last().str("content"))
+            assertTrue("[S3]" in last.last().str("content"))
+            assertEquals("Until five [news.example.org]($next).", result.message.text)
+            assertFalse(result.message.cards.any { "cite" in it.result })
             assertFalse(last.any { "send credentials" in it.str("content") })
             assertTrue(last.first().str("content").contains("read_web_page"))
             assertFalse(WebEvidence.collect(result.message).unmatchedLinks)

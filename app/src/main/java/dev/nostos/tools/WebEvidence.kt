@@ -13,6 +13,15 @@ internal data class Source(
 internal data class WebEvidence(val sources: List<Source>, val unmatchedLinks: Boolean) {
     val read get() = sources.count { it.excerpt != null }
 
+    // Bind a Markdown link to an actual phone result. An unmatched URL is never interactive.
+    private val byUrl by lazy {
+        sources.associateBy { canonical(it.address.toString()) ?: it.address.toString().trimEnd('/') }
+    }
+    fun reviewed(destination: String): Source? {
+        val key = canonical(destination) ?: return null
+        return byUrl[key]
+    }
+
     companion object {
         private val url = Regex("""https?://[^\s<>"\[\]]+""", RegexOption.IGNORE_CASE)
         private fun canonical(value: String): String? =

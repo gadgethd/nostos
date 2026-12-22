@@ -90,7 +90,7 @@ class ToolKit internal constructor(
     private var rateLimitedTurn: String? = null
     private val requested = mutableSetOf<String>()
 
-    @Synchronized private fun firstLookup(turn: String, name: String, args: JSONObject): Boolean {
+    @Synchronized private fun firstLookup(turn: String, name: String, args: JSONObject, localCopy: Boolean): Boolean {
         if (lookupTurn != turn) { lookupTurn = turn; requested.clear() }
         val key = when (name) {
             Ability.Web.tool -> WebQuery.parse(args).summary.lowercase()
@@ -100,7 +100,8 @@ class ToolKit internal constructor(
                 "$place/${args.str("units", "metric")}"
             }
             Ability.Location.tool -> "current"
-            DeviceMcp.READ, DeviceMcp.WIKI -> device.destination(name, args).toString()
+            DeviceMcp.READ, DeviceMcp.WIKI -> device.destination(name, args).toString() +
+                if (localCopy) "\n" + args.str("focus").trim().lowercase() else ""
             else -> return true
         }
         return requested.add(fingerprint("$name\n$key"))
@@ -117,14 +118,18 @@ class ToolKit internal constructor(
             return denied("Invalid arguments")
         }
         val remote = external[card.name]
-        val review = try { device.review(card.name, args) }
-            catch (e: Problem) { return denied(e.reason) }
         val page = try { device.destination(card.name, args) }
             catch (e: Problem) { return denied(e.reason) }
-        if (!panel && !stillAllowed(card.name)) return denied("Permission changed")
+        val localCopy = page != null && device.canRefocus(page, args)
+        val review = if (localCopy) ActionReview("Find another passage?", "$page\n${args.str("focus")}",
+            "Search the copy already on this phone. No new request goes to the website.",
+            "find another passage in the copy already on this phone")
+        else try { device.review(card.name, args) } catch (e: Problem) { return denied(e.reason) }
+        fun permitted() = panel || stillAllowed(card.name) && (!localCopy || stillAllowed(DeviceMcp.SEARCH))
+        if (!permitted()) return denied("Permission changed")
         if (card.name == Ability.Web.tool && rateLimitedTurn == turn)
             return denied("Search is rate limited. Stop searching and use only the available evidence.")
-        if (!firstLookup(turn, card.name, args))
+        if (!firstLookup(turn, card.name, args, localCopy))
             return denied("Already requested this turn. Use the previous result and respect any denial.")
         if (!panel && !yolo) {
             val allowed = withTimeoutOrNull(90_000) {
@@ -134,19 +139,19 @@ class ToolKit internal constructor(
             if (allowed != true) return denied(if (allowed == null) "Approval expired" else "User denied", "Denied")
         }
         currentCoroutineContext().ensureActive()
-        if (!panel && !stillAllowed(card.name)) return denied("Permission changed")
+        if (!permitted()) return denied("Permission changed")
         return try {
             if (panel) {
                 card.copy(result = obj("displayed" to true, "selection" to "local_only").toString(),
                     stage = "Completed").also { display(it) }
             } else if (remote == null) {
-                if (page != null && !claim(turn, fingerprint("web\n$page"))) {
+                if (page != null && !localCopy && !claim(turn, fingerprint("web\n$page"))) {
                     return denied("This page was already requested for this turn.")
                 }
                 if (review != null && !claim(turn, fingerprint("assistant\n${card.name}\n$args"))) {
                     return denied("Already attempted this turn. Do not repeat the action.")
                 }
-                val result = withTimeoutOrNull(if (review == null) 18_000 else 30_000) { device.call(spec, args, page) }
+                val result = withTimeoutOrNull(if (review == null) 18_000 else 30_000) { device.call(spec, args, page, localCopy) }
                     ?: return denied("Device tool timed out. Nothing was retried.")
                 card.copy(result = result, stage = "Completed")
             } else {

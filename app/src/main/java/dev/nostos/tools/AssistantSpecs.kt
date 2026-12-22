@@ -23,7 +23,7 @@ internal object AssistantSpecs {
         return obj("type" to "object", "properties" to properties, "required" to required, "additionalProperties" to false)
     }
 
-    fun build(ability: Ability, canLocate: Boolean): FunctionSpec {
+    fun build(ability: Ability, canLocate: Boolean, provider: SearchProvider): FunctionSpec {
         fun spec(what: String, vararg fields: Pair<String, JSONObject>) =
             FunctionSpec(ability.tool, what, schema(*fields))
         val country = "country?" to text(2, "Two-letter country code, e.g. GB.")
@@ -36,7 +36,14 @@ internal object AssistantSpecs {
                 "query" to text(350, "Concise public keywords. Omit private context."),
                 "site?" to text(253, "Restrict to a domain like nasa.gov, including subdomains."),
                 "kind?" to options("web", "news"),
-                "period?" to options("any", "day", "week", "month", "year"))
+                "period?" to options("any", "day", "week", "month", "year")).also { web ->
+                if (provider == SearchProvider.Parallel) {
+                    web.schema.getJSONObject("properties").put("keywords", obj("type" to "array",
+                        "description" to "For vague or complex questions, give 2 or 3 distinct keyword phrases for the same search. " +
+                            "Use 3–6 words per phrase. Leave out private details, quotes, URLs and site operators.",
+                        "minItems" to 1, "maxItems" to 3, "items" to text(120)))
+                }
+            }
             Ability.Weather -> spec("Get current weather, the next six hours, rain chances, sunrise, sunset and a daily forecast. " +
                 if (canLocate) "Use place 'here' for local weather." else "Ask for a town if unknown.",
                 "place" to text(120, if (canLocate) "Town, postcode or 'here'." else "Town or postcode."),

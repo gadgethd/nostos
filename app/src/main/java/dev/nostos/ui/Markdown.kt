@@ -41,10 +41,11 @@ private val parser by lazy {
     Parser.builder().extensions(listOf(TablesExtension.create(), StrikethroughExtension.create())).build()
 }
 private fun Node.children() = generateSequence(firstChild) { it.next }
-private fun AnnotatedString.Builder.inlines(node: Node, palette: ColorScheme, depth: Int = 0) {
+internal typealias ReviewLink = (String) -> (() -> Unit)?
+private fun AnnotatedString.Builder.inlines(node: Node, palette: ColorScheme, review: ReviewLink, depth: Int = 0) {
     if (depth > 48) return
     node.children().forEach { child ->
-        fun descend() = inlines(child, palette, depth + 1)
+        fun descend() = inlines(child, palette, review, depth + 1)
         when (child) {
             is MdText -> append(child.literal)
             is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { descend() }
@@ -55,8 +56,15 @@ private fun AnnotatedString.Builder.inlines(node: Node, palette: ColorScheme, de
             is HardLineBreak -> append('\n')
             is SoftLineBreak -> append('\n')
             is Link -> {
-                withStyle(SpanStyle(color = palette.primary, textDecoration = TextDecoration.Underline)) { descend() }
-                if ((child.firstChild as? MdText)?.literal != child.destination) append(" (${child.destination})")
+                val show = review(child.destination)
+                if (show != null && child.firstChild != null) {
+                    val link = LinkAnnotation.Clickable(child.destination, TextLinkStyles(SpanStyle(
+                        color = palette.primary, textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Medium))) { show() }
+                    withLink(link) { descend() }
+                } else {
+                    descend()
+                    if ((child.firstChild as? MdText)?.literal != child.destination) append(" (${child.destination})")
+                }
             }
             is Image -> { append("[Image · "); descend(); append("]") }
             is HtmlInline -> append(child.literal)
@@ -65,7 +73,7 @@ private fun AnnotatedString.Builder.inlines(node: Node, palette: ColorScheme, de
     }
 }
 @Composable
-fun Markdown(source: String, modifier: Modifier = Modifier) {
+internal fun Markdown(source: String, modifier: Modifier = Modifier, review: ReviewLink? = null) {
     if (source.isEmpty()) return
     // A cold parser involves class loading and table construction. Keep both off the
     // first frame, including for short saved replies. Plain text needs no parser.
@@ -81,21 +89,21 @@ fun Markdown(source: String, modifier: Modifier = Modifier) {
     SelectionContainer(modifier) {
         if (document == null) Text(source, style = fonts.bodyLarge)
         else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Blocks(document)
+            Blocks(document, review ?: { null })
         }
     }
 }
 @Composable
-private fun Blocks(parent: Node, depth: Int = 0) {
+private fun Blocks(parent: Node, review: ReviewLink, depth: Int = 0) {
     val palette = colors
     if (depth > 10) {
-        Text(buildAnnotatedString { inlines(parent, palette) })
+        Text(buildAnnotatedString { inlines(parent, palette, review) })
         return
     }
     parent.children().forEach { block ->
         when (block) {
-            is org.commonmark.node.Paragraph -> Text(buildAnnotatedString { inlines(block, palette) }, style = fonts.bodyLarge)
-            is Heading -> Text(buildAnnotatedString { inlines(block, palette) }, style = when (block.level) {
+            is org.commonmark.node.Paragraph -> Text(buildAnnotatedString { inlines(block, palette, review) }, style = fonts.bodyLarge)
+            is Heading -> Text(buildAnnotatedString { inlines(block, palette, review) }, style = when (block.level) {
                 1 -> fonts.titleLarge
                 2 -> fonts.titleMedium
                 else -> fonts.titleSmall
@@ -105,7 +113,7 @@ private fun Blocks(parent: Node, depth: Int = 0) {
             is HtmlBlock -> Text(block.literal)
             is ThematicBreak -> HorizontalDivider(color = palette.outlineVariant)
             is BlockQuote -> Column(Modifier.fillMaxWidth().background(palette.surfaceContainer, smallRound).padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) { Blocks(block, depth + 1) }
+                verticalArrangement = Arrangement.spacedBy(8.dp)) { Blocks(block, review, depth + 1) }
             is ListBlock -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val start = (block as? OrderedList)?.markerStartNumber ?: 1
                 block.children().forEachIndexed { i, item ->
@@ -116,12 +124,12 @@ private fun Blocks(parent: Node, depth: Int = 0) {
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(if (block is OrderedList) "${i + start}." else "•", color = colors.primary,
                             fontWeight = FontWeight.Medium, style = fonts.bodyLarge)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) { Blocks(item, depth + 1) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) { Blocks(item, review, depth + 1) }
                     }
                 }
             }
-            is TableBlock -> TableView(block)
-            else -> Text(buildAnnotatedString { inlines(block, palette) })
+            is TableBlock -> TableView(block, review)
+            else -> Text(buildAnnotatedString { inlines(block, palette, review) })
         }
     }
 }
@@ -143,7 +151,7 @@ private fun CodeBox(code: String, language: String) {
 }
 
 @Composable
-private fun TableView(block: TableBlock) {
+private fun TableView(block: TableBlock, review: ReviewLink) {
     val palette = colors
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val count = (block.firstChild?.firstChild?.children()?.count() ?: 1).coerceAtLeast(1)
@@ -153,7 +161,7 @@ private fun TableView(block: TableBlock) {
                 part.children().forEach { row ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         row.children().forEach { cell ->
-                            Text(buildAnnotatedString { inlines(cell, palette) },
+                            Text(buildAnnotatedString { inlines(cell, palette, review) },
                                 Modifier.width(cellWidth).padding(end = 8.dp, top = 10.dp, bottom = 10.dp),
                                 style = fonts.bodyMedium, fontWeight = if (part is TableHead) FontWeight.Bold else FontWeight.Normal)
                         }

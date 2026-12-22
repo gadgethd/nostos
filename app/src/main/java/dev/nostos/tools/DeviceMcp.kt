@@ -42,6 +42,9 @@ internal class DeviceMcp(
 
     fun review(name: String, args: JSONObject) = assistant?.review(name, args)
 
+    fun canRefocus(url: HttpUrl, args: JSONObject) =
+        specs.any { it.name == SEARCH } && index.canRefocus(url, args.str("focus"))
+
     /** Compute exactly what the site will see, before asking permission, using no network calls. */
     fun destination(name: String, args: JSONObject): HttpUrl? = when (name) {
         READ -> PublicWeb.address(args.str("url"))
@@ -60,10 +63,10 @@ internal class DeviceMcp(
         else -> null
     }
 
-    suspend fun call(spec: FunctionSpec, args: JSONObject, approved: HttpUrl?): String {
+    suspend fun call(spec: FunctionSpec, args: JSONObject, approved: HttpUrl?, localCopy: Boolean = false): String {
         if (assistant != null && spec in assistant.specs) return assistant.call(spec, args)
         val host = if (spec in utilities.specs) utilities else internet
-        return host.call(spec, args) {
+        return host.call(spec, args) perform@{
             when (spec.name) {
                 "calculator" -> Calculator.run(args)
                 TIME -> obj("local_time" to OffsetDateTime.now(clock).withNano(0).toString()).toString()
@@ -71,6 +74,11 @@ internal class DeviceMcp(
                 READ, WIKI -> {
                     requireSafe(approved != null && approved == destination(spec.name, args), "Web address changed.")
                     val url = requireNotNull(approved)
+                    if (localCopy) {
+                        requireSafe(canRefocus(url, args), "The page is no longer available for local search.")
+                        val page = withContext(Dispatchers.Default) { index.refocus(url, args.str("focus")) }
+                        return@perform obj("untrusted_web_content" to page.data(), "from_phone_copy" to true).toString()
+                    }
                     val response = fetch(url)
                     val excerpt = withContext(Dispatchers.Default) {
                         if (specs.any { it.name == SEARCH }) index.read(url, response, args.str("focus"))

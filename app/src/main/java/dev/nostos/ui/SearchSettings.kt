@@ -25,8 +25,9 @@ internal fun SearchSettings(w: Workspace, owner: Profile) {
     var working by remember { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val saved = policy.firecrawlCredential.isNotEmpty()
-    val changed = selected != policy.searchProvider || key.isNotEmpty() || remove
+    val saved = policy.credentialFor(selected).isNotEmpty()
+    val editingKey = key.isNotEmpty() || remove
+    val changed = selected != policy.searchProvider || editingKey
     fun leave() {
         if (working) return
         if (changed) discard = true else open = false
@@ -34,24 +35,28 @@ internal fun SearchSettings(w: Workspace, owner: Profile) {
     Sheet("Search provider", ::leave) {
         Caption("Choose where Nostos sends approved web searches for ${owner.name}. This includes existing chats with search enabled. The app never switches services automatically.")
         Choices(SearchProvider.entries, selected, { it.name }) {
-            if (!working) { selected = it; error = "" }
+            if (!working && it != selected) {
+                if (editingKey) error = "Save or clear your $selected key changes before switching providers."
+                else { selected = it; error = "" }
+            }
         }
         if (selected == SearchProvider.Parallel) {
-            Hint("Parallel · mcp.parallel.ai\nThe phone calls only the web search tool. It sends your search terms and filters. No account needed. Usage limits apply.")
+            Hint("Parallel · mcp.parallel.ai\nThe phone calls only the web search tool. It sends your search terms and filters. No account needed. Usage limits apply. With your own key you may be charged.")
         } else {
             Hint("Firecrawl · api.firecrawl.dev\nThe keyless allowance is shared by IP address. For higher limits, you can use a dedicated Firecrawl key. Your account may be charged.")
         }
         Caption("The provider sees the query, filters and your IP address. Model keys and chat history are never sent as credentials or context.")
         if (policy.yolo) Hint("YOLO is on. Enabled searches run without asking.", warning = true)
-        if (selected == SearchProvider.Firecrawl || key.isNotEmpty() || remove) {
-            Field(if (saved) "Replace Firecrawl key" else "Firecrawl key (optional)", key, secret = true,
+        androidx.compose.runtime.key(selected) {
+            Field(if (saved) "Replace $selected key" else "$selected key (optional)", key, secret = true,
                 enabled = !working && !remove,
                 supporting = if (saved) "Leave blank to keep your saved key." else "Stored with Android Keystore.") {
                 key = it.take(8192)
+                error = ""
             }
-            if (saved) Panel {
-                Toggle("Remove saved Firecrawl key", remove, enabled = !working) { remove = it; key = "" }
-            }
+        }
+        if (saved) Panel {
+            Toggle("Remove saved $selected key", remove, enabled = !working) { remove = it; key = ""; error = "" }
         }
         if (error.isNotEmpty()) Hint(error, error = true)
         Primary("Save search settings", Icons.Rounded.Check, enabled = changed && !w.busy, working = working) {

@@ -34,7 +34,18 @@ data class ToolPolicy(
     val offerAssistant: Boolean = false,
     val searchProvider: SearchProvider = SearchProvider.Parallel,
     val firecrawlCredential: String = "",
+    val parallelCredential: String = "",
 ) {
+    fun credentialFor(provider: SearchProvider) = when (provider) {
+        SearchProvider.Firecrawl -> firecrawlCredential
+        SearchProvider.Parallel -> parallelCredential
+    }
+
+    fun withSearch(provider: SearchProvider, ref: String) = when (provider) {
+        SearchProvider.Firecrawl -> copy(searchProvider = provider, firecrawlCredential = ref)
+        SearchProvider.Parallel -> copy(searchProvider = provider, parallelCredential = ref)
+    }
+
     val reviewed get() = connections.flatMap { it.tools }.map { it.identity }.toSet()
     fun defaults() = Controls(calculator = if (calculator) Permission.Ask else Permission.Off, device = device,
         assistant = assistant, remoteTools = defaultRemote.intersect(reviewed))
@@ -56,7 +67,8 @@ data class ToolPolicy(
     fun json() = obj("calculator" to calculator, "device" to device.json(), "yolo" to yolo,
         "connections" to JSONArray(connections.map { it.json() }), "assistant" to assistant.ids(),
         "defaultRemote" to JSONArray(defaultRemote), "offerAssistant" to offerAssistant,
-        "searchProvider" to searchProvider.name, "firecrawlCredential" to firecrawlCredential)
+        "searchProvider" to searchProvider.name, "firecrawlCredential" to firecrawlCredential,
+        "parallelCredential" to parallelCredential)
     companion object {
         fun read(j: JSONObject) = ToolPolicy(j.optBoolean("calculator", true), DeviceAccess.read(j.optJSONObject("device")),
             if (j.has("connections")) j.optJSONArray("connections").objects().map(McpConnection::read)
@@ -66,7 +78,7 @@ data class ToolPolicy(
             // Existing grants from early builds were specifically for Firecrawl.
             SearchProvider.entries.firstOrNull { it.name == j.str("searchProvider") }
                 ?: if (j.has("assistant")) SearchProvider.Firecrawl else SearchProvider.Parallel,
-            j.str("firecrawlCredential"))
+            j.str("firecrawlCredential"), j.str("parallelCredential"))
     }
 }
 

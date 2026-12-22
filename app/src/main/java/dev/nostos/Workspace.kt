@@ -61,7 +61,7 @@ class Workspace internal constructor(
     private fun live(rule: ToolPolicy, provider: SearchProvider = rule.searchProvider) =
         LiveInformation(lookupRequest ?: { url, args ->
             when (url.toString()) {
-                PARALLEL_ENDPOINT -> mcp.search(requireNotNull(args))
+                PARALLEL_ENDPOINT -> mcp.search(requireNotNull(args), rule.parallelCredential)
                 SEARCH_ENDPOINT -> transport.lookup(url, args, rule.firecrawlCredential)
                 else -> transport.lookup(url, args)
             }
@@ -455,10 +455,14 @@ class Workspace internal constructor(
         try {
             withContext(NonCancellable) {
                 val saved = withContext(dbThread) {
-                    val reference = if (value.isNotEmpty()) vault.put(Destination.parse(SEARCH_ENDPOINT, false).base, value)
-                        else if (remove) "" else old.firecrawlCredential
+                    val endpoint = when (provider) {
+                        SearchProvider.Parallel -> PARALLEL_ENDPOINT
+                        SearchProvider.Firecrawl -> SEARCH_ENDPOINT
+                    }
+                    val reference = if (value.isNotEmpty()) vault.put(Destination.parse(endpoint, false).base, value)
+                        else if (remove) "" else old.credentialFor(provider)
                     try {
-                        owner.withTools(old.copy(searchProvider = provider, firecrawlCredential = reference)).also(db::save)
+                        owner.withTools(old.withSearch(provider, reference)).also(db::save)
                     } catch (e: Exception) {
                         if (value.isNotEmpty()) vault.delete(reference)
                         throw e
@@ -798,10 +802,11 @@ class Workspace internal constructor(
         val effective = rule.forModel(c.controls, model)
         val memory = claims
         val dispatch: (String, String) -> Boolean = if (c.temporary) { turn, key -> memory.add("$turn/$key") } else db::claim
+        val clock = java.time.Clock.systemDefaultZone()
         val notebook: NotebookCall? = if (c.temporary) null else { ability, args ->
-            withContext(dbThread) { reminders.tool(owner.id, ability, args) }
+            withContext(dbThread) { reminders.tool(owner.id, ability, args, clock) }
         }
-        val assistant = AssistantTools(effective.assistant, live(rule), phone, notebook)
+        val assistant = AssistantTools(effective.assistant, live(rule), phone, notebook, clock)
         return ToolKit(effective, rule.connections.firstOrNull(), mcp, approve, dispatch,
             DeviceMcp(effective, messages, readPage, assistant = assistant), rule.yolo,
             additional = rule.connections.drop(1),

@@ -22,17 +22,24 @@ import dev.nostos.tools.*
 import kotlinx.coroutines.*
 
 @Composable
-internal fun WebSources(w: Workspace, message: Message) {
-    if (message.status == Status.Writing || message.cards.none {
+internal fun AssistantAnswer(w: Workspace, message: Message) {
+    val hasResearch = message.status != Status.Writing && message.cards.any {
             !it.server && it.stage == "Completed" && it.name in listOf(Ability.Web.tool, DeviceMcp.READ, DeviceMcp.WIKI, DeviceMcp.SEARCH)
-        }) return
-    val evidence = produceState<WebEvidence?>(null, message.cards, message.text) {
-        value = withContext(Dispatchers.Default) { WebEvidence.collect(message) }
-    }.value ?: return
-    val n = evidence.sources.size
-    if (n == 0) return
-    var show by remember(message.id) { mutableStateOf(false) }
+        }
+    val evidence = if (hasResearch) key(message.id, message.cards, message.text) {
+        produceState<WebEvidence?>(null) {
+            value = withContext(Dispatchers.Default) { WebEvidence.collect(message) }
+        }.value
+    } else null
     var selected by remember(message.id) { mutableStateOf<Source?>(null) }
+    if (message.text.isNotEmpty()) {
+        Markdown(message.text, review = evidence?.let { proof ->
+            { address -> proof.reviewed(address)?.let { item -> { selected = item } } }
+        })
+    }
+    if (evidence == null || evidence.sources.isEmpty()) return
+    val n = evidence.sources.size
+    var show by remember(message.id) { mutableStateOf(false) }
     val hosts = evidence.sources.map { it.address.host.removePrefix("www.") }.distinct()
     val count = if (n == 1) "1 source" else "$n sources"
     Surface(onClick = { show = true }, color = colors.surfaceContainerHigh, shape = smallRound) {
