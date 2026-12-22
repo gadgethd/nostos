@@ -141,7 +141,7 @@ class VoiceOnlyTest {
                 ui.onNodeWithContentDescription("Message").performTextInput("Hold this for later")
                 assertFalse(w.canSend)
                 assertFalse(w.voice.active)
-                ui.onNodeWithContentDescription("Close assistant").performClick()
+                ui.tapComposerAction(ui.onNodeWithContentDescription("Close assistant"), afterTyping = true)
                 ui.onNodeWithContentDescription("Start call").assertIsEnabled()
                 assertEquals(0,server.requestCount)
             } finally {

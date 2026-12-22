@@ -28,8 +28,8 @@ internal fun ComposeTestRule.tapSend(
     afterTyping: Boolean = true,
 ) = tapComposerAction(button, afterTyping)
 
-// Send and Add move together when the editor gains focus. Keep a real touch
-// but wait for the button to settle above the keyboard before tapping once.
+// The composer and shortcut controls move when the editor gains focus.
+// Keep a real touch, once the target settles above the keyboard.
 internal fun ComposeTestRule.tapComposerAction(button: SemanticsNodeInteraction, afterTyping: Boolean) {
     button.assertIsEnabled()
     // A picker or a restored draft can leave the editor focused with the keyboard closed.

@@ -430,7 +430,7 @@ class WorkspaceFlowTest {
     @Test fun quickThinkingAndGroupedPickerPreserveDraftAndRespectDeclinedTransfer() {
         val words = "Draft with a line break\nSecond question"
         draft().performTextInput(words)
-        icon("Choose model").performClick()
+        ui.tapComposerAction(icon("Choose model"), afterTyping = true)
         tap("Medium")
         assertEquals("medium", w.chat?.controls?.effort)
         icon("All models").performClick()
@@ -625,7 +625,7 @@ class WorkspaceFlowTest {
 
     @Test fun explicitBranchUsesOnlyTheNewServersControlsAndSelectedEffort() {
         draft().performTextInput("Keep this draft")
-        icon("Choose model").performClick()
+        ui.tapComposerAction(icon("Choose model"), afterTyping = true)
         tap("Medium")
         icon("All models").performClick()
         enter("Search models", "Atlas")

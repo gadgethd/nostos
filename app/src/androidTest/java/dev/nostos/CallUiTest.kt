@@ -687,7 +687,8 @@ class CallUiTest {
         field.performTextInput("Keep this")
         // Dictation is available before a new draft is composed.
         field.performTextClearance()
-        button("Dictate message").performClick()
+        ui.runOnIdle { assertEquals("", w.chat?.draft) }
+        ui.tapComposerAction(button("Dictate message"), afterTyping = true)
         waitFor { audio.listening }
         ui.runOnIdle { audio.speak() }
         waitFor { !w.dictation.active && !w.wantKeyboard && w.chat?.draft == "a second phrase" }
