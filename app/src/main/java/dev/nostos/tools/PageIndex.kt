@@ -153,27 +153,44 @@ internal class PageIndex(private val history: List<Message>) {
             return (main + related.filter { group -> group.any(main::contains) }.flatten()).distinct().take(22)
         }
 
-        private fun matches(lower: String, term: String): Boolean {
+        private fun matchOffset(text: String, term: String, ignoreCase: Boolean = false): Int {
+            var i = text.indexOf(term, ignoreCase = ignoreCase)
             // Avoid a tiny word matching inside almost every English passage.
-            if (term.length > 3 || term.first().code > 127) return term in lower
-            var i = lower.indexOf(term)
+            if (term.length > 3 || term.first().code > 127) return i
             while (i >= 0) {
                 val end = i + term.length
-                if ((i == 0 || !lower[i-1].isLetterOrDigit()) &&
-                    (end >= lower.length || !lower[end].isLetterOrDigit())) return true
-                i = lower.indexOf(term, i + 1)
+                if ((i == 0 || !text[i-1].isLetterOrDigit()) &&
+                    (end >= text.length || !text[end].isLetterOrDigit())) return i
+                i = text.indexOf(term, i + 1, ignoreCase)
             }
-            return false
+            return -1
+        }
+
+        // A single winning window can end immediately after the query, cutting off
+        // the answer. Keep every matched term and share the spare space on both sides.
+        private fun centeredStart(text: String, start: Int, width: Int, hits: List<String>): Int {
+            val window = text.substring(start, minOf(start + width, text.length))
+            var first = window.length
+            var last = 0
+            for (term in hits) {
+                // Recheck in the original text. Lowercasing can change UTF-16 offsets.
+                val i = matchOffset(window, term, ignoreCase = true)
+                if (i < 0) return start
+                first = minOf(first, i)
+                last = maxOf(last, i + term.length)
+            }
+            val padding = (width - (last - first)) / 2
+            val from = (start + first - padding).coerceIn(0, text.length - width)
+            return if (text[from].isLowSurrogate()) from + 1 else from
         }
 
         private fun score(text: String, terms: List<String>): Int {
             if (terms.isEmpty()) return 0
             val lower = text.lowercase(Locale.ROOT)
-            return terms.count { matches(lower, it) }
+            return terms.count { matchOffset(lower, it) >= 0 }
         }
 
-        // Overlap by more than the maximum query length, then merge matching windows
-        // in reading order. A word straddling a window boundary stays searchable.
+        // Overlap matches across window boundaries, then merge in reading order.
         private fun passages(text: String, terms: List<String>, width: Int, count: Int): String {
             val budget = if (count == 1) width else 4800
             if (terms.isEmpty() || text.length <= budget) return text.prefix(budget)
@@ -183,7 +200,7 @@ internal class PageIndex(private val history: List<Message>) {
             val windows = (0 until minOf(text.length, 240_000) step (width - 164)).mapNotNull { start ->
                 val from = if (text[start].isLowSurrogate()) start + 1 else start
                 val window = text.substring(from, minOf(from + width, text.length)).lowercase(Locale.ROOT)
-                val hits = terms.indices.filter { matches(window, terms[it]) }
+                val hits = terms.indices.filter { matchOffset(window, terms[it]) >= 0 }
                 hits.forEach { frequencies[it]++ }
                 if (hits.isEmpty()) null else from to hits
             }.toMutableList()
@@ -193,7 +210,8 @@ internal class PageIndex(private val history: List<Message>) {
                     val best = windows.maxBy { (_, hits) ->
                         hits.sumOf { 1.0 / (kotlin.math.sqrt(frequencies[it].toDouble()) * (1 + covered[it])) }
                     }
-                    add(best.first)
+                    add(if (count == 1) centeredStart(text, best.first, width, best.second.map { terms[it] })
+                        else best.first)
                     best.second.forEach { covered[it]++ }
                     windows.remove(best)
                 }

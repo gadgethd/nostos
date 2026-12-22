@@ -185,6 +185,43 @@ class WebResearchTest {
         assertTrue("15 minutes" in restarted.search("journey"))
     }
 
+    private fun checkPassageEdges(width: Int, find: (String, String) -> String) {
+        // Vary the same fact across a complete stride of overlapping windows.
+        // Its answer must survive both before and after the actual search terms.
+        val query = "visitor lockers"
+        val answer = "west entrance"
+        val gap = " beyond the ticket desk".repeat(4)
+        for (sentence in listOf("$query$gap at the $answer", "$answer$gap has $query")) {
+            for (offset in 0 until width - 164) {
+                val content = "🚂 ".repeat(320) + "x".repeat(offset) + " $sentence " + "🛤 ".repeat(400)
+                val excerpt = find(content, query)
+                assertTrue("Incomplete answer at $offset", sentence in excerpt)
+                assertTrue(excerpt.length <= width)
+                assertEquals(excerpt, excerpt.toByteArray().decodeToString())
+            }
+        }
+    }
+
+    @Test fun searchSnippetsKeepContextOnBothSidesOfAnEdgeMatch() =
+        checkPassageEdges(460, PageIndex.Companion::snippet)
+
+    @Test fun localFollowUpsKeepTheAnswerWhenTheTopicFallsAtAPassageBoundary() =
+        checkPassageEdges(720) { content, query ->
+            val index = PageIndex(emptyList())
+            index.read(article.toHttpUrl(), PageBody(content, false), "")
+            JSONObject(index.search(query)).getJSONArray("untrusted_web_results").getJSONObject(0).getString("excerpt")
+        }
+
+    @Test fun singlePassagePreservesSeparatedTermsShortWordBoundariesAndOriginalText() {
+        val text = "The bus stop has been closed. ".repeat(50) +
+            "The US desk is upstairs. " + "🛤 ".repeat(104) + "The new desk accepts euros." +
+            " They welcome visitors.".repeat(44)
+        val excerpt = PageIndex.snippet(text, "US euros")
+        assertTrue("US desk" in excerpt && "accepts euros" in excerpt)
+        val expanded = "İstanbul ".repeat(240) + "Opening times for entry" + "İstanbul ".repeat(160)
+        assertTrue("Opening times" in PageIndex.snippet(expanded, "Opening times"))
+    }
+
     @Test fun siteNavigationCanLeadToTheRightSubpageWithoutPollutingTextOrReadingLinks() {
         val page = PageBody("""
             <header><nav>
