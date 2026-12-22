@@ -18,6 +18,31 @@ def tree(bounds):
 
 
 class DeviceSmokeTest(unittest.TestCase):
+    def test_first_run_checks_each_address_character_before_the_next(self):
+        value = "http://127.0.0.1:8765/demo/v1/"
+        events = []
+        with patch.object(runner, "hit"), patch.object(runner, "shell", side_effect=lambda *args: events.append(args)), \
+                patch.object(runner, "check_editor", side_effect=lambda *args: events.append(args)):
+            runner.enter("Server address", value)
+        expected = [("Server address", "")]
+        for index, char in enumerate(value, 1):
+            expected.extend([("input", "text", char), ("Server address", value[:index])])
+        self.assertEqual(events, expected)
+
+    def test_missing_port_character_stops_setup_without_replaying_input(self):
+        value = "http://127.0.0.1:8765/demo/v1/"
+
+        def verify(label, expected):
+            if expected == "http://127.0.0.1:8":
+                raise RuntimeError("received 17 of 18 expected characters")
+
+        with patch.object(runner, "hit"), patch.object(runner, "shell") as shell, \
+                patch.object(runner, "check_editor", side_effect=verify):
+            with self.assertRaisesRegex(RuntimeError, "received 17 of 18"):
+                runner.enter("Server address", value)
+        self.assertEqual([c.args for c in shell.call_args_list],
+                         [("input", "text", char) for char in value[:18]])
+
     def test_input_uses_short_batches_and_checks_the_visible_value_without_back(self):
         value = "Visit the pier at 5"
         with patch.object(runner, "hit") as hit, patch.object(runner, "shell") as shell, \

@@ -144,9 +144,13 @@ def enter(label, value):
     check_editor(label, "")
     # Android timestamps the whole input batch at once. On a busy emulator it
     # can discard the tail as stale. Wait for each edit before typing more.
-    for offset in range(0, len(value), 6):
-        shell("input", "text", value[offset:offset + 6].replace(" ", "%s"))
-        check_editor(label, value[:offset + 6])
+    # On first launch the keyboard is still starting and the server address
+    # requires shifted punctuation. Verify every character before continuing.
+    stride = 1 if label == "Server address" else 6
+    for offset in range(0, len(value), stride):
+        chunk = value[offset:offset + stride]
+        shell("input", "text", chunk.replace(" ", "%s"))
+        check_editor(label, value[:offset + len(chunk)])
     # Keep focus. Even a visible IME can move between a window check and BACK.
     # A fresh accessibility dump supplies the usable bounds for the next action.
 
