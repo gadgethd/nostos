@@ -33,21 +33,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Start local recovery alongside Compose startup. Draw the first real page
         // straight after Android's splash, with a bounded wait for slower storage.
-        val transition = LaunchTransition(this)
+        val transition = LaunchTransition()
         val workspace = state
-        if (!workspace.ready) {
-            val decor = window.decorView
-            decor.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
-                private var until = 0L
-                override fun onPreDraw(): Boolean {
-                    val now = SystemClock.uptimeMillis()
-                    if (until == 0L) until = now + 500
-                    if (!workspace.ready && now < until) return false
-                    decor.viewTreeObserver.removeOnPreDrawListener(this)
-                    return true
-                }
-            })
-        }
+        val decor = window.decorView
+        decor.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            private var until = 0L
+            override fun onPreDraw(): Boolean {
+                val now = SystemClock.uptimeMillis()
+                if (until == 0L) until = now + 500
+                if (!workspace.ready && now < until) return false
+                decor.viewTreeObserver.removeOnPreDrawListener(this)
+                transition.start(this@MainActivity)
+                return true
+            }
+        })
         enableEdgeToEdge()
         setContent {
             NostosTheme(workspace.prefs) {

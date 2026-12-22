@@ -5,50 +5,76 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.os.PowerManager
-import android.view.animation.PathInterpolator
+import android.view.animation.LinearInterpolator
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import kotlin.math.min
+import androidx.compose.ui.geometry.lerp
+import androidx.core.graphics.drawable.toDrawable
+import dev.nostos.R
+import kotlin.math.roundToInt
 
 internal val LocalLaunchTransition = staticCompositionLocalOf<LaunchTransition?> { null }
 
-/** The system draws a still of Beacon. Move that same frame to the first real Beacon, if visible. */
-internal class LaunchTransition(activity: Activity) {
+internal data class LaunchFrame(val artwork: Rect, val opacity: Float)
+
+internal fun launchFrame(center: Offset, density: Float, target: Rect, progress: Float): LaunchFrame {
+    // Android's unbacked splash icon is 288dp. Our adaptive artwork has 80 units
+    // of Beacon inside a 108-unit canvas. Land before revealing the live strands.
+    val from = Rect(center, 144f * density)
+    val to = Rect(target.center, target.minDimension * 54f / 80f)
+    val position = FastOutSlowInEasing.transform(((progress - .1f) / .64f).coerceIn(0f, 1f))
+    return LaunchFrame(lerp(from, to, position), ((1f - progress) / .26f).coerceIn(0f, 1f))
+}
+
+internal class LaunchTransition {
     var destination: Rect? = null
 
-    init {
-        activity.splashScreen.setOnExitAnimationListener { splash ->
-            if (!ValueAnimator.areAnimatorsEnabled() || activity.isFinishing ||
-                activity.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) {
-                splash.remove()
-                return@setOnExitAnimationListener
+    // Transferring the system splash into the activity via an exit listener can
+    // expose the chat for a frame, then put the splash back. Let Android finish
+    // its own window. Only a first screen with a Beacon needs a continuation.
+    fun start(activity: Activity) {
+        val target = destination ?: return
+        if (target.isEmpty || !ValueAnimator.areAnimatorsEnabled() || activity.isFinishing ||
+            activity.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) return
+
+        val decor = activity.window.decorView
+        val center = Offset(decor.width / 2f, decor.height / 2f)
+        val density = decor.resources.displayMetrics.density
+        val art = activity.getDrawable(R.drawable.launcher_beacon)?.mutate() ?: return
+        val ink = activity.getColor(R.color.icon_ink).toDrawable()
+        ink.setBounds(0, 0, decor.width, decor.height)
+        // Both drawables are in place before the app's first frame. They never
+        // take focus or intercept a tap, and a restored chat adds neither one.
+        fun draw(progress: Float) {
+            // Edge-to-edge insets can settle between initial layout and first display.
+            val actual = destination?.takeUnless { it.isEmpty } ?: target
+            val frame = launchFrame(center, density, actual, progress)
+            with(frame.artwork) {
+                art.setBounds(left.roundToInt(), top.roundToInt(), right.roundToInt(), bottom.roundToInt())
             }
-            val art = splash.iconView
-            val target = destination
-            if (art == null || art.width == 0 || target == null || target.isEmpty) {
-                splash.animate().alpha(0f).setDuration(140).withEndAction { splash.remove() }.start()
-                return@setOnExitAnimationListener
-            }
-            val origin = IntArray(2).also(art::getLocationInWindow)
-            val dx = target.center.x - origin[0] - art.width / 2f
-            val dy = target.center.y - origin[1] - art.height / 2f
-            val scale = (target.minDimension / (min(art.width, art.height) * 80f / 108f)).coerceIn(.18f, 1.6f)
-            ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 340L
-                interpolator = PathInterpolator(.22f, .04f, .17f, 1f)
-                addUpdateListener {
-                    val progress = it.animatedValue as Float
-                    art.translationX = dx * progress
-                    art.translationY = dy * progress
-                    art.scaleX = 1f + (scale - 1f) * progress
-                    art.scaleY = art.scaleX
-                    splash.alpha = ((1f - progress) / .22f).coerceIn(0f, 1f)
-                }
-                addListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) { splash.remove() }
-                })
-                start()
-            }
+            ink.alpha = (255 * frame.opacity).roundToInt()
+            art.alpha = ink.alpha
         }
+        draw(0f)
+        decor.overlay.add(ink)
+        decor.overlay.add(art)
+        val reveal = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 520L
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                if (decor.isAttachedToWindow && !activity.isFinishing) draw(it.animatedFraction) else it.cancel()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    decor.overlay.remove(art)
+                    decor.overlay.remove(ink)
+                }
+            })
+        }
+        // Keep the first frame aligned with Android's icon. A slow initial
+        // composition must not consume the animation before the first draw.
+        decor.postOnAnimation { reveal.start() }
     }
 }

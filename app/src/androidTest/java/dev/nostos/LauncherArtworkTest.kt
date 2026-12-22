@@ -1,5 +1,6 @@
 package dev.nostos
 
+import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -24,6 +25,18 @@ class LauncherArtworkTest {
                 check(expected.compress(Bitmap.CompressFormat.PNG, 100, it))
             }
             return
+        }
+        // Check the resolved activity theme too. Replacing the launcher alone
+        // must not leave an older symbol or background on Android's splash.
+        @Suppress("DEPRECATION")
+        val main = context.packageManager.getActivityInfo(ComponentName(context, MainActivity::class.java), 0)
+        val splash = context.obtainStyledAttributes(main.themeResource, intArrayOf(
+            android.R.attr.windowSplashScreenBackground, android.R.attr.windowSplashScreenAnimatedIcon))
+        try {
+            assertEquals(context.getColor(R.color.icon_ink), splash.getColor(0, Color.TRANSPARENT))
+            assertEquals(R.drawable.launcher_beacon, splash.getResourceId(1, 0))
+        } finally {
+            splash.recycle()
         }
         val icon = context.getDrawable(R.mipmap.ic_launcher) as AdaptiveIconDrawable
         val actual = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
