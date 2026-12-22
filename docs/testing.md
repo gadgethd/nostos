@@ -184,6 +184,8 @@ Use synthetic details in a dedicated profile. Leave YOLO off. Test with function
 | Save a test note, add and complete a shopping item, and schedule a reminder | Check the data in **+ → Notebook**. Reboot the test device, open the reminder notification, snooze, then mark it done. Android inexact alarms can arrive late. |
 | Launch the assistant from Home, then switch to typing | The Beacon should remain centered as it starts. Typing or dismissing releases the microphone. Repeat after a cold start and with animations disabled. |
 
+The web research tests move a sample answer across every window offset in a provider snippet and a local passage. They check both orders of the search words and the answer, separated terms, emoji boundaries and the original letter case. These checks measure what the reader preserves. The live exercises above check whether the assistant found an appropriate source.
+
 The [v0.2.1 digest](../releases/v0.2.1.sha256) identifies the signed artifact. Release checks include a clean install, an in-place upgrade from v0.2.0 and Android assistant role checks on a disposable Android 14 emulator. The automated matrix uses separately built debug APKs on Android 12, 14 and 17.
 
 ## Historical release coverage
